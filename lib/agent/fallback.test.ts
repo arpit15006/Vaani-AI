@@ -37,6 +37,25 @@ function failing(id: string, statusCode: number) {
   })
 }
 
+/** Starts answering, then the provider aborts the stream (Groq's "Failed to call a function"). */
+function breaking(id: string, calls: { n: number }) {
+  return new MockLanguageModelV4({
+    modelId: id,
+    doStream: async () => {
+      calls.n++
+      return {
+        stream: simulateReadableStream({
+          chunks: [
+            { type: "text-start", id: "t" },
+            { type: "text-delta", id: "t", delta: "I'll block a 30-" },
+            { type: "error", error: new APICallError({ message: "Failed to call a function", url: "https://api.groq.com", requestBodyValues: {}, statusCode: 400 }) },
+          ],
+        }),
+      }
+    },
+  })
+}
+
 describe("withFallback", () => {
   it("moves to the next model on a rate limit and reports who answered", async () => {
     const hops: string[] = []
@@ -47,6 +66,17 @@ describe("withFallback", () => {
     expect(await result.text).toBe("hi")
     expect(hops).toEqual(["big->mid", "mid->small"])
     expect(model.servedBy()).toBe("small")
+  })
+
+  it("a model whose stream breaks midway is demoted, so the step retry uses the next model", async () => {
+    const calls = { n: 0 }
+    const hops: string[] = []
+    const model = withFallback([breaking("qwen", calls), answering("gemini", "Done, added.")], { onFallback: (from, to) => hops.push(`${from}->${to}`) })
+    const result = streamText({ model, prompt: "x", maxRetries: 0, streamRetries: 1 })
+    expect(await result.text).toContain("Done, added.")
+    expect(calls.n).toBe(1) // the broken model isn't asked again
+    expect(hops).toEqual(["qwen->gemini"])
+    expect(model.servedBy()).toBe("gemini")
   })
 
   it("does not paper over real request errors", async () => {

@@ -1,9 +1,10 @@
 import { createUIMessageStreamResponse, validateUIMessages } from "ai"
 import { z } from "zod"
 import { HistoryError, mergeIncoming } from "@/lib/agent/history"
-import { getModel, MODEL_LABELS, PRIMARY_MODEL } from "@/lib/agent/model"
+import { getModel, LIGHT_MODEL, MODEL_LABELS, PRIMARY_MODEL } from "@/lib/agent/model"
+import { routeTurn, routerEnabled } from "@/lib/agent/router"
 import { runVaani } from "@/lib/agent/run"
-import { createTools, type ToolDeps } from "@/lib/agent/tools"
+import { createTools } from "@/lib/agent/tools"
 import type { VaaniUIMessage } from "@/lib/agent/types"
 import { ChatOwnershipError, getChat, saveChat } from "@/lib/db/chats"
 import { getDb } from "@/lib/db/mongo"
@@ -12,16 +13,10 @@ import { recordRun } from "@/lib/db/runs"
 import { saveWorkspace, touchSession } from "@/lib/db/sessions"
 import { clientIp, isCrossSite, jsonError, readSessionId, safeTimeZone } from "@/lib/server/http"
 import { googleConfigured } from "@/lib/google/oauth"
-import { buildWorkspace } from "@/lib/server/workspace"
-import { DemoWorkspace } from "@/lib/workspace/demo"
-import { recentReversals, recordAction, scheduleEmail } from "@/lib/db/actions"
+import { agentContext, contextNotes } from "@/lib/server/agent-context"
 import { drainScheduledEmails } from "@/lib/server/actions"
-import { addMemory, deleteMemory, listMemories, memoryNote, memoryOwner } from "@/lib/db/memories"
 import { after } from "next/server"
 import { modeOf } from "@/lib/server/session-payload"
-import { webSearch } from "@/lib/search"
-import { getWeather } from "@/lib/weather"
-import { cached, cacheKey } from "@/lib/db/tool-cache"
 
 export const maxDuration = 60
 
@@ -30,13 +25,12 @@ const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
 // Groq's free tier allows ~1,000 model calls a day for the whole app; a turn is 1-3 calls.
 const DAILY_TURN_LIMIT = Number(process.env.DAILY_TURN_LIMIT) || 300
-// Tavily's free plan is 1,000 searches a month; past this, search falls back to Wikipedia.
-const DAILY_TAVILY_LIMIT = Number(process.env.DAILY_TAVILY_LIMIT) || 30
 
 const bodySchema = z.object({
   id: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
   message: z.unknown(),
   timezone: z.string().max(64).optional(),
+  language: z.enum(["auto", "en", "hi", "ta", "te", "bn", "mr"]).optional(),
 })
 
 export async function POST(req: Request) {
@@ -84,45 +78,11 @@ export async function POST(req: Request) {
   const mode = modeOf(session)
   const google = session.google
   if (google && !googleConfigured()) return jsonError(503, "Google isn't configured on this server. Disconnect Google to use the demo.")
-  const workspace = buildWorkspace(session, timeZone)
-  let version = session.workspaceVersion ?? 0
-  // Shared caches: the same question from many visitors costs one upstream call per window.
-  const toolDeps = {
-    search: (query: string, opts: Parameters<typeof webSearch>[1]) =>
-      cached(db, cacheKey("search", { query, ...opts }), 60 * MINUTE, () =>
-        webSearch(query, opts, {
-          tavilyKey: process.env.TAVILY_API_KEY,
-          allowTavily: async () => (await hitLimit(db, "tavily", "all", DAILY_TAVILY_LIMIT, DAY)).ok,
-        }),
-      ),
-    weather: (city: string, days: number) => cached(db, cacheKey("weather", { city, days }), 30 * MINUTE, () => getWeather(city, days)),
-    // Every change is logged so it can be undone; emails wait out a short undo window.
-    recordAction: async (a: Parameters<NonNullable<ToolDeps["recordAction"]>>[0]) => {
-      // Persist the sandbox the moment it changes, so Undo works even while Vaani is still talking.
-      if (workspace instanceof DemoWorkspace) {
-        const v = await saveWorkspace(db, sessionId, workspace.snapshot(), new Date(), version)
-        if (v === null) console.warn("[vaani] sandbox changed mid-turn (undo?); not overwriting")
-        else version = v
-      }
-      return recordAction(db, { sessionId, mode, ...a })
-    },
-    scheduleEmail: (email: { to: string; subject: string; body: string }) => scheduleEmail(db, { sessionId, mode, email }),
-    memory: {
-      add: async (text: string) => {
-        const m = await addMemory(db, memoryOwner(session), text)
-        return { id: m._id, text: m.text }
-      },
-      remove: (id: string) => deleteMemory(db, memoryOwner(session).owner, id),
-    },
-  }
+  const ctx = agentContext(db, session, timeZone)
+  const { workspace, deps: toolDeps } = ctx
   // After the response: send any email whose undo window has passed. Idempotent with the client's commit.
   after(() => drainScheduledEmails(db, sessionId).catch((err) => console.error("[vaani] scheduled send failed:", err?.message)))
-
-  const who = memoryOwner(session)
-  const [reversals, memories] = await Promise.all([recentReversals(db, sessionId, new Date(Date.now() - 30 * MINUTE)), listMemories(db, who.owner)])
-  const notes = [memoryNote(memories)].filter(Boolean).concat(reversals.map((a) =>
-    a.tool === "send_email" ? `User cancelled the email "${a.email?.subject}"; it was not sent.` : `User undid ${a.tool.replace("_", " ")} "${(a.after ?? a.before)?.title}".`,
-  ))
+  const notes = await contextNotes(db, session, body.language)
   const tools = createTools(workspace, toolDeps)
 
   let messages: VaaniUIMessage[]
@@ -138,9 +98,11 @@ export async function POST(req: Request) {
     return jsonError(400, "Invalid message.")
   }
 
+  // Zero-token router: simple look-ups go to the small model, everything else to the big one.
+  const route = routerEnabled() ? routeTurn(messages) : undefined
   let model
   try {
-    model = getModel({ privateData: Boolean(google) })
+    model = getModel({ privateData: Boolean(google), route: route?.route })
   } catch {
     return jsonError(503, "No model that's safe for your Google data is configured. Disconnect Google to use the demo.")
   }
@@ -149,7 +111,8 @@ export async function POST(req: Request) {
     workspace,
     timeZone,
     model,
-    modelId: PRIMARY_MODEL,
+    modelId: route?.route === "light" ? LIGHT_MODEL : PRIMARY_MODEL,
+    route,
     servedBy: model.servedBy,
     hops: model.hops,
     approvalSecret: process.env.TOOL_APPROVAL_SECRET,
@@ -159,7 +122,7 @@ export async function POST(req: Request) {
       await Promise.all([
         saveChat(db, sessionId, body.id, end.messages, new Date(), mode),
         // Skipped if an Undo landed during the turn (see saveWorkspace).
-        end.workspace && saveWorkspace(db, sessionId, end.workspace, new Date(), version),
+        end.workspace && saveWorkspace(db, sessionId, end.workspace, new Date(), ctx.version()),
         recordRun(db, {
           sessionId,
           chatId: body.id,
@@ -169,6 +132,7 @@ export async function POST(req: Request) {
           outputTokens: end.metadata.outputTokens ?? null,
           tools: end.tools,
           outcome: end.outcome,
+          route: end.metadata.trace?.route?.route,
         }),
       ])
     },

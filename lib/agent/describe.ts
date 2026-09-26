@@ -1,0 +1,40 @@
+// Pure helpers shared by the server and the browser (no tool implementations here).
+
+import type { ActionTool } from "@/lib/db/schema"
+
+/** Tools that change the user's world. The agent can propose them; only the user can approve them. */
+export const APPROVAL_REQUIRED = ["create_event", "update_event", "delete_event", "send_email"] as const
+
+const s = (v: unknown) => (typeof v === "string" ? v : "")
+
+/**
+ * The one-line description on an approval card. Built by code from the exact
+ * input that will run, so a model (or an MCP client) can't word its way past it.
+ */
+export function describeProposal(tool: ActionTool, input: Record<string, unknown>, eventTitle?: string): string {
+  switch (tool) {
+    case "create_event":
+      return `Create "${s(input.title)}" on ${s(input.date)} at ${s(input.startTime)} (${Number(input.durationMinutes ?? 60)} min)${input.location ? ` at ${s(input.location)}` : ""}`
+    case "update_event": {
+      const changes = [
+        input.newTitle && `rename to "${s(input.newTitle)}"`,
+        (input.newDate || input.newStartTime) && `move to ${[s(input.newDate), s(input.newStartTime)].filter(Boolean).join(" ")}`,
+        input.newDurationMinutes && `make it ${Number(input.newDurationMinutes)} min`,
+        input.newLocation && `set location to ${s(input.newLocation)}`,
+      ].filter(Boolean)
+      return `Change "${eventTitle ?? s(input.eventId)}": ${changes.join(", ") || "no changes"}`
+    }
+    case "delete_event":
+      return `Delete "${eventTitle ?? s(input.eventId)}"`
+    case "send_email":
+      return `Email ${s(input.to)}: "${s(input.subject)}"`
+  }
+}
+
+/**
+ * Models sometimes double-escape newlines inside nested JSON ("Hi,\\n\\nThanks").
+ * Only applied when the text has escaped newlines and no real ones.
+ */
+export const unescapeNewlines = (text: string) => (text.includes("\\n") && !text.includes("\n") ? text.replace(/\\n/g, "\n") : text)
+
+export const isWriteTool = (name: string): name is ActionTool => (APPROVAL_REQUIRED as readonly string[]).includes(name)

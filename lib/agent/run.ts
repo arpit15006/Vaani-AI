@@ -10,12 +10,15 @@ import {
   type FinishReason,
   type LanguageModel,
   type ModelMessage,
+  type Tool,
 } from "ai"
 import { fitHistory } from "./budget"
+import { leakGuard } from "./leak-guard"
+import { selectTools } from "./router"
 import { contextNote, INSTRUCTIONS } from "./instructions"
-import { APPROVAL_REQUIRED, createTools, type ToolDeps } from "./tools"
+import { APPROVAL_REQUIRED, createTools, validateChange, type ToolDeps } from "./tools"
 import type { VaaniMetadata, VaaniTrace, VaaniUIMessage } from "./types"
-import type { DemoState, Workspace } from "@/lib/workspace/types"
+import { WorkspaceError, type DemoState, type Workspace } from "@/lib/workspace/types"
 import { findConflicts } from "@/lib/scheduling"
 import { isHinglish } from "@/lib/voice/speech"
 import { addMinutes, minutesBetween } from "@/lib/time"
@@ -40,7 +43,7 @@ export function withContext(messages: ModelMessage[], note: string): ModelMessag
   return out
 }
 
-const UNTRUSTED_TOOLS = new Set(["read_email", "list_emails", "web_search"])
+const UNTRUSTED_TOOLS = new Set(["read_email", "list_emails", "web_search", "meeting_prep"])
 
 /**
  * True if, since the user's latest message, a tool returned third-party
@@ -82,9 +85,26 @@ async function clashApproval(workspace: Workspace, start: string, durationMinute
 const CORRECTION_EN = "Heads-up: I haven't actually done that yet, so nothing was scheduled, changed, sent or saved. Say \"go ahead\" and I'll do it properly."
 const CORRECTION_HI = "Ek correction: maine abhi tak asal mein kuch nahi kiya hai, kuch schedule, send ya save nahi hua. \"Haan, kar do\" boliye to main theek se kar deti hoon."
 
+const SINGLE_WRITES = new Set<string>(APPROVAL_REQUIRED)
+
+/**
+ * How many changes the plan made this turn has (0 if none). Once a plan has
+ * 2+, the single-change tools are switched off so the model has to put every
+ * change into one propose_changes call: one card, one approval.
+ */
+export function plannedChanges(steps: { toolCalls: { toolName: string; input: unknown }[] }[]): number {
+  let most = 0
+  for (const call of steps.flatMap((s) => s.toolCalls)) {
+    if (call.toolName !== "make_plan") continue
+    const planSteps = (call.input as { steps?: { tool?: string }[] })?.steps ?? []
+    most = Math.max(most, planSteps.filter((st) => st.tool && SINGLE_WRITES.has(st.tool)).length)
+  }
+  return most
+}
+
 export type RunOutcome = "completed" | "awaiting-approval" | "error" | "aborted" | "unverified-claim"
 
-const WRITE_TOOLS = new Set(["create_event", "update_event", "delete_event", "send_email", "remember", "forget"])
+const WRITE_TOOLS = new Set(["create_event", "update_event", "delete_event", "send_email", "remember", "forget", "create_routine", "delete_routine", "propose_changes"])
 // "I'll keep that in mind" / "noted" without a remember call is a promise the chat can't keep.
 const MEMORY_CLAIM = /\b(i'?ll|i will|i'?ve|i have)\s+(remember|keep\b.{0,30}\bin mind|noted|saved)|\byaad rakh(ungi|unga|oongi|lungi|liya)\b/i
 const ACTION_CLAIM = /\b(i'?ve|i have|done|successfully)\b.{0,40}\b(deleted|removed|cancel+ed|added|created|scheduled|booked|moved|rescheduled|updated|sent|emailed)\b|\b(deleted|removed|cancel+ed|added|scheduled|rescheduled|sent)\b.{0,20}\b(for you|successfully)\b|\b(delete|hata|add|bhej|schedule) kar (diya|di|dia)\b/i
@@ -117,6 +137,8 @@ function publicError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error)
   // The outer stream re-raises errors the inner stream already sanitised; don't log those twice.
   if (message === RATE_LIMITED || message === GENERIC || message === TOO_LARGE) return message
+  // Workspace errors are written for people ("No event with id ..."), and the model needs them to recover.
+  if (error instanceof WorkspaceError) return message
   console.error("[vaani] agent error:", message)
   if (/request too large|413/i.test(message)) return TOO_LARGE
   return /rate.?limit|429|quota|tokens per minute/i.test(message) ? RATE_LIMITED : GENERIC
@@ -141,6 +163,8 @@ export async function runVaani(opts: {
   toolDeps?: ToolDeps
   /** Extra facts for the [Context] note, e.g. "User undid create event X". */
   contextNotes?: string[]
+  /** The router's choice, shown in the trace. */
+  route?: VaaniTrace["route"]
   onEnd?: (end: RunEnd) => Promise<void> | void
 }) {
   const { workspace, timeZone } = opts
@@ -161,7 +185,16 @@ export async function runVaani(opts: {
   // Trace for the "Why?" panel. An approval continuation extends the paused turn's trace.
   const last = opts.messages.at(-1)
   const prior = last?.role === "assistant" ? last.metadata?.trace : undefined
-  const trace: VaaniTrace = { steps: [...(prior?.steps ?? [])], toolMs: { ...(prior?.toolMs ?? {}) }, fallbacks: [...(prior?.fallbacks ?? [])] }
+  const trace: VaaniTrace = {
+    steps: [...(prior?.steps ?? [])],
+    toolMs: { ...(prior?.toolMs ?? {}) },
+    fallbacks: [...(prior?.fallbacks ?? [])],
+    // The route that matters is the one chosen for the user's request, not the resume.
+    route: prior?.route ?? opts.route,
+  }
+  // Zero-token tool selection: optional tools only when the request is about them.
+  const offered = selectTools(opts.messages, Object.keys(tools))
+  trace.tools = { offered: offered.length, total: Object.keys(tools).length }
   const priorSteps = trace.steps.length
   let stepStarted = startedAt
   let failed = false
@@ -216,6 +249,25 @@ export async function runVaani(opts: {
               : ("user-approval" as const),
           remember: memoryApproval,
           forget: memoryApproval,
+          // One card for a whole plan. Every change is validated against its tool's schema
+          // first (the model fixes invalid ones), and warnings are computed by code.
+          propose_changes: async (input: { changes: { tool: string; input: Record<string, unknown> }[] }, { messages }: { messages: ModelMessage[] }) => {
+            const warnings: string[] = []
+            for (const [i, change] of input.changes.entries()) {
+              const valid = await validateChange(tools as unknown as Record<string, Tool>, change)
+              if (!valid.success) return { type: "denied" as const, reason: `Change ${i + 1} (${change.tool}) is invalid: ${valid.error}. Fix it and call propose_changes again.` }
+              const v = valid.value
+              if (change.tool === "create_event") {
+                const clash = await clashApproval(workspace, `${v.date}T${v.startTime}`, Number(v.durationMinutes ?? 60))
+                if (typeof clash === "object") warnings.push(clash.reason)
+              }
+              if (change.tool === "send_email" && unverifiedRecipient(String(v.to), messages, owner.email)) warnings.push(`${v.to} doesn't appear in your inbox, calendar or this chat`)
+            }
+            return warnings.length ? { type: "user-approval" as const, reason: warnings.join(". ") } : ("user-approval" as const)
+          },
+          // A routine acts on its own later, so setting one up always needs a person.
+          create_routine: "user-approval" as const,
+          delete_routine: "user-approval" as const,
           // The approval card warns about clashes, computed by code, not the model.
           create_event: async (input: { date: string; startTime: string; durationMinutes?: number }) =>
             clashApproval(workspace, `${input.date}T${input.startTime}`, input.durationMinutes ?? 60),
@@ -227,6 +279,9 @@ export async function runVaani(opts: {
           },
         },
         experimental_toolApprovalSecret: opts.approvalSecret,
+        prepareStep: ({ steps }) => ({
+          activeTools: (plannedChanges(steps) >= 2 ? offered.filter((n) => !SINGLE_WRITES.has(n)) : offered) as (keyof typeof tools)[],
+        }),
         stopWhen: isStepCount(MAX_STEPS),
         providerOptions: opts.providerOptions,
         // The fallback chain already routes around 429s; one retry of the whole chain is plenty.
@@ -277,7 +332,25 @@ export async function runVaani(opts: {
         messageMetadata: ({ part }) => (part.type === "start" ? metadata : undefined),
       })
       const reader = ui.getReader()
-      for (let r = await reader.read(); !r.done; r = await reader.read()) writer.write(r.value)
+      // Every text part passes through the leak guard (short hold-back, instruction fingerprints).
+      const guards = new Map<string, ReturnType<typeof leakGuard>>()
+      for (let r = await reader.read(); !r.done; r = await reader.read()) {
+        const chunk = r.value
+        if (chunk.type === "text-start") guards.set(chunk.id, leakGuard())
+        if (chunk.type === "text-delta") {
+          const guard = guards.get(chunk.id)
+          const delta = guard ? guard.push(chunk.delta) : chunk.delta
+          if (delta) writer.write({ ...chunk, delta })
+          continue
+        }
+        if (chunk.type === "text-end") {
+          const guard = guards.get(chunk.id)
+          const rest = guard?.end()
+          if (rest) writer.write({ type: "text-delta", id: chunk.id, delta: rest })
+          if (guard?.leaked) console.warn("[vaani] blocked a reply reciting the instructions")
+        }
+        writer.write(chunk)
+      }
 
       let finishReason: FinishReason | undefined
       try {

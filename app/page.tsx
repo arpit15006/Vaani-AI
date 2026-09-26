@@ -1,5 +1,5 @@
 import Link from "next/link"
-import { ArrowRight, AudioLines, Check, Database, FlaskConical, Layers, ShieldCheck, Workflow, X } from "lucide-react"
+import { ArrowRight, AudioLines, BellRing, Check, Database, FlaskConical, Gauge, Languages, Layers, ShieldCheck, Workflow, X } from "lucide-react"
 import { buttonVariants } from "@/components/ui/button-variants"
 import { ThemeToggle } from "@/components/ui/theme-toggle"
 import { cn } from "@/lib/utils"
@@ -20,7 +20,7 @@ const PILLARS = [
   {
     icon: ShieldCheck,
     title: "Signed approvals",
-    body: "Reading is automatic. Sending or changing anything pauses for you, and each approval is HMAC-signed to the exact action, so it can't be forged or edited.",
+    body: "Reading is automatic. Sending or changing anything pauses for you, and each approval is HMAC-signed to the exact action. Background jobs and connected apps can only propose changes; they wait in your Agent tab.",
   },
   {
     icon: Database,
@@ -30,12 +30,27 @@ const PILLARS = [
   {
     icon: Layers,
     title: "Free-tier fallback chain",
-    body: "Each model has its own rate limit, so a 429 hops straight to the next one (gpt-oss-120b, then 20b, then Qwen) instead of making you wait. Every turn's model, latency and tokens are recorded.",
+    body: "A zero-token router sends simple look-ups to a small model and offers only the tools a request needs. A 429 hops straight to the next model (gpt-oss-120b, 20b, Qwen, Gemini) instead of making you wait.",
   },
   {
     icon: FlaskConical,
     title: "Tested against attacks",
     body: "The demo inbox contains a prompt-injection email. Tests with a scripted model prove it can't send mail without approval, and CI runs them on every push.",
+  },
+  {
+    icon: BellRing,
+    title: "Works while you're away",
+    body: "It works while you're away: inbox triage with drafted replies, meeting prep briefs, routines like \"every Friday, summarise my week\", reminders and an 8 am briefing, pushed to your phone. It's also an MCP server for Cursor and VS Code.",
+  },
+  {
+    icon: Languages,
+    title: "Six languages",
+    body: "English, Hindi/Hinglish, Tamil, Telugu, Bengali and Marathi. Whisper gets a language hint, replies come back in the native script with a matching voice, and spoken approvals understand \"aam\", \"avunu\" and \"ho\".",
+  },
+  {
+    icon: Gauge,
+    title: "Measured, not claimed",
+    body: "25 eval scenarios and a 13-attack red team run nightly, scored in code, not by another LLM. Every reply has a \"Why?\" trace of model calls, tools, timings and fallback hops, and /metrics shows the live numbers.",
   },
 ]
 
@@ -70,7 +85,7 @@ export default function LandingPage() {
         <section className="grid items-center gap-12 py-16 md:grid-cols-[1.1fr_1fr] md:py-24">
           <div className="space-y-6">
             <h1 className="text-4xl font-semibold tracking-tight text-balance md:text-5xl">
-              Your calendar and inbox, handled. In English or Hinglish.
+              Your calendar and inbox, handled. In English, Hinglish and more.
             </h1>
             <p className="text-lg text-muted-foreground text-pretty">
               Talk or type. Vaani checks your schedule, reads your mail and drafts replies on its own, and never sends or changes

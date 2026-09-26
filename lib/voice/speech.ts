@@ -1,3 +1,4 @@
+import { detectLang, LANGS, type LangCode } from "./languages"
 // Pure helpers for the voice loop; no browser APIs here so they're unit-testable.
 
 /**
@@ -32,13 +33,21 @@ export function cleanForSpeech(text: string): string {
     .trim()
 }
 
-const DEVANAGARI = /[ऀ-ॿ]/
+const DEVANAGARI = /[\u0900-\u097F]/
 // Words that are distinctly Hindi. Avoid ones that are also common English ("do", "main").
 const HINGLISH_WORDS = /\b(hai|hain|kal|aaj|baje|kar|karo|karna|dijiye|ke|ka|ki|ko|saath|mein|nahi|haan|kya|aap|aapka|aapke|mera|meri|rakh|bhej|batao|shaam|subah|raat|hoon|gaya|diya)\b/gi
 
 /** Hindi in either script: Roman Hinglish or Devanagari. */
 export function isHinglish(text: string): boolean {
   return DEVANAGARI.test(text) || (text.match(HINGLISH_WORDS)?.length ?? 0) >= 2
+}
+
+/** The language to *speak back* in: Roman Hinglish counts as Hindi here. */
+export function replyLang(userText: string, preferred: LangCode = "auto"): LangCode {
+  const script = detectLang(userText, preferred)
+  if (script !== "en") return script
+  if (isHinglish(userText)) return "hi"
+  return preferred !== "auto" && preferred !== "hi" && preferred !== "en" ? preferred : "en"
 }
 
 export interface VoiceLike {
@@ -51,11 +60,16 @@ export interface VoiceLike {
  * Hindi script gets a hi-IN voice. Everything else gets an Indian English voice
  * when one exists: it pronounces Roman-script Hinglish far better than US/UK voices.
  */
-export function pickVoice<V extends VoiceLike>(voices: V[], text: string): V | undefined {
+export function pickVoice<V extends VoiceLike>(voices: V[], text: string, preferred: LangCode = "auto"): V | undefined {
   const byLang = (prefix: string) => voices.filter((v) => v.lang.replace("_", "-").toLowerCase().startsWith(prefix))
   const rank = (v: V) => (/google|natural|enhanced|premium|neural/i.test(v.name) ? 0 : 1) + (v.localService === false ? 0 : 0.5)
   const best = (list: V[]) => [...list].sort((a, b) => rank(a) - rank(b))[0]
-  if (DEVANAGARI.test(text)) return best(byLang("hi")) ?? best(byLang("en-in"))
+  const lang = detectLang(text, preferred)
+  // Indian scripts need a voice for that language; an English voice reading Tamil is gibberish.
+  if (lang === "ta" || lang === "te" || lang === "bn") return best(byLang(lang))
+  if (lang === "mr") return best(byLang("mr")) ?? best(byLang("hi"))
+  if (lang === "hi") return best(byLang("hi"))
+  // Latin script (English or Roman Hinglish): Indian English pronounces both best.
   return best(byLang("en-in")) ?? best(byLang("en-gb")) ?? best(byLang("en"))
 }
 
@@ -78,11 +92,23 @@ export function isEcho(transcript: string, recentlySpoken: string): boolean {
   return overlap / heard.length >= 0.6
 }
 
-/** The spoken question for an approval card, so voice users don't have to look. */
-export function describeApproval(tool: string, input: Record<string, unknown>, hinglish: boolean, eventTitle?: string, warning?: string): string {
+/** The spoken question for an approval card, in the user's language, so voice users don't have to look. */
+export function describeApproval(tool: string, input: Record<string, unknown>, lang: LangCode, eventTitle?: string, warning?: string): string {
+  const hinglish = lang === "hi"
   const heads = warning ? (hinglish ? `Dhyan dijiye: ${warning}. ` : `Heads up: ${warning}. `) : ""
-  const ask = `${heads}${hinglish ? "Karun? Haan ya na boliye." : "Should I go ahead? Say yes or no."}`
   const when = input.date && input.startTime ? ` ${hinglish ? "" : "on "}${input.date} ${hinglish ? "ko" : "at"} ${input.startTime}` : ""
+  if (lang !== "en" && lang !== "hi" && lang !== "auto") {
+    // Short native question; titles and times stay as they are.
+    const what = tool === "send_email" ? `${input.to}: "${input.subject}"` : `"${input.title ?? eventTitle ?? ""}"${input.date ? ` ${input.date}` : ""}${input.startTime ? ` ${input.startTime}` : ""}`
+    return `${warning ? `${warning}. ` : ""}${what}. ${LANGS[lang].ask}`
+  }
+  const ask = `${heads}${hinglish ? LANGS.hi.ask : LANGS.en.ask}`
+  if (tool === "propose_changes") {
+    // A plan: say how many changes and what they are, then ask once.
+    const changes = (input.changes ?? []) as { tool: string; input: Record<string, unknown> }[]
+    const list = changes.map((c) => describeApproval(c.tool, c.input, lang).replace(/\s*(Should I go ahead\?|Karun\?).*$/, "").trim()).join(" ")
+    return hinglish ? `${changes.length} changes karne hain. ${list} ${ask}` : `${changes.length} changes: ${list} ${ask}`
+  }
   switch (tool) {
     case "send_email":
       return hinglish ? `${input.to} ko "${input.subject}" email bhejna hai. ${ask}` : `I'll email ${input.to} with the subject "${input.subject}". ${ask}`

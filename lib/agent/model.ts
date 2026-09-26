@@ -60,6 +60,7 @@ function buildChain(): ChainEntry[] {
 const CHAIN = buildChain()
 
 export const PRIMARY_MODEL = CHAIN[0]?.label ?? "none"
+export const LIGHT_MODEL = CHAIN.find((c) => c.label === "groq/gpt-oss-20b")?.label ?? PRIMARY_MODEL
 export const MODEL_LABELS = CHAIN.map((c) => c.label)
 
 /**
@@ -67,8 +68,14 @@ export const MODEL_LABELS = CHAIN.map((c) => c.label)
  * With privateData (a real Google account), providers that may train on
  * free-tier prompts are left out.
  */
-export function getModel(opts: { privateData: boolean }): FallbackModel {
-  const entries = CHAIN.filter((c) => !(opts.privateData && c.trainsOnFreeTierData))
+export function getModel(opts: { privateData: boolean; route?: "light" | "heavy" }): FallbackModel {
+  let entries = CHAIN.filter((c) => !(opts.privateData && c.trainsOnFreeTierData))
+  if (opts.route === "light") {
+    // Same chain, small model first: the big model's quota is kept for hard turns
+    // but still backs up the small one if it's rate limited.
+    const light = entries.find((e) => e.label === "groq/gpt-oss-20b")
+    if (light) entries = [light, ...entries.filter((e) => e !== light)]
+  }
   if (entries.length === 0) throw new Error("No language model is configured")
   return withFallback(
     entries.map((e) => e.model),

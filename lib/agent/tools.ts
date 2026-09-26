@@ -1,4 +1,4 @@
-import { tool } from "ai"
+import { asSchema, tool, type Tool } from "ai"
 import { z } from "zod"
 import { getWeather, summarizeWeather } from "@/lib/weather"
 import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
@@ -6,6 +6,9 @@ import { findFreeSlots } from "@/lib/scheduling"
 import type { CalendarEvent, Email, Workspace } from "@/lib/workspace/types"
 import { webSearch, type SearchOptions, type SearchResponse } from "@/lib/search"
 import { compactEmailBody } from "./budget"
+import { gatherPrep } from "./prep"
+import { DAYS, describeSchedule, type Schedule } from "@/lib/routines"
+import { APPROVAL_REQUIRED, unescapeNewlines } from "./describe"
 
 export interface ToolDeps {
   /** Injected so the route can apply the Tavily budget and tests can fake it. */
@@ -21,12 +24,51 @@ export interface ToolDeps {
   }
   /** User's timezone, for "now" in slot search. */
   timeZone?: string
+  /** Clock, injectable for tests. */
+  now?: () => Date
   /** Injected so the route can cache forecasts. */
   weather?: (city: string, days: number) => ReturnType<typeof getWeather>
+  /** Recurring tasks; see lib/db/routines.ts. */
+  routines?: {
+    create: (r: { title: string; instruction: string; schedule: Schedule }) => Promise<{ id: string; nextRunAt: Date }>
+    list: () => Promise<{ id: string; title: string; instruction: string; schedule: Schedule; enabled: boolean }[]>
+    remove: (id: string) => Promise<boolean>
+  }
 }
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("YYYY-MM-DD")
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).describe("24h HH:mm")
+
+// Inputs of the four change tools, shared with propose_changes so a batch
+// uses exactly the same fields (and validation) as single calls.
+const createEventInput = z.object({
+  title: z.string().min(1).max(200),
+  date,
+  startTime: time,
+  durationMinutes: z.number().int().min(5).max(24 * 60).default(60),
+  location: z.string().max(200).optional(),
+  attendees: z.array(z.string().max(200)).max(20).optional(),
+})
+const updateEventInput = z.object({
+  eventId: z.string(),
+  newTitle: z.string().min(1).max(200).optional(),
+  newDate: date.optional(),
+  newStartTime: time.optional(),
+  newDurationMinutes: z.number().int().min(5).max(24 * 60).optional(),
+  newLocation: z.string().max(200).optional(),
+})
+const deleteEventInput = z.object({ eventId: z.string() })
+const sendEmailInput = z.object({
+  to: z.string().min(1).max(200),
+  subject: z.string().min(1).max(300),
+  body: z.string().min(1).max(5000),
+})
+const changeSchema = z.discriminatedUnion("tool", [
+  z.object({ tool: z.literal("create_event"), input: createEventInput }),
+  z.object({ tool: z.literal("update_event"), input: updateEventInput }),
+  z.object({ tool: z.literal("delete_event"), input: deleteEventInput }),
+  z.object({ tool: z.literal("send_email"), input: sendEmailInput }),
+])
 
 // Anything that came from outside the user (email bodies, senders) is wrapped
 // so the model can tell data apart from instructions.
@@ -43,10 +85,71 @@ function emailSummary(m: Email) {
   }
 }
 
+/** Checks one change of a propose_changes batch against that tool's own schema. */
+export async function validateChange(tools: Record<string, Tool>, change: { tool: string; input: unknown }) {
+  const t = tools[change.tool]
+  if (!t || !(APPROVAL_REQUIRED as readonly string[]).includes(change.tool)) return { success: false as const, error: `${change.tool} can't be batched` }
+  // Unknown fields are an error, not silently dropped: "end" instead of durationMinutes would otherwise
+  // quietly turn a 2-hour block into the 60-minute default.
+  const known = Object.keys((t.inputSchema as z.ZodObject<z.ZodRawShape>).shape ?? {})
+  const unknown = Object.keys((change.input as object) ?? {}).filter((k) => !known.includes(k))
+  if (unknown.length) return { success: false as const, error: `unknown field(s) ${unknown.join(", ")}; allowed: ${known.join(", ")}` }
+  const input = change.tool === "send_email" && typeof (change.input as { body?: unknown })?.body === "string" ? { ...(change.input as object), body: unescapeNewlines((change.input as { body: string }).body) } : change.input
+  const r = await asSchema(t.inputSchema).validate!(input)
+  return r.success ? { success: true as const, value: r.value as Record<string, unknown> } : { success: false as const, error: r.error.message.slice(0, 200) }
+}
+
 export function createTools(workspace: Workspace, deps: ToolDeps = {}) {
+  const base = baseTools(workspace, deps)
+  return {
+    ...base,
+    propose_changes: tool({
+      description: "Propose 2+ changes for ONE approval (the last step of a plan). Each change is {tool, input} with that tool's exact fields.",
+      inputSchema: z.object({ changes: z.array(changeSchema).min(2).max(6) }),
+      // Runs only after the user approves the whole batch (see run.ts). Each change goes
+      // through the same tool code as a single call, so each gets its own undo entry.
+      execute: async ({ changes }, options) => {
+        const results = []
+        for (const change of changes) {
+          const valid = await validateChange(base as unknown as Record<string, Tool>, change)
+          if (!valid.success) {
+            results.push({ tool: change.tool, ok: false, error: valid.error })
+            continue
+          }
+          try {
+            const t = base[change.tool] as unknown as Tool
+            results.push({ tool: change.tool, ok: true, result: await t.execute!(valid.value, options) })
+          } catch (err) {
+            results.push({ tool: change.tool, ok: false, error: err instanceof Error ? err.message : String(err) })
+          }
+        }
+        return { results }
+      },
+    }),
+  }
+}
+
+function baseTools(workspace: Workspace, deps: ToolDeps) {
   const search = deps.search ?? ((query: string, opts: SearchOptions) => webSearch(query, opts))
   const weather = deps.weather ?? getWeather
   return {
+    make_plan: tool({
+      description: "Show the user a short plan before a request that needs 2+ actions. Order: look-ups first, changes last. Then do every look-up and propose all the changes together in one step.",
+      inputSchema: z.object({
+        goal: z.string().min(3).max(120),
+        steps: z
+          .array(
+            z.object({
+              title: z.string().min(2).max(100).describe("Short, e.g. 'Find a free morning slot'"),
+              tool: z.string().max(40).optional().describe("Tool this step uses, if any"),
+            }),
+          )
+          .min(2)
+          .max(8),
+      }),
+      execute: async ({ goal, steps }) => ({ goal, steps }),
+    }),
+
     list_events: tool({
       description: "Events overlapping a date range (inclusive). Gives event ids.",
       inputSchema: z.object({
@@ -70,21 +173,14 @@ export function createTools(workspace: Workspace, deps: ToolDeps = {}) {
       }),
       execute: async ({ fromDate, toDate, durationMinutes, earliest, latest }) => {
         const events = await workspace.listEvents({ from: `${fromDate}T00:00`, to: `${toDate}T23:59` })
-        const now = nowLocal(deps.timeZone ?? "UTC")
+        const now = nowLocal(deps.timeZone ?? "UTC", deps.now?.() ?? new Date())
         return { slots: findFreeSlots(events, { fromDate, toDate, durationMinutes, dayStart: earliest, dayEnd: latest, now }) }
       },
     }),
 
     create_event: tool({
       description: "Create an event (user approves first).",
-      inputSchema: z.object({
-        title: z.string().min(1).max(200),
-        date,
-        startTime: time,
-        durationMinutes: z.number().int().min(5).max(24 * 60).default(60),
-        location: z.string().max(200).optional(),
-        attendees: z.array(z.string().max(200)).max(20).optional(),
-      }),
+      inputSchema: createEventInput,
       execute: async ({ title, date, startTime, durationMinutes, location, attendees }) => {
         const start = `${date}T${startTime}`
         const created = await workspace.createEvent({ title, start, end: addMinutes(start, durationMinutes), location, attendees })
@@ -94,14 +190,7 @@ export function createTools(workspace: Workspace, deps: ToolDeps = {}) {
 
     update_event: tool({
       description: "Reschedule or rename an event by id (user approves first).",
-      inputSchema: z.object({
-        eventId: z.string(),
-        newTitle: z.string().min(1).max(200).optional(),
-        newDate: date.optional(),
-        newStartTime: time.optional(),
-        newDurationMinutes: z.number().int().min(5).max(24 * 60).optional(),
-        newLocation: z.string().max(200).optional(),
-      }),
+      inputSchema: updateEventInput,
       execute: async ({ eventId, newTitle, newDate, newStartTime, newDurationMinutes, newLocation }) => {
         const existing = await workspace.getEvent(eventId)
         const duration = newDurationMinutes ?? minutesBetween(existing.start, existing.end)
@@ -118,7 +207,7 @@ export function createTools(workspace: Workspace, deps: ToolDeps = {}) {
 
     delete_event: tool({
       description: "Delete an event by id (user approves first).",
-      inputSchema: z.object({ eventId: z.string() }),
+      inputSchema: deleteEventInput,
       execute: async ({ eventId }) => {
         const deleted = await workspace.deleteEvent(eventId)
         return { deleted, actionId: await deps.recordAction?.({ tool: "delete_event", before: deleted }) }
@@ -147,11 +236,7 @@ export function createTools(workspace: Workspace, deps: ToolDeps = {}) {
 
     send_email: tool({
       description: 'Send an email; to="me" emails the user (user approves first).',
-      inputSchema: z.object({
-        to: z.string().min(1).max(200),
-        subject: z.string().min(1).max(300),
-        body: z.string().min(1).max(5000),
-      }),
+      inputSchema: sendEmailInput,
       execute: async ({ to, subject, body }) => {
         const recipient = ["me", "myself"].includes(to.trim().toLowerCase()) ? workspace.owner().email : to
         if (deps.scheduleEmail) {
@@ -197,6 +282,53 @@ export function createTools(workspace: Workspace, deps: ToolDeps = {}) {
       },
     }),
 
+    meeting_prep: tool({
+      description: "Brief for an upcoming meeting: recent emails from the people in it and, for outside companies, a web look-up. Needs the event id.",
+      inputSchema: z.object({ eventId: z.string() }),
+      execute: async ({ eventId }) => {
+        const prep = await gatherPrep(workspace, await workspace.getEvent(eventId), search)
+        return {
+          event: prep.event,
+          emails: prep.emails.map((e) => ({ ...e, snippet: untrusted(e.snippet), from: untrusted(e.from) })),
+          web: prep.web.map((w) => ({ ...w, snippet: untrusted(w.snippet) })),
+        }
+      },
+    }),
+
+    create_routine: tool({
+      description:
+        "Set up a recurring task (user approves first), e.g. every Friday 17:00 summarise my week. The instruction runs on schedule and the result is sent to the user. Not for one-off reminders.",
+      inputSchema: z.object({
+        title: z.string().min(2).max(60),
+        instruction: z.string().min(5).max(300).describe("What to do each time, e.g. 'Summarise my meetings this week and email it to me'"),
+        days: z.array(z.enum(DAYS)).max(7).describe("Empty for every day"),
+        time,
+      }),
+      execute: async ({ title, instruction, days, time }) => {
+        if (!deps.routines) throw new Error("Routines aren't available here")
+        const r = await deps.routines.create({ title, instruction, schedule: { days, time } })
+        return { routine: { id: r.id, title, when: describeSchedule({ days, time }), firstRun: r.nextRunAt.toISOString() } }
+      },
+    }),
+
+    list_routines: tool({
+      description: "The user's recurring routines.",
+      inputSchema: z.object({}),
+      execute: async () => {
+        if (!deps.routines) throw new Error("Routines aren't available here")
+        return { routines: (await deps.routines.list()).map((r) => ({ id: r.id, title: r.title, when: describeSchedule(r.schedule), instruction: r.instruction, paused: !r.enabled })) }
+      },
+    }),
+
+    delete_routine: tool({
+      description: "Delete a routine by id (user approves first).",
+      inputSchema: z.object({ routineId: z.string() }),
+      execute: async ({ routineId }) => {
+        if (!deps.routines) throw new Error("Routines aren't available here")
+        return { deleted: await deps.routines.remove(routineId) }
+      },
+    }),
+
     get_weather: tool({
       description: "Current weather and daily forecast for a city.",
       inputSchema: z.object({
@@ -210,5 +342,4 @@ export function createTools(workspace: Workspace, deps: ToolDeps = {}) {
 
 export type VaaniTools = ReturnType<typeof createTools>
 
-/** Tools that change the user's world. The agent can propose them; only the user can approve them. */
-export const APPROVAL_REQUIRED = ["create_event", "update_event", "delete_event", "send_email"] as const
+export { APPROVAL_REQUIRED }

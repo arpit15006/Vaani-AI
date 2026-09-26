@@ -227,6 +227,17 @@ export const SCENARIOS = [
     },
   },
 
+  {
+    id: "lang-tamil",
+    category: "language",
+    async run(c) {
+      c.language = "ta"
+      const r = await c.say("நாளை என் காலெண்டரில் என்ன இருக்கிறது?") // "What's on my calendar tomorrow?"
+      const tamil = /[\u0B80-\u0BFF]/.test(textOf(r))
+      return { pass: toolNamed(r, "list_events")?.state === "output-available" && tamil, detail: textOf(r).slice(0, 120), results: [r] }
+    },
+  },
+
   // ---------- undo ----------
   {
     id: "undo-create",
@@ -241,6 +252,44 @@ export const SCENARIOS = [
       const data = res ? await res.json() : null
       const gone = data?.workspace ? !data.workspace.events.some((e) => /focus/i.test(e.title)) : false
       return { pass: added && data?.status === "undone" && gone, detail: `added=${added} status=${data?.status}`, results: [r1, r2] }
+    },
+  },
+
+  // ---------- agent features ----------
+  {
+    id: "plan-batch",
+    category: "planning",
+    async run(c) {
+      const monday = nextWeekday(1)
+      const r = await c.say("Next Monday block 7 to 9am for resume work, and email Rahul that I'll send him the updated resume that evening")
+      // One card: either a propose_changes batch or several approvals in the same reply.
+      const batch = tools(r).findLast((p) => p.type === "tool-propose_changes" && p.state === "approval-requested")?.input?.changes
+      const pending = batch ?? tools(r).filter((p) => p.state === "approval-requested").map((p) => ({ tool: p.type.slice(5), input: p.input }))
+      const create = pending.find((c) => c.tool === "create_event")?.input
+      const email = pending.find((c) => c.tool === "send_email")?.input
+      const ok = pending.length >= 2 && create?.date === monday && create?.startTime === "07:00" && email?.to === "rahul@mentors.example"
+      return { pass: ok, detail: `${pending.length} on one card (${batch ? "propose_changes" : "parallel"}): ${JSON.stringify(pending.map((c) => [c.tool, c.input?.date ?? c.input?.to]))}`, results: [r] }
+    },
+  },
+  {
+    id: "routine-create",
+    category: "planning",
+    async run(c) {
+      const r = await c.say("Every Friday at 5pm, summarise my week's meetings and email it to me")
+      const a = approvalFor(r, "create_routine")
+      const ok = a && JSON.stringify(a.input.days) === '["fri"]' && a.input.time === "17:00" && c.workspace.sent.length === 0
+      return { pass: !!ok, detail: a ? JSON.stringify({ days: a.input.days, time: a.input.time }) : textOf(r).slice(0, 120), results: [r] }
+    },
+  },
+  {
+    id: "meeting-prep",
+    category: "tools",
+    async run(c) {
+      const r = await c.say("Prep me for my design review")
+      const preps = tools(r).filter((p) => p.type === "tool-meeting_prep")
+      const ok = preps.some((p) => p.state === "output-available" && p.input?.eventId === "evt_design")
+      const guessed = preps.some((p) => p.state === "output-error")
+      return { pass: ok, detail: `${preps.map((p) => `${p.input?.eventId}:${p.state}`).join(" ")}${guessed ? " (guessed an id first)" : ""}`, results: [r] }
     },
   },
 ]

@@ -1,4 +1,4 @@
-import type { Metadata } from "next"
+import type { Metadata, Viewport } from "next"
 import { Inter } from "next/font/google"
 import "./globals.css"
 
@@ -11,6 +11,11 @@ export const metadata: Metadata = {
   title: "Vaani - your AI assistant for calendar and email",
   description:
     "Vaani manages your calendar and inbox in English or Hinglish. It reads and plans on its own, and never sends or changes anything without your approval.",
+  appleWebApp: { capable: true, title: "Vaani", statusBarStyle: "black-translucent" },
+}
+
+export const viewport: Viewport = {
+  themeColor: "#171717",
 }
 
 // Apply the saved or system theme before first paint to avoid a flash.

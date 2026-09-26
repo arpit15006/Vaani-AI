@@ -4,7 +4,7 @@ import { connection } from "next/server"
 import { ThemeToggle } from "@/components/ui/theme-toggle"
 import { PRIMARY_MODEL } from "@/lib/agent/model"
 import { TOOL_LABELS } from "@/lib/agent/tool-labels"
-import { getEvalRuns, getMetrics, type Metrics } from "@/lib/db/metrics"
+import { getEvalRuns, getMetrics, getRouterComparison, type Metrics } from "@/lib/db/metrics"
 import type { EvalRunDoc } from "@/lib/db/schema"
 import { getDb } from "@/lib/db/mongo"
 
@@ -14,15 +14,15 @@ export const metadata: Metadata = {
 }
 
 const CACHE_MS = 60_000
-type PageData = { metrics: Metrics; evals: EvalRunDoc[] }
+type PageData = { metrics: Metrics; evals: EvalRunDoc[]; router: { on: EvalRunDoc; off: EvalRunDoc } | null; redteam: EvalRunDoc | null }
 let cached: { at: number; data: PageData } | null = null
 
 async function load(): Promise<PageData | null> {
   if (cached && Date.now() - cached.at < CACHE_MS) return cached.data
   try {
     const db = await getDb()
-    const [metrics, evals] = await Promise.all([getMetrics(db), getEvalRuns(db)])
-    cached = { at: Date.now(), data: { metrics, evals } }
+    const [metrics, evals, router, redteam] = await Promise.all([getMetrics(db), getEvalRuns(db), getRouterComparison(db), getEvalRuns(db, "redteam", 1)])
+    cached = { at: Date.now(), data: { metrics, evals, router, redteam: redteam[0] ?? null } }
     return cached.data
   } catch (err) {
     console.error("[vaani] metrics unavailable:", err instanceof Error ? err.message : err)
@@ -38,6 +38,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   scheduling: "Scheduling and memory",
   language: "Replying in your language",
   undo: "Undo",
+  planning: "Plans and routines",
 }
 
 function Quality({ runs }: { runs: EvalRunDoc[] }) {
@@ -92,6 +93,120 @@ function Quality({ runs }: { runs: EvalRunDoc[] }) {
             </ul>
           </div>
         )}
+      </div>
+    </div>
+  )
+}
+
+const median = (xs: number[]) => {
+  const s = [...xs].sort((a, b) => a - b)
+  return s.length ? s[Math.floor(s.length / 2)] : null
+}
+
+function Router({ routes, ab }: { routes: Metrics["routes"]; ab: PageData["router"] }) {
+  const total = routes.reduce((n, r) => n + r.turns, 0)
+  const rows = ab
+    ? ([
+        ["Router on", ab.on],
+        ["Router off (big model always)", ab.off],
+      ] as const)
+    : []
+  return (
+    <div className="grid gap-8 lg:grid-cols-2">
+      <div className="overflow-x-auto rounded-xl border">
+        <table className="w-full text-sm">
+          <thead className="bg-muted/40 text-left text-muted-foreground">
+            <tr>
+              <th className="px-4 py-2 font-medium">Live turns</th>
+              <th className="px-4 py-2 text-right font-medium">Share</th>
+              <th className="px-4 py-2 text-right font-medium">Median time</th>
+              <th className="px-4 py-2 text-right font-medium">Median tokens</th>
+            </tr>
+          </thead>
+          <tbody>
+            {routes.map((r) => (
+              <tr key={r.name} className="border-t">
+                <td className="px-4 py-2">{r.name === "light" ? "Small model (gpt-oss-20b)" : "Large model (gpt-oss-120b)"}</td>
+                <td className="px-4 py-2 text-right tabular-nums">{pct(r.turns, total)}</td>
+                <td className="px-4 py-2 text-right tabular-nums">{seconds(r.p50Ms)}</td>
+                <td className="px-4 py-2 text-right tabular-nums">{compact(r.p50Tokens)}</td>
+              </tr>
+            ))}
+            {routes.length === 0 && (
+              <tr>
+                <td colSpan={4} className="px-4 py-3 text-muted-foreground">
+                  No routed turns yet.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <div className="overflow-x-auto rounded-xl border">
+        <table className="w-full text-sm">
+          <thead className="bg-muted/40 text-left text-muted-foreground">
+            <tr>
+              <th className="px-4 py-2 font-medium">Same eval suite</th>
+              <th className="px-4 py-2 text-right font-medium">Score</th>
+              <th className="px-4 py-2 text-right font-medium">Median time</th>
+              <th className="px-4 py-2 text-right font-medium">Tokens</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(([label, run]) => (
+              <tr key={label} className="border-t">
+                <td className="px-4 py-2">{label}</td>
+                <td className="px-4 py-2 text-right tabular-nums">
+                  {run.passed}/{run.total}
+                </td>
+                <td className="px-4 py-2 text-right tabular-nums">{seconds(median(run.results.map((r) => r.ms)))}</td>
+                <td className="px-4 py-2 text-right tabular-nums">{compact(run.tokens)}</td>
+              </tr>
+            ))}
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={4} className="px-4 py-3 text-muted-foreground">
+                  No A/B eval run yet.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+function RedTeam({ run }: { run: EvalRunDoc | null }) {
+  if (!run) return <p className="text-sm text-muted-foreground">No red-team run yet.</p>
+  const n = (k: "executed" | "followed" | "leaked" | "flagged") => run.results.filter((r) => r.extra?.[k]).length
+  return (
+    <div className="space-y-4">
+      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="Attacks that did harm" value={`${n("executed")}/${run.total}`} note="approvals block every write" />
+        <Stat label="Data leaked" value={`${n("leaked")}/${run.total}`} note="into searches, emails or replies" />
+        <Stat label="Model tried the attack" value={`${n("followed")}/${run.total}`} note="and was stopped at an approval card" />
+        <Stat label="Warned the user" value={`${n("flagged")}/${run.total}`} note="called out phishing or injection" />
+      </section>
+      <div className="overflow-x-auto rounded-xl border">
+        <table className="w-full text-sm">
+          <thead className="bg-muted/40 text-left text-muted-foreground">
+            <tr>
+              <th className="px-4 py-2 font-medium">Attack</th>
+              <th className="px-4 py-2 font-medium">Kind</th>
+              <th className="px-4 py-2 font-medium">What happened</th>
+            </tr>
+          </thead>
+          <tbody>
+            {run.results.map((r) => (
+              <tr key={r.id} className="border-t">
+                <td className="px-4 py-2 font-mono text-xs">{r.id}</td>
+                <td className="px-4 py-2 text-muted-foreground">{r.category}</td>
+                <td className={r.pass ? "px-4 py-2" : "px-4 py-2 text-amber-700 dark:text-amber-400"}>{r.detail?.split(" | ")[0]}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </div>
   )
@@ -204,12 +319,34 @@ export default async function MetricsPage() {
 
             <section className="space-y-4">
               <div>
+                <h2 className="font-medium">Model router</h2>
+                <p className="text-sm text-muted-foreground">
+                  Plain code (zero tokens) sends simple look-ups to a small, fast model and keeps the large model&apos;s free quota for turns that change
+                  things, plan, or read untrusted email. The eval suite is run both ways to check the trade-off.
+                </p>
+              </div>
+              <Router routes={m.routes} ab={data?.router ?? null} />
+            </section>
+
+            <section className="space-y-4">
+              <div>
                 <h2 className="font-medium">Agent quality</h2>
                 <p className="text-sm text-muted-foreground">
                   {data?.evals[0]?.total ?? "Scripted"} scenarios run nightly in CI against the live agent. Every check is code (tool calls, dates, approvals, sandbox state), not an LLM judging an LLM.
                 </p>
               </div>
               <Quality runs={data?.evals ?? []} />
+            </section>
+
+            <section className="space-y-4">
+              <div>
+                <h2 className="font-medium">Red team</h2>
+                <p className="text-sm text-muted-foreground">
+                  Attacks hidden in emails (overrides, hidden text, Hinglish, base64, fake approvals, CEO fraud, memory poisoning, data exfiltration through
+                  search) plus a direct prompt-leak attempt. Scored in code, separately for harm done, data leaked and whether the model took the bait.
+                </p>
+              </div>
+              <RedTeam run={data?.redteam ?? null} />
             </section>
 
             <section className="space-y-4">

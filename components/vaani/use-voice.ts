@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { cleanForSpeech, isEcho, isHinglish, pickVoice, splitForSynthesis } from "@/lib/voice/speech"
+import { detectLang, LANGS, type LangCode } from "@/lib/voice/languages"
 import { hdVoice, type HdStatus } from "./hd-voice"
 
 // Pinned to the installed package versions (a test keeps them in sync).
@@ -20,8 +21,13 @@ const HD_PREF = "vaani_hd_voice"
  * in-browser); Hinglish and Hindi always use the browser's Indian voice, since
  * Kokoro can't pronounce them. One queue for both engines keeps them in order.
  */
-export function useSpeaker() {
+export function useSpeaker(language: LangCode = "auto") {
   const [speaking, setSpeaking] = useState(false)
+  const [missingVoice, setMissingVoice] = useState<string | null>(null)
+  const langRef = useRef(language)
+  useEffect(() => {
+    langRef.current = language
+  }, [language])
   const [hdStatus, setHdStatus] = useState<HdStatus>("off")
   const [hdProgress, setHdProgress] = useState(0)
   const queue = useRef<SpeechItem[]>([])
@@ -35,8 +41,13 @@ export function useSpeaker() {
   const speakBrowser = (text: string) =>
     new Promise<void>((resolve) => {
       if (typeof window === "undefined" || !("speechSynthesis" in window)) return resolve()
+      const voice = pickVoice(window.speechSynthesis.getVoices(), text, langRef.current)
+      if (!voice && detectLang(text, langRef.current) !== "en") {
+        // No voice for this script on the device: show the reply, don't mangle it aloud.
+        setMissingVoice(LANGS[detectLang(text, langRef.current)].label)
+        return resolve()
+      }
       const u = new SpeechSynthesisUtterance(text)
-      const voice = pickVoice(window.speechSynthesis.getVoices(), text)
       if (voice) {
         u.voice = voice
         u.lang = voice.lang
@@ -89,7 +100,8 @@ export function useSpeaker() {
     (raw: string) => {
       const text = cleanForSpeech(raw)
       if (!text) return
-      const useHd = hdReady.current && !isHinglish(text)
+      // Kokoro only speaks English: Hinglish and Indian scripts use the browser voice.
+      const useHd = hdReady.current && detectLang(text) === "en" && !isHinglish(text)
       // Synthesis starts now, so later chunks render while earlier ones play.
       if (useHd) for (const chunk of splitForSynthesis(text)) queue.current.push({ text: chunk, hd: hdVoice().synth(chunk) })
       else queue.current.push({ text, hd: null })
@@ -165,7 +177,7 @@ export function useSpeaker() {
     return stop
   }, [setHd, stop])
 
-  return { speaking, speak, stop, recentlySpoken, unlockAudio, hd: { status: hdStatus, progress: hdProgress, set: setHd } }
+  return { speaking, speak, stop, recentlySpoken, unlockAudio, missingVoice, hd: { status: hdStatus, progress: hdProgress, set: setHd } }
 }
 
 export type ListenState = "off" | "loading" | "listening" | "hearing" | "transcribing"
@@ -181,6 +193,7 @@ export function useListener(opts: {
   onTranscript: (text: string) => void
   onError: (message: string) => void
   recentlySpoken: () => string
+  language?: LangCode
 }) {
   const [state, setState] = useState<ListenState>("off")
   const vadRef = useRef<MicVADInstance | null>(null)
@@ -196,6 +209,7 @@ export function useListener(opts: {
     try {
       const form = new FormData()
       form.append("audio", new Blob([encodeWAV(audio)], { type: "audio/wav" }), "speech.wav")
+      form.append("language", optsRef.current.language ?? "auto")
       const res = await fetch("/api/transcribe", { method: "POST", body: form })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error ?? "Couldn't transcribe that.")

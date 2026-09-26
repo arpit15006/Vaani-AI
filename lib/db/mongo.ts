@@ -1,5 +1,5 @@
 import { MongoClient, type Db, type MongoClientOptions } from "mongodb"
-import type { ActionDoc, ChatDoc, EvalRunDoc, MemoryDoc, RateLimitDoc, RunDoc, SessionDoc, ToolCacheDoc } from "./schema"
+import type { ActionDoc, ChatDoc, EvalRunDoc, MemoryDoc, BriefDoc, McpTokenDoc, ProposalDoc, PushLogDoc, PushSubDoc, RoutineDoc, TriageDoc, RateLimitDoc, RunDoc, SessionDoc, ToolCacheDoc } from "./schema"
 
 // One client per server instance. In dev, HMR re-evaluates modules, so the
 // client lives on globalThis to avoid leaking connections on every edit.
@@ -34,6 +34,13 @@ export function collections(db: Db) {
     actions: db.collection<ActionDoc>("actions"),
     memories: db.collection<MemoryDoc>("memories"),
     evalRuns: db.collection<EvalRunDoc>("eval_runs"),
+    pushSubs: db.collection<PushSubDoc>("push_subs"),
+    pushLog: db.collection<PushLogDoc>("push_log"),
+    proposals: db.collection<ProposalDoc>("proposals"),
+    routines: db.collection<RoutineDoc>("routines"),
+    triage: db.collection<TriageDoc>("triage"),
+    briefs: db.collection<BriefDoc>("briefs"),
+    mcpTokens: db.collection<McpTokenDoc>("mcp_tokens"),
   }
 }
 
@@ -52,6 +59,20 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.actions.createIndex({ sessionId: 1, status: 1, sendAt: 1 }),
     c.memories.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.memories.createIndex({ owner: 1, createdAt: 1 }),
+    c.pushSubs.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    c.pushSubs.createIndex({ sessionId: 1 }),
+    c.pushLog.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    c.proposals.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    c.proposals.createIndex({ sessionId: 1, status: 1, createdAt: -1 }),
+    c.routines.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    c.routines.createIndex({ enabled: 1, nextRunAt: 1 }),
+    c.routines.createIndex({ sessionId: 1 }),
+    c.triage.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    c.triage.createIndex({ sessionId: 1, createdAt: -1 }),
+    c.briefs.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    c.briefs.createIndex({ sessionId: 1, createdAt: -1 }),
+    c.mcpTokens.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    c.mcpTokens.createIndex({ sessionId: 1 }),
   ])
 }
 

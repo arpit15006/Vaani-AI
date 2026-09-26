@@ -67,10 +67,10 @@ describe("isEcho", () => {
 describe("describeApproval", () => {
   it("asks out loud in the user's language", () => {
     const input = { title: "Call with Priya", date: "2026-09-27", startTime: "18:00" }
-    expect(describeApproval("create_event", input, false)).toBe('I\'ll add "Call with Priya" on 2026-09-27 at 18:00. Should I go ahead? Say yes or no.')
-    expect(describeApproval("create_event", input, true)).toBe('"Call with Priya" 2026-09-27 ko 18:00 calendar mein add karna hai. Karun? Haan ya na boliye.')
-    expect(describeApproval("delete_event", { eventId: "evt_gym" }, false, "Gym - leg day")).toContain('delete "Gym - leg day"')
-    expect(describeApproval("create_event", input, false, undefined, "Clashes with Dinner with Ananya (19:30-21:00)")).toContain("Heads up: Clashes with Dinner")
+    expect(describeApproval("create_event", input, "en")).toBe('I\'ll add "Call with Priya" on 2026-09-27 at 18:00. Should I go ahead? Say yes or no.')
+    expect(describeApproval("create_event", input, "hi")).toBe('"Call with Priya" 2026-09-27 ko 18:00 calendar mein add karna hai. Karun? Haan ya na boliye.')
+    expect(describeApproval("delete_event", { eventId: "evt_gym" }, "en", "Gym - leg day")).toContain('delete "Gym - leg day"')
+    expect(describeApproval("create_event", input, "en", undefined, "Clashes with Dinner with Ananya (19:30-21:00)")).toContain("Heads up: Clashes with Dinner")
   })
 })
 
@@ -87,5 +87,56 @@ describe("splitForSynthesis", () => {
     expect(chunks.every((c) => c.length <= 70)).toBe(true)
     expect(chunks.join(" ")).toBe(s)
     expect(chunks[0]).toBe("Tomorrow you have a one-on-one with Rahul at 11 am,")
+  })
+})
+
+import { replyLang } from "./speech"
+import { detectLang } from "./languages"
+
+describe("Indian languages", () => {
+  const voices = [
+    { name: "Rishi", lang: "en-IN" },
+    { name: "Lekha", lang: "hi-IN" },
+    { name: "Vani", lang: "ta-IN" },
+    { name: "Geeta", lang: "te-IN" },
+    { name: "Piya", lang: "bn-IN" },
+  ]
+
+  it("recognises the language of a reply from its script", () => {
+    expect(detectLang("நாளை உங்களுக்கு இரண்டு சந்திப்புகள் உள்ளன.")).toBe("ta")
+    expect(detectLang("రేపు మీకు రెండు మీటింగ్‌లు ఉన్నాయి.")).toBe("te")
+    expect(detectLang("কাল আপনার দুটি মিটিং আছে।")).toBe("bn")
+    expect(detectLang("उद्या तुमच्या दोन मीटिंग आहेत.", "mr")).toBe("mr")
+    expect(detectLang("कल आपकी दो मीटिंग हैं।")).toBe("hi")
+  })
+
+  it("speaks each script with a matching voice, and stays silent rather than mangle it", () => {
+    expect(pickVoice(voices, "நாளை இரண்டு சந்திப்புகள்")?.name).toBe("Vani")
+    expect(pickVoice(voices, "రేపు రెండు మీటింగ్‌లు")?.name).toBe("Geeta")
+    expect(pickVoice(voices, "কাল দুটি মিটিং")?.name).toBe("Piya")
+    expect(pickVoice(voices, "उद्या दोन मीटिंग", "mr")?.name).toBe("Lekha") // no Marathi voice: Hindi reads Devanagari fine
+    expect(pickVoice([{ name: "Rishi", lang: "en-IN" }], "நாளை இரண்டு சந்திப்புகள்")).toBeUndefined()
+  })
+
+  it("asks approval questions in the user's language", () => {
+    const input = { title: "Call with Priya", date: "2026-09-27", startTime: "18:00" }
+    expect(describeApproval("create_event", input, "ta")).toContain("ஆம் அல்லது இல்லை")
+    expect(describeApproval("create_event", input, "te")).toContain("అవును లేదా వద్దు")
+    expect(describeApproval("create_event", input, "bn")).toContain("হ্যাঁ বা না")
+    expect(describeApproval("create_event", input, "mr")).toContain("हो किंवा नाही")
+    expect(replyLang("நாளை என் காலெண்டரில் என்ன இருக்கிறது?")).toBe("ta")
+    expect(replyLang("Kal mera schedule kya hai?")).toBe("hi")
+    expect(replyLang("What's on tomorrow?", "te")).toBe("te")
+  })
+})
+
+describe("describeApproval for a plan", () => {
+  it("names every change and asks once", () => {
+    const text = describeApproval(
+      "propose_changes",
+      { changes: [{ tool: "create_event", input: { title: "Resume work", date: "2026-09-28", startTime: "07:00" } }, { tool: "send_email", input: { to: "rahul@mentors.example", subject: "Resume tonight" } }] },
+      "en",
+    )
+    expect(text).toBe('2 changes: I\'ll add "Resume work" on 2026-09-28 at 07:00. I\'ll email rahul@mentors.example with the subject "Resume tonight". Should I go ahead? Say yes or no.')
   })
 })

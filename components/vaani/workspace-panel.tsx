@@ -1,21 +1,35 @@
 "use client"
 
-import { useState } from "react"
-import { Brain, CalendarDays, Inbox, LogOut, RotateCcw, Send, ShieldCheck } from "lucide-react"
-import { MemoryPanel } from "./memory-panel"
+import { useEffect, useState } from "react"
+import { Bot, CalendarDays, Inbox, LogOut, RotateCcw, Send, ShieldCheck } from "lucide-react"
+import { AgentPanel } from "./agent-panel"
+import type { useProposals } from "./proposals-panel"
+import { CategoryChip, useTriage } from "./triage-panel"
 import { Button } from "@/components/ui/button"
 import { buttonVariants } from "@/components/ui/button-variants"
 import type { GoogleAccount } from "./chat"
 import { cn } from "@/lib/utils"
 import type { DemoState } from "@/lib/workspace/types"
 
-type Tab = "calendar" | "inbox" | "sent" | "memory"
+type Tab = "calendar" | "inbox" | "sent" | "agent"
 
 function dayLabel(date: string) {
   return new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" })
 }
 
-function GooglePanel({ account, onDisconnect, memoryVersion }: { account: GoogleAccount; onDisconnect: () => void; memoryVersion: number }) {
+function GooglePanel({
+  account,
+  onDisconnect,
+  memoryVersion,
+  proposals,
+  triage,
+}: {
+  account: GoogleAccount
+  onDisconnect: () => void
+  memoryVersion: number
+  proposals: ReturnType<typeof useProposals>
+  triage: ReturnType<typeof useTriage>
+}) {
   const has = (scope: string) => account.scopes.some((s) => s.endsWith(scope))
   const access = [
     { label: "Calendar (read and change)", ok: has("calendar.events") },
@@ -46,10 +60,7 @@ function GooglePanel({ account, onDisconnect, memoryVersion }: { account: Google
             encrypted and removed when you disconnect.
           </p>
         </div>
-        <div className="space-y-1.5">
-          <p className="text-xs font-medium text-muted-foreground">What Vaani knows about you</p>
-          <MemoryPanel version={memoryVersion} />
-        </div>
+        <AgentPanel proposals={proposals} triage={triage} memoryVersion={memoryVersion} />
         <Button variant="outline" size="sm" onClick={onDisconnect}>
           <LogOut /> Disconnect Google
         </Button>
@@ -65,6 +76,9 @@ export function WorkspacePanel({
   onReset,
   onDisconnectGoogle,
   memoryVersion,
+  proposals,
+  onWorkspace,
+  focusAgent,
 }: {
   state: DemoState
   google: GoogleAccount | null
@@ -72,9 +86,19 @@ export function WorkspacePanel({
   onReset: () => void
   onDisconnectGoogle: () => void
   memoryVersion: number
+  proposals: ReturnType<typeof useProposals>
+  onWorkspace: (w: DemoState) => void
+  /** Bumped to jump to the Agent tab (e.g. from a notification). */
+  focusAgent: number
 }) {
   const [tab, setTab] = useState<Tab>("calendar")
-  if (google) return <GooglePanel account={google} onDisconnect={onDisconnectGoogle} memoryVersion={memoryVersion} />
+  const triage = useTriage(memoryVersion)
+  const category = new Map(triage.data?.triage.map((t) => [t.emailId, t.category]))
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- external request to show the Agent tab
+    if (focusAgent) setTab("agent")
+  }, [focusAgent])
+  if (google) return <GooglePanel account={google} onDisconnect={onDisconnectGoogle} memoryVersion={memoryVersion} proposals={proposals} triage={triage} />
 
   const byDay = new Map<string, DemoState["events"]>()
   for (const e of [...state.events].sort((a, b) => a.start.localeCompare(b.start))) {
@@ -86,7 +110,7 @@ export function WorkspacePanel({
     { id: "calendar", label: "Calendar", icon: CalendarDays },
     { id: "inbox", label: "Inbox", icon: Inbox, count: state.inbox.filter((m) => m.unread).length },
     { id: "sent", label: "Sent", icon: Send, count: state.sent.length },
-    { id: "memory", label: "Memory", icon: Brain },
+    { id: "agent", label: "Agent", icon: Bot, count: proposals.pending },
   ]
 
   return (
@@ -101,13 +125,13 @@ export function WorkspacePanel({
         </Button>
       </div>
 
-      <div className="flex gap-1 border-b px-2 py-1.5">
+      <div className="flex gap-0.5 overflow-x-auto border-b px-2 py-1.5">
         {tabs.map((t) => (
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
             className={cn(
-              "flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors",
+              "flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors",
               tab === t.id ? "bg-muted font-medium" : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -128,7 +152,7 @@ export function WorkspacePanel({
       )}
 
       <div className="flex-1 overflow-y-auto p-3 space-y-4">
-        {tab === "memory" && <MemoryPanel version={memoryVersion} />}
+        {tab === "agent" && <AgentPanel proposals={proposals} triage={triage} memoryVersion={memoryVersion} onWorkspace={onWorkspace} />}
 
         {tab === "calendar" &&
           [...byDay.entries()].map(([day, events]) => (
@@ -153,6 +177,7 @@ export function WorkspacePanel({
               <div key={m.id} className="rounded-lg border px-3 py-2 space-y-0.5">
                 <div className="flex items-center gap-2">
                   {m.unread && <span className="size-1.5 shrink-0 rounded-full bg-blue-500" />}
+                  {category.get(m.id) && <CategoryChip category={category.get(m.id)!} />}
                   <p className={cn("truncate text-sm", m.unread && "font-semibold")}>{m.subject}</p>
                 </div>
                 <p className="truncate text-xs text-muted-foreground">{m.from}</p>

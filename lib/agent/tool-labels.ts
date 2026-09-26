@@ -1,5 +1,7 @@
 /** Human names for tools, shared by the chat UI and the metrics page. */
 export const TOOL_LABELS: Record<string, string> = {
+  make_plan: "Made a plan",
+  propose_changes: "Make these changes",
   list_events: "Checked calendar",
   find_free_slots: "Found free slots",
   create_event: "Create event",
@@ -12,4 +14,8 @@ export const TOOL_LABELS: Record<string, string> = {
   web_search: "Searched the web",
   remember: "Saved to memory",
   forget: "Removed from memory",
+  meeting_prep: "Prepared for the meeting",
+  create_routine: "Create routine",
+  list_routines: "Checked routines",
+  delete_routine: "Delete routine",
 }

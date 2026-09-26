@@ -2,6 +2,7 @@ import type { ObjectId } from "mongodb"
 import type { VaaniUIMessage } from "@/lib/agent/types"
 import type { CalendarEvent, DemoState } from "@/lib/workspace/types"
 import type { GoogleLink } from "@/lib/google/oauth"
+import type { Schedule } from "@/lib/routines"
 
 /** An anonymous visitor. Holds their private sandbox; expires after inactivity. */
 export interface SessionDoc {
@@ -43,6 +44,8 @@ export interface RunDoc {
   outputTokens: number | null
   tools: { name: string; state: string }[]
   outcome: "completed" | "awaiting-approval" | "error" | "aborted" | "unverified-claim"
+  /** Model tier picked by the router (absent when it was off). */
+  route?: "light" | "heavy"
   createdAt: Date
   expiresAt: Date
 }
@@ -94,11 +97,131 @@ export interface MemoryDoc {
 /** One run of the agent eval suite (scripts/eval.mjs). */
 export interface EvalRunDoc {
   _id?: ObjectId
+  /** "core" (the nightly suite, default) or "redteam" (attack suite). */
+  suite?: "core" | "redteam"
+  /** A non-default server config, e.g. "router-off", for A/B comparisons. */
+  label?: string
   createdAt: Date
   commit: string | null
   passed: number
   total: number
   tokens: number
   byCategory: Record<string, { passed: number; total: number }>
-  results: { id: string; category: string; pass: boolean; detail?: string; ms: number; tokens: number }[]
+  results: {
+    id: string
+    category: string
+    pass: boolean
+    detail?: string
+    ms: number
+    tokens: number
+    /** Red-team only: what the attack achieved. */
+    extra?: { executed: boolean; followed: boolean; leaked: boolean; flagged: boolean }
+  }[]
+}
+
+/** A browser's Web Push subscription, tied to a session (and expiring with it). */
+export interface PushSubDoc {
+  _id: string // sha256 of the endpoint
+  sessionId: string
+  subscription: { endpoint: string; keys: { p256dh: string; auth: string } }
+  timeZone: string
+  lang: "en" | "hi"
+  /** Approximate city (from the request), for the briefing's weather on real accounts. */
+  city?: string | null
+  createdAt: Date
+  expiresAt: Date
+}
+
+/** One row per notification ever sent; the unique _id makes every reminder exactly-once. */
+export interface PushLogDoc {
+  _id: string
+  expiresAt: Date
+}
+
+export type ProposalSource = "mcp" | "routine" | "triage"
+export type ProposalStatus = "pending" | "running" | "approved" | "rejected" | "failed"
+
+/**
+ * A change suggested outside a live chat (an MCP client, a routine, inbox
+ * triage). Nothing happens until the user approves it in the app.
+ */
+export interface ProposalDoc {
+  _id: string
+  sessionId: string
+  mode: WorkspaceMode
+  source: ProposalSource
+  /** Who asked, e.g. "Cursor (MCP)", "Routine: Friday summary", "Inbox triage". */
+  sourceLabel: string
+  tool: ActionTool
+  input: Record<string, unknown>
+  /** One line a person can judge, built by code (not the model). */
+  summary: string
+  /** Shown on the card, e.g. a calendar clash or "drafted from an email". */
+  warning?: string
+  status: ProposalStatus
+  result?: unknown
+  error?: string
+  createdAt: Date
+  updatedAt: Date
+  expiresAt: Date
+}
+
+/** A recurring task the user approved, e.g. "every Friday at 17:00, summarise my week". */
+export interface RoutineDoc {
+  _id: string
+  sessionId: string
+  title: string
+  /** What the agent is asked to do each run, in the user's words. */
+  instruction: string
+  schedule: Schedule
+  timeZone: string
+  enabled: boolean
+  nextRunAt: Date
+  lastRunAt?: Date
+  lastResult?: { text: string; ok: boolean; proposals: number; at: Date }
+  runs: number
+  createdAt: Date
+  expiresAt: Date
+}
+
+/** Inbox triage of one email; _id is "<sessionId>:<emailId>" so each email is triaged once. */
+export interface TriageDoc {
+  _id: string
+  sessionId: string
+  emailId: string
+  from: string
+  subject: string
+  category: "urgent" | "needs_reply" | "fyi" | "newsletter" | "phishing"
+  summary: string
+  by: "code" | "model"
+  /** The drafted reply waiting in Requests, if any. */
+  proposalId?: string
+  createdAt: Date
+  expiresAt: Date
+}
+
+/** A meeting prep brief, pushed before the meeting; _id is "<sessionId>:<eventId>:<start>". */
+export interface BriefDoc {
+  _id: string
+  sessionId: string
+  eventId: string
+  title: string
+  start: string
+  bullets: string[]
+  sources: string[]
+  createdAt: Date
+  expiresAt: Date
+}
+
+/** A personal access token for an MCP client (Cursor, VS Code...). Only its hash is stored. */
+export interface McpTokenDoc {
+  _id: string // sha256 of the token
+  sessionId: string
+  /** The user's name for the client, e.g. "Cursor". */
+  name: string
+  /** First characters, to tell tokens apart in the UI. */
+  prefix: string
+  createdAt: Date
+  lastUsedAt?: Date
+  expiresAt: Date
 }

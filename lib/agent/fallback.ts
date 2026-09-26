@@ -22,7 +22,10 @@ export interface FallbackModel extends LanguageModelV4 {
  * token budget, so a chain multiplies capacity instead of waiting out a 429.
  *
  * Only the request is retried, never a half-streamed response: 429s and 5xxs
- * arrive before the first token.
+ * arrive before the first token. A model whose stream breaks midway (e.g. Groq's
+ * "Failed to call a function" when a small model emits a malformed tool call)
+ * is demoted for the rest of the request, so the SDK's step retry
+ * (streamRetries) goes to the next model instead of the same broken one.
  */
 export function withFallback(
   models: LanguageModelV4[],
@@ -37,14 +40,18 @@ export function withFallback(
   const label = (i: number) => opts.labels?.[i] ?? models[i].modelId
   let served = label(0)
   const hops: { from: string; to: string; status?: number }[] = []
+  const demoted = new Set<number>()
 
   async function attempt<T>(call: (model: LanguageModelV4, options: LanguageModelV4CallOptions) => PromiseLike<T>, options: LanguageModelV4CallOptions) {
     let lastError: unknown
     for (let i = 0; i < models.length; i++) {
+      // Skip models whose stream broke earlier in this request (but always keep the last one).
+      if (demoted.has(i) && i < models.length - 1) continue
       const model = models[i]
       try {
         const result = await call(model, opts.prepare ? opts.prepare(model, options) : options)
         served = label(i)
+        if (isStreamResult(result)) return { ...result, stream: result.stream.pipeThrough(watchForBreak(i)) } as T
         return result
       } catch (error) {
         lastError = error
@@ -57,6 +64,20 @@ export function withFallback(
     throw lastError
   }
 
+  /** Passes stream parts through; an error part demotes the model that produced it. */
+  function watchForBreak(i: number) {
+    return new TransformStream<{ type: string; error?: unknown }, { type: string; error?: unknown }>({
+      transform(part, controller) {
+        if (part.type === "error" && i < models.length - 1 && !demoted.has(i)) {
+          demoted.add(i)
+          hops.push({ from: label(i), to: label(i + 1), status: APICallError.isInstance(part.error) ? part.error.statusCode : undefined })
+          opts.onFallback?.(label(i), label(i + 1), part.error)
+        }
+        controller.enqueue(part)
+      },
+    })
+  }
+
   return {
     specificationVersion: "v4",
     provider: "fallback",
@@ -67,4 +88,8 @@ export function withFallback(
     servedBy: () => served,
     hops: () => [...hops],
   }
+}
+
+function isStreamResult(r: unknown): r is { stream: ReadableStream } {
+  return typeof r === "object" && r !== null && "stream" in r && (r as { stream: unknown }).stream instanceof ReadableStream
 }

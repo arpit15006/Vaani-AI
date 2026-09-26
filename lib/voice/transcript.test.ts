@@ -89,3 +89,10 @@ describe("echoesPrompt", () => {
     expect(echoesPrompt("kal shaam meeting rakh do", prompt)).toBe(false)
   })
 })
+
+describe("interpretApprovalReply in more Indian languages", () => {
+  it("understands yes and no in Tamil, Telugu, Bengali and Marathi, native or romanised", () => {
+    for (const s of ["ஆம்", "சரி", "aama", "అవును", "sare", "হ্যাঁ", "ঠিক আছে", "हो", "होय", "hoy"]) expect(interpretApprovalReply(s), s).toBe("approve")
+    for (const s of ["இல்லை", "vendam", "వద్దు", "ledu", "না", "করো না", "नाही", "nako"]) expect(interpretApprovalReply(s), s).toBe("reject")
+  })
+})

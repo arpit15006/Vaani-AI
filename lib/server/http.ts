@@ -40,3 +40,14 @@ export async function writeSessionCookie(id: string): Promise<void> {
     maxAge: SESSION_TTL_MS / 1000,
   })
 }
+
+/** The visitor's approximate city, which Vercel adds for free (null elsewhere). */
+export function ipCity(req: Request): string | null {
+  const raw = req.headers.get("x-vercel-ip-city")
+  if (!raw) return null
+  try {
+    return decodeURIComponent(raw).slice(0, 80)
+  } catch {
+    return null
+  }
+}

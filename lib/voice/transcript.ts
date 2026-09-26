@@ -1,3 +1,5 @@
+import { LANGS } from "./languages"
+
 // Shared by the transcription route (cleanup) and the client (voice approvals).
 
 // Whisper invents these on silence, breathing or keyboard noise.
@@ -27,6 +29,12 @@ const NO = [
   "rehne do", "leave it", "नहीं", "नही", "ना", "मत करो", "रुको", "रहने दो",
 ]
 
+// Native and romanised yes/no in Tamil, Telugu, Bengali and Marathi.
+for (const lang of Object.values(LANGS)) {
+  YES.push(...lang.yes.map((w) => w.toLowerCase()))
+  NO.push(...lang.no.map((w) => w.toLowerCase()))
+}
+
 const startsWithPhrase = (text: string, phrases: string[]) => phrases.some((p) => text === p || text.startsWith(p + " "))
 
 /**
@@ -34,7 +42,7 @@ const startsWithPhrase = (text: string, phrases: string[]) => phrases.some((p) =
  * something else ("change it to 7pm") that should go to the model instead.
  */
 export function interpretApprovalReply(text: string): "approve" | "reject" | null {
-  const t = text.toLowerCase().replace(/[.,!?।]/g, " ").replace(/\s+/g, " ").trim()
+  const t = text.toLowerCase().replace(/[.,!?।॥]/g, " ").replace(/\s+/g, " ").trim()
   if (!t || t.split(" ").length > 6) return null
   if (startsWithPhrase(t, NO)) return "reject"
   if (startsWithPhrase(t, YES)) return "approve"

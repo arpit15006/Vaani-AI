@@ -28,6 +28,7 @@ export class Client {
 
   /** Clears the sandbox and chat so each scenario starts fresh without burning a new session. */
   async fresh() {
+    this.language = undefined
     return this.start(this.cookie ? "/api/session/reset" : "/api/session")
   }
 
@@ -46,7 +47,7 @@ export class Client {
     const continuing = message.role === "assistant"
     if (!continuing) this.messages.push(message)
     const started = Date.now()
-    const res = await this.post("/api/chat", { id: this.chatId, message, timezone: TZ })
+    const res = await this.post("/api/chat", { id: this.chatId, message, timezone: TZ, ...(this.language && { language: this.language }) })
     if (!res.ok) return { status: res.status, error: (await res.json().catch(() => ({}))).error, ms: Date.now() - started }
 
     const chunks = []

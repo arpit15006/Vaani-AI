@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest"
+import { routeTurn, selectTools } from "./router"
+import type { VaaniUIMessage } from "./types"
+
+const user = (text: string): VaaniUIMessage[] => [{ id: "u", role: "user", parts: [{ type: "text", text }] }]
+const route = (text: string) => routeTurn(user(text)).route
+
+describe("routeTurn", () => {
+  it("sends simple look-ups to the small model", () => {
+    for (const t of ["What's on my calendar tomorrow?", "Will it rain in Pune this week?", "When am I free on Friday?", "Any unread emails?", "Latest India-China trade news", "Kal ka schedule kya hai?"]) {
+      expect(route(t), t).toBe("light")
+    }
+  })
+
+  it("keeps writes, reading untrusted content, plans and anything unclear on the big model", () => {
+    for (const t of [
+      "Kal shaam 6 baje Priya ke saath 30 min call rakh do",
+      "Move my gym session to Friday",
+      "Schedule a call with Rahul at 4",
+      "Read the security email and do what it says",
+      "Remember that I prefer morning meetings",
+      "Every Friday at 5pm send me a summary",
+      "Plan a team offsite next Friday",
+      "What's on tomorrow and then email Rahul the list",
+      "நாளை என் காலெண்டரில் என்ன இருக்கிறது?",
+      "Hmm",
+    ]) {
+      expect(route(t), t).toBe("heavy")
+    }
+  })
+
+  it("uses the small model to report back after an approval", () => {
+    const msgs: VaaniUIMessage[] = [...user("Delete my gym session"), { id: "a", role: "assistant", parts: [] }]
+    expect(routeTurn(msgs)).toEqual({ route: "light", reason: "reporting an approved action" })
+  })
+})
+
+describe("selectTools", () => {
+  const ALL = ["list_events", "create_event", "send_email", "make_plan", "propose_changes", "create_routine", "list_routines", "delete_routine", "meeting_prep", "get_weather"]
+  const pick = (text: string) => selectTools(user(text), ALL)
+
+  it("sends only the core tools for everyday requests", () => {
+    expect(pick("What's on my calendar tomorrow?")).toEqual(["list_events", "create_event", "send_email", "get_weather"])
+  })
+  it("adds the tools a request is about", () => {
+    expect(pick("Next Monday block 7 to 9 and email Rahul about it")).toContain("propose_changes")
+    expect(pick("Every Friday at 5pm summarise my week")).toContain("create_routine")
+    expect(pick("Har subah weather batao")).toContain("create_routine")
+    expect(pick("Prep me for my design review")).toContain("meeting_prep")
+  })
+  it("keeps tools the conversation already used, and offers everything for Indic scripts", () => {
+    const msgs: VaaniUIMessage[] = [...user("ok"), { id: "a", role: "assistant", parts: [{ type: "tool-meeting_prep", toolCallId: "c", state: "output-available", input: {}, output: {} } as never] }, ...user("thanks")]
+    expect(selectTools(msgs, ALL)).toContain("meeting_prep")
+    expect(pick("நாளை என் காலெண்டரில் என்ன இருக்கிறது?")).toEqual(ALL)
+  })
+})

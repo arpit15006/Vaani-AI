@@ -1,0 +1,106 @@
+"use client"
+
+import { useCallback, useEffect, useState } from "react"
+import { Loader2, Pause, Play, Repeat, Trash2, Zap } from "lucide-react"
+import { cn } from "@/lib/utils"
+
+interface Routine {
+  id: string
+  title: string
+  instruction: string
+  when: string
+  enabled: boolean
+  nextRunAt: string | null
+  lastResult: { text: string; ok: boolean; proposals: number; at: string } | null
+}
+
+const ago = (iso: string) => {
+  const mins = Math.round((Date.now() - Date.parse(iso)) / 60_000)
+  return mins < 1 ? "just now" : mins < 60 ? `${mins} min ago` : mins < 1440 ? `${Math.round(mins / 60)} h ago` : `${Math.round(mins / 1440)} d ago`
+}
+
+/**
+ * Recurring tasks Vaani runs on its own. Created by asking in chat ("every
+ * Friday at 5 summarise my week"); here they can be run now, paused or deleted.
+ */
+export function RoutinesPanel({ version, onRan }: { version: number; onRan?: () => void }) {
+  const [routines, setRoutines] = useState<Routine[] | null>(null)
+  const [running, setRunning] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    const res = await fetch("/api/routines").catch(() => null)
+    setRoutines(res?.ok ? await res.json() : [])
+  }, [])
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on mount / after each turn
+    void load()
+  }, [load, version])
+
+  async function runNow(id: string) {
+    setError(null)
+    setRunning(id)
+    const res = await fetch(`/api/routines/${id}/run`, { method: "POST" })
+    const data = await res.json().catch(() => ({}))
+    setRunning(null)
+    if (!res.ok) setError(data.error ?? "Couldn't run it.")
+    await load()
+    onRan?.()
+  }
+  async function toggle(r: Routine) {
+    setRoutines((prev) => prev?.map((x) => (x.id === r.id ? { ...x, enabled: !r.enabled } : x)) ?? null)
+    await fetch(`/api/routines/${r.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: !r.enabled }) })
+    await load()
+  }
+  async function remove(id: string) {
+    setRoutines((prev) => prev?.filter((x) => x.id !== id) ?? null)
+    await fetch(`/api/routines/${id}`, { method: "DELETE" })
+  }
+
+  if (routines === null) return <p className="px-1 text-sm text-muted-foreground">Loading…</p>
+  if (routines.length === 0) {
+    return (
+      <p className="px-1 text-sm text-muted-foreground">
+        None yet. Try &ldquo;Every Friday at 5 pm, summarise my week and email it to me&rdquo; or &ldquo;Har subah 8 baje weather batao&rdquo;.
+      </p>
+    )
+  }
+  return (
+    <div className="space-y-2">
+      {error && <p className="rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-xs text-destructive">{error}</p>}
+      {routines.map((r) => (
+        <div key={r.id} data-routine={r.id} className={cn("space-y-1.5 rounded-lg border p-3 text-sm", !r.enabled && "opacity-60")}>
+          <div className="flex items-start justify-between gap-2">
+            <p className="flex items-center gap-1.5 font-medium">
+              <Repeat className="size-3.5 text-muted-foreground" />
+              {r.title}
+            </p>
+            <div className="flex items-center gap-1 text-muted-foreground">
+              <button aria-label="Run now" title="Run now" disabled={running !== null} onClick={() => void runNow(r.id)} className="hover:text-foreground disabled:opacity-50">
+                {running === r.id ? <Loader2 className="size-3.5 animate-spin" /> : <Zap className="size-3.5" />}
+              </button>
+              <button aria-label={r.enabled ? "Pause" : "Resume"} title={r.enabled ? "Pause" : "Resume"} onClick={() => void toggle(r)} className="hover:text-foreground">
+                {r.enabled ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
+              </button>
+              <button aria-label="Delete routine" title="Delete" onClick={() => void remove(r.id)} className="hover:text-destructive">
+                <Trash2 className="size-3.5" />
+              </button>
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {r.when}
+            {!r.enabled && " · paused"}
+            {r.enabled && r.nextRunAt && ` · next ${new Date(r.nextRunAt).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}`}
+          </p>
+          <p className="text-xs">{r.instruction}</p>
+          {r.lastResult && (
+            <p data-testid="routine-result" className={cn("rounded border bg-muted/40 px-2 py-1.5 text-xs", !r.lastResult.ok && "text-destructive")}>
+              <span className="text-muted-foreground">{ago(r.lastResult.at)}: </span>
+              {r.lastResult.text}
+            </p>
+          )}
+        </div>
+      ))}
+    </div>
+  )
+}

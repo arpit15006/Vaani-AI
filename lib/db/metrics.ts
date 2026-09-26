@@ -9,6 +9,8 @@ export interface Metrics {
   models: { name: string; turns: number }[]
   tools: { name: string; calls: number }[]
   outcomes: { name: string; turns: number }[]
+  /** Router split: how many turns each tier took, and what they cost. */
+  routes: { name: "light" | "heavy"; turns: number; p50Ms: number | null; p50Tokens: number | null }[]
 }
 
 /**
@@ -23,6 +25,7 @@ export async function getMetrics(db: Db, days = 7, now = new Date()): Promise<Me
       models: { _id: string; turns: number }[]
       tools: { _id: string; calls: number }[]
       outcomes: { _id: string; turns: number }[]
+      routes: { _id: "light" | "heavy"; turns: number; latency: (number | null)[]; tokens: (number | null)[] }[]
     }>([
       { $match: { createdAt: { $gte: since } } },
       {
@@ -46,6 +49,18 @@ export async function getMetrics(db: Db, days = 7, now = new Date()): Promise<Me
           models: [{ $group: { _id: "$model", turns: { $sum: 1 } } }, { $sort: { turns: -1 } }],
           tools: [{ $unwind: "$tools" }, { $group: { _id: "$tools.name", calls: { $sum: 1 } } }, { $sort: { calls: -1 } }],
           outcomes: [{ $group: { _id: "$outcome", turns: { $sum: 1 } } }, { $sort: { turns: -1 } }],
+          routes: [
+            { $match: { route: { $in: ["light", "heavy"] } } },
+            {
+              $group: {
+                _id: "$route",
+                turns: { $sum: 1 },
+                latency: { $percentile: { input: "$durationMs", p: [0.5], method: "approximate" } },
+                tokens: { $percentile: { input: { $add: [{ $ifNull: ["$inputTokens", 0] }, { $ifNull: ["$outputTokens", 0] }] }, p: [0.5], method: "approximate" } },
+              },
+            },
+            { $sort: { _id: 1 } },
+          ],
         },
       },
     ])
@@ -60,10 +75,32 @@ export async function getMetrics(db: Db, days = 7, now = new Date()): Promise<Me
     models: (result?.models ?? []).map((m) => ({ name: m._id, turns: m.turns })),
     tools: (result?.tools ?? []).map((t) => ({ name: t._id, calls: t.calls })),
     outcomes: (result?.outcomes ?? []).map((o) => ({ name: o._id, turns: o.turns })),
+    routes: (result?.routes ?? []).map((r) => ({ name: r._id, turns: r.turns, p50Ms: r.latency[0] ?? null, p50Tokens: r.tokens[0] ?? null })),
   }
 }
 
-/** Latest eval runs, newest first, for the quality section of /metrics. */
-export async function getEvalRuns(db: Db, limit = 14) {
-  return collections(db).evalRuns.find({}, { projection: { results: 1, passed: 1, total: 1, byCategory: 1, createdAt: 1, commit: 1, tokens: 1 } }).sort({ createdAt: -1 }).limit(limit).toArray()
+const EVAL_FIELDS = { results: 1, passed: 1, total: 1, byCategory: 1, createdAt: 1, commit: 1, tokens: 1, suite: 1, label: 1 }
+
+/** Latest runs of one suite with the default config, newest first, for /metrics. */
+export async function getEvalRuns(db: Db, suite: "core" | "redteam" = "core", limit = 14) {
+  const suiteFilter = suite === "core" ? { suite: { $ne: "redteam" as const } } : { suite }
+  return collections(db)
+    .evalRuns.find({ ...suiteFilter, label: { $exists: false } }, { projection: EVAL_FIELDS })
+    .sort({ createdAt: -1 })
+    .limit(limit)
+    .toArray()
+}
+
+/**
+ * The newest core run made with the router off, and the newest router-on run
+ * before it: the A/B pair behind the router's claim on /metrics.
+ */
+export async function getRouterComparison(db: Db) {
+  const off = await collections(db).evalRuns.findOne({ label: "router-off", suite: { $ne: "redteam" } }, { sort: { createdAt: -1 }, projection: EVAL_FIELDS })
+  if (!off) return null
+  const on = await collections(db).evalRuns.findOne(
+    { label: { $exists: false }, suite: { $ne: "redteam" }, createdAt: { $gte: new Date(off.createdAt.getTime() - 6 * 60 * 60_000) } },
+    { sort: { createdAt: -1 }, projection: EVAL_FIELDS },
+  )
+  return on ? { on, off } : null
 }

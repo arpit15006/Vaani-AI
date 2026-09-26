@@ -5,6 +5,7 @@ import { hitLimit } from "@/lib/db/rate-limit"
 import { touchSession } from "@/lib/db/sessions"
 import { clientIp, isCrossSite, jsonError, readSessionId } from "@/lib/server/http"
 import { cleanTranscript, echoesPrompt, wavRms } from "@/lib/voice/transcript"
+import { isLangCode, LANGS } from "@/lib/voice/languages"
 
 export const maxDuration = 30
 
@@ -31,6 +32,8 @@ export async function POST(req: Request) {
 
   const form = await req.formData().catch(() => null)
   const audio = form?.get("audio")
+  const lang = form?.get("language")
+  const language = isLangCode(lang) ? LANGS[lang] : LANGS.auto
   if (!(audio instanceof Blob)) return jsonError(400, "Expected an audio file.")
   if (audio.size > MAX_AUDIO_BYTES) return jsonError(413, "That recording is too long. Keep it under a minute.")
   if (audio.size < MIN_AUDIO_BYTES) return Response.json({ text: "" })
@@ -58,7 +61,14 @@ export async function POST(req: Request) {
     const result = await transcribe({
       model: getTranscriptionModel(),
       audio: bytes,
-      providerOptions: { groq: { prompt: STYLE_PROMPT, temperature: 0 } },
+      // A chosen language tells Whisper what to expect; the Hinglish style prompt only helps Hindi/auto.
+      providerOptions: {
+        groq: {
+          temperature: 0,
+          ...(language.whisper && { language: language.whisper }),
+          ...((language.code === "auto" || language.code === "hi") && { prompt: STYLE_PROMPT }),
+        },
+      },
       maxRetries: 1,
     })
     const text = cleanTranscript(result.text)

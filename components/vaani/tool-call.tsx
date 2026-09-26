@@ -15,6 +15,7 @@ import {
   Loader2,
   Mail,
   MailOpen,
+  Repeat,
   Send,
   ShieldCheck,
   X,
@@ -22,6 +23,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { TOOL_LABELS } from "@/lib/agent/tool-labels"
+import { describeSchedule, type Schedule } from "@/lib/routines"
 
 type AnyToolPart = ToolUIPart | DynamicToolUIPart
 
@@ -35,6 +37,9 @@ const TOOL_ICONS: Record<string, typeof Mail> = {
   send_email: Send,
   get_weather: CloudSun,
   web_search: Globe,
+  create_routine: Repeat,
+  list_routines: Repeat,
+  delete_routine: Repeat,
 }
 
 function formatWhen(local?: string) {
@@ -86,6 +91,16 @@ function ApprovalDetails({ name, input, titleOf }: { name: string; input: Record
       )
     case "delete_event":
       return <Row label="Event" value={eventTitle(input.eventId)} />
+    case "create_routine":
+      return (
+        <>
+          <Row label="Routine" value={String(input.title ?? "")} />
+          <Row label="When" value={describeSchedule({ days: (input.days ?? []) as Schedule["days"], time: String(input.time ?? "") })} />
+          <Row label="Each time" value={String(input.instruction ?? "")} />
+        </>
+      )
+    case "delete_routine":
+      return <Row label="Routine" value={String(input.routineId ?? "")} />
     default:
       return <pre className="text-xs whitespace-pre-wrap">{JSON.stringify(input, null, 2)}</pre>
   }
@@ -95,7 +110,7 @@ export type ActionStatus = "done" | "undone" | "scheduled" | "sending" | "sent" 
 export type ActionOp = "undo" | "cancel" | "commit"
 
 /** "Sending in 7s · Cancel": the undo window before an approved email actually goes out. */
-function EmailCountdown({ id, sendAt, status, onAction }: { id: string; sendAt: string; status?: ActionStatus; onAction: (op: ActionOp, id: string) => void }) {
+export function EmailCountdown({ id, sendAt, status, onAction }: { id: string; sendAt: string; status?: ActionStatus; onAction: (op: ActionOp, id: string) => void }) {
   const [left, setLeft] = useState(() => Math.max(0, Math.ceil((Date.parse(sendAt) - Date.now()) / 1000)))
   const current = status ?? "scheduled"
   useEffect(() => {
@@ -189,6 +204,8 @@ export function ToolCall({
       ? { text: part.approval?.approved ? "approved · done" : "done", tone: "text-emerald-600 dark:text-emerald-400" }
       : part.state === "output-error"
         ? { text: "failed", tone: "text-destructive" }
+        : part.approval?.isAutomatic && part.approval.approved === false
+          ? { text: "blocked by a safety rule", tone: "text-muted-foreground" }
         : part.state === "output-denied" || (part.state === "approval-responded" && part.approval?.approved === false)
           ? { text: "rejected by you", tone: "text-muted-foreground" }
           : part.state === "approval-requested"

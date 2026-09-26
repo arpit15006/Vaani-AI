@@ -1,0 +1,140 @@
+"use client"
+
+import { useCallback, useEffect, useState } from "react"
+import { AlertTriangle, Bot, Check, Pencil, X } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import type { DemoState } from "@/lib/workspace/types"
+import { cn } from "@/lib/utils"
+
+export interface Proposal {
+  id: string
+  source: "mcp" | "routine" | "triage"
+  sourceLabel: string
+  tool: string
+  summary: string
+  warning: string | null
+  status: "pending" | "running" | "approved" | "rejected" | "failed"
+  error: string | null
+  draft: { to: string; subject: string; body: string } | null
+  actionId: string | null
+  createdAt: string
+}
+
+/** Pending requests, refreshed on demand and every 30 s while the tab is visible. */
+export function useProposals(version: number, sessionReady = true) {
+  const [proposals, setProposals] = useState<Proposal[] | null>(null)
+  const refresh = useCallback(async () => {
+    const res = await fetch("/api/proposals").catch(() => null)
+    if (res?.ok) setProposals(await res.json())
+  }, [])
+  useEffect(() => {
+    if (!sessionReady) return // the API needs the session cookie, set on first visit
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on mount / when a turn ends
+    void refresh()
+    const t = setInterval(() => document.visibilityState === "visible" && void refresh(), 30_000)
+    return () => clearInterval(t)
+  }, [refresh, version, sessionReady])
+  return { proposals, refresh, setProposals, pending: proposals?.filter((p) => p.status === "pending").length ?? 0 }
+}
+
+const STATUS: Record<Proposal["status"], string> = {
+  pending: "",
+  running: "running…",
+  approved: "done",
+  rejected: "rejected",
+  failed: "failed",
+}
+
+/**
+ * Changes suggested by routines, inbox triage or connected apps (MCP). Nothing
+ * runs until you approve it here; email drafts can be edited first.
+ */
+export function ProposalsPanel({ state, onWorkspace }: { state: ReturnType<typeof useProposals>; onWorkspace?: (w: DemoState) => void }) {
+  const { proposals, setProposals, refresh } = state
+  const [editing, setEditing] = useState<{ id: string; subject: string; body: string } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  async function decide(p: Proposal, op: "approve" | "reject") {
+    setError(null)
+    setProposals((prev) => prev?.map((x) => (x.id === p.id ? { ...x, status: op === "approve" ? "running" : "rejected" } : x)) ?? null)
+    const edits = editing?.id === p.id ? { subject: editing.subject, body: editing.body } : undefined
+    const res = await fetch(`/api/proposals/${p.id}/${op}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ edits }) })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) setError(data.error ?? "That didn't work.")
+    setEditing(null)
+    if (data.workspace && onWorkspace) onWorkspace(data.workspace)
+    await refresh()
+  }
+
+  // Approved requests keep the chat's safety net: Undo for calendar changes, Cancel during an email's send window.
+  const [undone, setUndone] = useState<Record<string, string>>({})
+  async function undo(p: Proposal) {
+    const res = await fetch(`/api/actions/${p.actionId}/undo`, { method: "POST" })
+    const data = await res.json().catch(() => ({}))
+    setUndone((u) => ({ ...u, [p.id]: res.ok ? (data.status === "cancelled" ? "cancelled, not sent" : data.status === "undone" ? "undone" : data.status) : (data.error ?? "can't undo") }))
+    if (data.workspace && onWorkspace) onWorkspace(data.workspace)
+  }
+
+  if (proposals === null) return <p className="px-1 text-sm text-muted-foreground">Loading…</p>
+  if (proposals.length === 0) {
+    return <p className="px-1 text-sm text-muted-foreground">Nothing waiting. When a routine, inbox triage or a connected app wants to change something, it shows up here for your OK.</p>
+  }
+  return (
+    <div className="space-y-2">
+      {error && <p className="rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-xs text-destructive">{error}</p>}
+      {proposals.slice(0, 12).map((p) => (
+        <div key={p.id} data-proposal={p.status} className={cn("space-y-2 rounded-lg border p-3 text-sm", p.status === "pending" && "border-amber-500/40 bg-amber-500/5")}>
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span className="flex items-center gap-1.5">
+              <Bot className="size-3.5" />
+              {p.sourceLabel}
+            </span>
+            {p.status !== "pending" && (
+              <span className="flex items-center gap-2">
+                <span className={cn(p.status === "failed" && "text-destructive", p.status === "approved" && !undone[p.id] && "text-emerald-600 dark:text-emerald-400")}>{undone[p.id] ?? STATUS[p.status]}</span>
+                {p.status === "approved" && p.actionId && !undone[p.id] && (
+                  <button className="font-medium underline-offset-2 hover:underline" onClick={() => void undo(p)}>
+                    {p.tool === "send_email" ? "Cancel" : "Undo"}
+                  </button>
+                )}
+              </span>
+            )}
+          </div>
+          <p className="font-medium">{p.summary}</p>
+          {p.warning && (
+            <p className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+              {p.warning}
+            </p>
+          )}
+          {p.error && <p className="text-xs text-destructive">{p.error}</p>}
+          {p.draft && p.status === "pending" && (
+            editing?.id === p.id ? (
+              <div className="space-y-1.5">
+                <input aria-label="Subject" value={editing.subject} onChange={(e) => setEditing({ ...editing, subject: e.target.value })} className="w-full rounded border bg-background px-2 py-1 text-xs" />
+                <textarea aria-label="Body" rows={5} value={editing.body} onChange={(e) => setEditing({ ...editing, body: e.target.value })} className="w-full rounded border bg-background px-2 py-1 text-xs" />
+              </div>
+            ) : (
+              <p className="line-clamp-4 whitespace-pre-wrap rounded border bg-background/60 px-2 py-1.5 text-xs text-muted-foreground">{p.draft.body}</p>
+            )
+          )}
+          {p.status === "pending" && (
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => void decide(p, "approve")}>
+                <Check /> Approve
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => void decide(p, "reject")}>
+                <X /> Reject
+              </Button>
+              {p.draft && editing?.id !== p.id && (
+                <Button size="sm" variant="ghost" onClick={() => setEditing({ id: p.id, subject: p.draft!.subject, body: p.draft!.body })}>
+                  <Pencil /> Edit
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  )
+}

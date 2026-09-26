@@ -38,6 +38,13 @@ export function TraceViewer({ message }: { message: VaaniUIMessage }) {
         {message.metadata?.durationMs !== undefined && <span>{(message.metadata.durationMs / 1000).toFixed(1)}s last request</span>}
       </div>
 
+      {trace.route && (
+        <p className="text-muted-foreground">
+          Router: <span className="font-medium text-foreground">{trace.route.route === "light" ? "small, fast model" : "large model"}</span> ({trace.route.reason})
+          {trace.tools && `, offered ${trace.tools.offered} of ${trace.tools.total} tools`}
+        </p>
+      )}
+
       {trace.fallbacks.length > 0 && (
         <div className="space-y-1">
           {trace.fallbacks.map((f, i) => (

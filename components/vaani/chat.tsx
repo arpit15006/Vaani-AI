@@ -3,16 +3,21 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useChat } from "@ai-sdk/react"
-import { DefaultChatTransport, isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses } from "ai"
-import { ArrowUp, AudioLines, LayoutPanelLeft, Loader2, MessageSquare, Mic, Sparkles, Square } from "lucide-react"
+import { DefaultChatTransport, getToolName, isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses } from "ai"
+import { ArrowUp, AudioLines, Bell, BellOff, BellRing, LayoutPanelLeft, Loader2, MessageSquare, Mic, Sparkles, Square } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ThemeToggle } from "@/components/ui/theme-toggle"
+import { BriefingCard } from "./briefing-card"
+import { BatchApproval, ChangesCard, PlanChecklist } from "./plan"
+import { useProposals } from "./proposals-panel"
 import { ToolCall, type ActionOp, type ActionStatus } from "./tool-call"
 import { TraceViewer } from "./trace-viewer"
+import { useReminders } from "./use-reminders"
 import { useListener, useSpeaker } from "./use-voice"
 import { WorkspacePanel } from "./workspace-panel"
 import type { VaaniUIMessage } from "@/lib/agent/types"
-import { describeApproval, isHinglish, takeSentences } from "@/lib/voice/speech"
+import { describeApproval, replyLang, takeSentences } from "@/lib/voice/speech"
+import { isLangCode, LANG_OPTIONS, LANGS, type LangCode } from "@/lib/voice/languages"
 import { interpretApprovalReply } from "@/lib/voice/transcript"
 import type { DemoState } from "@/lib/workspace/types"
 import { cn } from "@/lib/utils"
@@ -80,6 +85,35 @@ export function VaaniChat() {
   const [view, setView] = useState<"chat" | "workspace">("chat")
   const [notice, setNotice] = useState<string | null>(null)
   const [memoryVersion, setMemoryVersion] = useState(0)
+  const proposals = useProposals(memoryVersion, session !== null)
+  const [focusAgent, setFocusAgent] = useState(0)
+  const reviewRequests = () => {
+    setView("workspace")
+    setFocusAgent((n) => n + 1)
+  }
+  // Tapping a "needs your OK" notification opens /chat?review=1.
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    if (!url.searchParams.has("review")) return
+    url.searchParams.delete("review")
+    window.history.replaceState(null, "", url.pathname + url.search)
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time read of the notification deep link
+    reviewRequests()
+  }, [])
+  const [language, setLanguage] = useState<LangCode>("auto")
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("vaani_lang")
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- restoring a saved preference once
+      if (isLangCode(saved)) setLanguage(saved)
+    } catch {}
+  }, [])
+  const chooseLanguage = (l: LangCode) => {
+    setLanguage(l)
+    try {
+      localStorage.setItem("vaani_lang", l)
+    } catch {}
+  }
 
   const start = useCallback(
     (url: string) =>
@@ -110,20 +144,72 @@ export function VaaniChat() {
 
   const disconnectGoogle = () => start("/api/google/disconnect")
 
+  const reminders = useReminders(timeZone, language, session !== null)
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- surfacing an async error
+    if (reminders.error) setNotice(reminders.error)
+  }, [reminders.error])
+  const toggleReminders = async () => {
+    if (reminders.state === "install") return setNotice("On iPhone, tap Share, then Add to Home Screen, and open Vaani from there to get reminders.")
+    if (reminders.state === "denied") return setNotice("Notifications are blocked for this site. Allow them in your browser's site settings, then try again.")
+    if (reminders.state === "on") {
+      await reminders.disable()
+      return setNotice("Reminders are off.")
+    }
+    setNotice(null)
+    if (await reminders.enable()) setNotice("Reminders on. You'll get a nudge 10-25 minutes before each meeting and a briefing at 8 am. A test notification is on its way.")
+  }
+
   return (
     <div className="flex h-dvh flex-col bg-background">
-      <header className="flex items-center justify-between border-b px-4 py-2.5">
-        <Link href="/" className="flex items-center gap-2">
+      <header className="flex items-center justify-between gap-2 border-b px-3 py-2.5 sm:px-4">
+        <Link href="/" className="flex shrink-0 items-center gap-2">
           <span className="flex size-7 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">V</span>
           <span className="font-semibold">Vaani</span>
-          <span className="rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">
+          <span className="hidden rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground min-[400px]:inline">
             {session?.google ? "google" : "demo"}
           </span>
         </Link>
-        <div className="flex items-center gap-1">
-          <Button variant="ghost" size="sm" className="lg:hidden" onClick={() => setView(view === "chat" ? "workspace" : "chat")}>
+        <div className="flex min-w-0 items-center gap-0.5 sm:gap-1">
+          <select
+            value={language}
+            onChange={(e) => isLangCode(e.target.value) && chooseLanguage(e.target.value)}
+            aria-label="Language"
+            title="Language for listening and speaking"
+            className="h-8 min-w-0 max-w-28 rounded-md border bg-background px-1.5 text-xs text-muted-foreground sm:max-w-none"
+          >
+            {LANG_OPTIONS.map((l) => (
+              <option key={l} value={l}>
+                {l === "auto" ? "Auto" : LANGS[l].native}
+              </option>
+            ))}
+          </select>
+          {!["checking", "unsupported", "unavailable"].includes(reminders.state) && (
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={toggleReminders}
+              disabled={reminders.state === "busy"}
+              aria-pressed={reminders.state === "on"}
+              aria-label="Reminders"
+              title={
+                reminders.state === "on"
+                  ? "Reminders on: a nudge before each meeting and a briefing at 8 am. Click to turn off."
+                  : "Get a notification before each meeting and a morning briefing"
+              }
+            >
+              {reminders.state === "on" ? <BellRing /> : reminders.state === "denied" ? <BellOff /> : <Bell />}
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="lg:hidden"
+            aria-label={view === "chat" ? "Workspace" : "Chat"}
+            onClick={() => setView(view === "chat" ? "workspace" : "chat")}
+          >
             {view === "chat" ? <LayoutPanelLeft /> : <MessageSquare />}
-            {view === "chat" ? "Workspace" : "Chat"}
+            <span className="hidden sm:inline">{view === "chat" ? "Workspace" : "Chat"}</span>
           </Button>
           <ThemeToggle />
         </div>
@@ -131,6 +217,17 @@ export function VaaniChat() {
 
       <div className="flex min-h-0 flex-1">
         <main className={cn("flex min-w-0 flex-1 flex-col", view === "workspace" && "hidden lg:flex")}>
+          {proposals.pending > 0 && (
+            <button
+              onClick={reviewRequests}
+              className="mx-auto mt-3 flex w-full max-w-2xl items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-left text-sm"
+            >
+              <span>
+                {proposals.pending} {proposals.pending === 1 ? "request needs" : "requests need"} your OK
+              </span>
+              <span className="text-xs font-medium underline underline-offset-2">Review</span>
+            </button>
+          )}
           {notice && (
             <div className="mx-auto mt-3 flex w-full max-w-2xl items-start justify-between gap-3 rounded-lg border bg-muted/40 px-3 py-2 text-sm" role="status">
               <span>{notice}</span>
@@ -149,6 +246,7 @@ export function VaaniChat() {
               google={session.google}
               onWorkspace={setWorkspace}
               onTurnEnd={() => setMemoryVersion((v) => v + 1)}
+              language={language}
             />
           ) : (
             <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
@@ -175,6 +273,9 @@ export function VaaniChat() {
               onReset={() => start("/api/session/reset")}
               onDisconnectGoogle={disconnectGoogle}
               memoryVersion={memoryVersion}
+              proposals={proposals}
+              onWorkspace={setWorkspace}
+              focusAgent={focusAgent}
             />
           )}
         </aside>
@@ -208,15 +309,19 @@ function eventTitles(messages: VaaniUIMessage[], workspace: DemoState | null) {
   return titles
 }
 
-/** Ids of undoable actions and scheduled emails referenced by tool outputs in this chat. */
+/** Ids of undoable actions and scheduled emails referenced by tool outputs in these messages. */
 function actionIds(messages: VaaniUIMessage[]): string[] {
   const ids: string[] = []
   for (const m of messages) {
     for (const p of m.parts) {
       if (!isToolUIPart(p) || p.state !== "output-available") continue
-      const o = p.output as { actionId?: string; scheduled?: { actionId: string } }
-      const id = o?.actionId ?? o?.scheduled?.actionId
-      if (id) ids.push(id)
+      type Out = { actionId?: string; scheduled?: { actionId: string } }
+      const o = p.output as Out & { results?: { result?: Out }[] }
+      // propose_changes nests one result per change.
+      for (const x of [o, ...(o?.results ?? []).map((r) => r.result)]) {
+        const id = x?.actionId ?? x?.scheduled?.actionId
+        if (id) ids.push(id)
+      }
     }
   }
   return ids
@@ -230,6 +335,7 @@ function ChatPane({
   google,
   onWorkspace,
   onTurnEnd,
+  language,
 }: {
   chatId: string
   initialMessages: VaaniUIMessage[]
@@ -239,19 +345,27 @@ function ChatPane({
   onWorkspace: (state: DemoState) => void
   /** Called when a reply finishes, e.g. to refresh the memory panel. */
   onTurnEnd: () => void
+  language: LangCode
 }) {
   const [input, setInput] = useState("")
   const [openTrace, setOpenTrace] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
+  const languageRef = useRef(language)
+  useEffect(() => {
+    languageRef.current = language
+  }, [language])
+  /* eslint-disable react-hooks/refs */
   const [transport] = useState(
     () =>
       new DefaultChatTransport<VaaniUIMessage>({
         api: "/api/chat",
         // History lives in MongoDB; send only the newest message (or approval decision).
-        prepareSendMessagesRequest: ({ id, messages }) => ({ body: { id, message: messages.at(-1), timezone: timeZone } }),
+        // The language ref is read when a request is sent, not during render.
+        prepareSendMessagesRequest: ({ id, messages }) => ({ body: { id, message: messages.at(-1), timezone: timeZone, language: languageRef.current } }),
       }),
   )
+  /* eslint-enable react-hooks/refs */
 
   const { messages, sendMessage, status, stop, error, clearError, addToolApprovalResponse } = useChat<VaaniUIMessage>({
     id: chatId,
@@ -314,7 +428,7 @@ function ChatPane({
   // ---- Voice mode: hands-free input, spoken replies, barge-in ----
   const [voiceOn, setVoiceOn] = useState(false)
   const [voiceError, setVoiceError] = useState<string | null>(null)
-  const speaker = useSpeaker()
+  const speaker = useSpeaker(language)
   const { speak } = speaker
   const spoken = useRef<{ id: string; upTo: number } | null>(null)
   const announced = useRef(new Set<string>())
@@ -340,6 +454,7 @@ function ChatPane({
     onTranscript: (text) => onTranscript.current(text),
     onError: setVoiceError,
     recentlySpoken: speaker.recentlySpoken,
+    language,
   })
 
   useEffect(() => listener.setBargeInMode(speaker.speaking), [speaker.speaking, listener])
@@ -366,9 +481,15 @@ function ChatPane({
       announced.current.add(p.approval!.id)
       const input = (p.input ?? {}) as Record<string, unknown>
       const title = eventTitles(messages, google ? null : workspace).get(String(input.eventId))
-      speak(describeApproval(p.type.slice(5), input, isHinglish(textOf(lastUser)), title, p.approval?.requestReason))
+      speak(describeApproval(p.type.slice(5), input, replyLang(textOf(lastUser), language), title, p.approval?.requestReason))
     }
-  }, [messages, status, voiceOn, workspace, google, speak])
+  }, [messages, status, voiceOn, workspace, google, speak, language])
+
+  function listenTo(text: string) {
+    speaker.unlockAudio()
+    speaker.stop()
+    takeSentences(text, true).sentences.forEach(speak)
+  }
 
   async function toggleVoice() {
     if (voiceOn) {
@@ -404,6 +525,7 @@ function ChatPane({
     <>
       <div ref={scrollRef} className="flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-2xl flex-col gap-5 px-4 py-6">
+          <BriefingCard timeZone={timeZone} lang={language === "hi" ? "hi" : "en"} onListen={listenTo} />
           {messages.length === 0 && (
             <div className="space-y-5 pt-10">
               <div className="space-y-2">
@@ -415,7 +537,7 @@ function ChatPane({
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
-                {(google ? GOOGLE_SUGGESTIONS : DEMO_SUGGESTIONS).map((s) => (
+                {[...(LANGS[language].suggestion ? [LANGS[language].suggestion!] : []), ...(google ? GOOGLE_SUGGESTIONS : DEMO_SUGGESTIONS)].map((s) => (
                   <button key={s} onClick={() => send(s)} className="rounded-full border px-3 py-1.5 text-left text-sm transition-colors hover:bg-muted">
                     {s}
                   </button>
@@ -424,7 +546,13 @@ function ChatPane({
             </div>
           )}
 
-          {messages.map((message) => (
+          {messages.map((message) => {
+            // Two or more changes proposed together get one card (see BatchApproval).
+            const batch = message.id === messages.at(-1)?.id ? pendingApprovals(message) : []
+            const batched = batch.length >= 2
+            // "Undo all" once several changes from one reply went through.
+            const undoable = actionIds([message]).filter((id) => ["done", "scheduled", undefined].includes(actions[id]))
+            return (
             <div key={message.id} className={cn("flex flex-col gap-2", message.role === "user" ? "items-end" : "items-start")}>
               {message.parts.map((part, i) => {
                 if (part.type === "text" && part.text.trim()) {
@@ -441,6 +569,14 @@ function ChatPane({
                     </div>
                   )
                 }
+                if (isToolUIPart(part) && getToolName(part) === "make_plan") return <PlanChecklist key={i} part={part} message={message} />
+                // An automatically denied batch had invalid input; the model fixes it and retries.
+                if (isToolUIPart(part) && getToolName(part) === "propose_changes" && ((part.state === "output-denied" && part.approval?.isAutomatic) || (part.state === "output-error" && !part.approval))) return null
+                if (isToolUIPart(part) && getToolName(part) === "propose_changes") {
+                  const live = message.id === messages.at(-1)?.id && part.state === "approval-requested" && !part.approval?.isAutomatic
+                  return <ChangesCard key={i} part={part} titleOf={(id) => titles.get(id)} onRespond={live ? respond : undefined} actionStatus={(id) => actions[id]} onAction={onAction} />
+                }
+                if (isToolUIPart(part) && batched && part.state === "approval-requested") return null
                 if (isToolUIPart(part)) {
                   return (
                     <ToolCall
@@ -456,6 +592,22 @@ function ChatPane({
                 }
                 return null
               })}
+              {batched && (
+                <BatchApproval
+                  key={batch.map((p) => p.toolCallId).join()}
+                  parts={batch}
+                  titleOf={(id) => titles.get(id)}
+                  onSubmit={(decisions) => decisions.forEach((d) => respond(d.approvalId, d.approved))}
+                />
+              )}
+              {undoable.length >= 2 && status === "ready" && (
+                <button
+                  className="rounded-full border px-3 py-1 text-xs hover:bg-muted"
+                  onClick={() => undoable.forEach((id) => void onAction(actions[id] === "scheduled" ? "cancel" : "undo", id))}
+                >
+                  Undo all {undoable.length}
+                </button>
+              )}
               {message.role === "assistant" && message.metadata?.durationMs !== undefined && (
                 <p className="flex items-center gap-2 px-1 text-[11px] text-muted-foreground">
                   <span>
@@ -476,7 +628,8 @@ function ChatPane({
               )}
               {openTrace === message.id && <TraceViewer message={message} />}
             </div>
-          ))}
+            )
+          })}
 
           {status === "submitted" && <div className="h-9 w-16 animate-pulse rounded-2xl bg-muted" />}
 
@@ -497,6 +650,7 @@ function ChatPane({
       >
         {voiceOn && (
           <div className="mb-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            {speaker.missingVoice && <p className="w-full text-center">No {speaker.missingVoice} voice on this device, so those replies are shown but not spoken.</p>}
             <p className="flex items-center gap-2" aria-live="polite">
               {speaker.speaking ? <AudioLines className="size-3.5 animate-pulse" /> : <span className="size-1.5 rounded-full bg-red-500" />}
               {voiceStatus}

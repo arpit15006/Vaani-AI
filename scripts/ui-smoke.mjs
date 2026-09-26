@@ -98,6 +98,9 @@ try {
   // ---- Delayed send: cancel inside the window ----
   await ask("Send me a quick test email saying hello from Vaani")
   await page.getByRole("button", { name: "Approve" }).waitFor({ timeout: 60_000 })
+  // Only approve what was asked for: a model that proposes something else fails the test.
+  const proposed = await page.getByRole("button", { name: "Approve" }).locator("xpath=ancestor::div[contains(@class,'border')][1]").innerText()
+  if (!/send email/i.test(proposed)) throw new Error(`expected a send_email approval, got: ${proposed.split("\n")[0]}`)
   await page.getByRole("button", { name: "Approve" }).click()
   await page.getByText(/sending in \d+s/).waitFor({ timeout: 60_000 })
   check("email: countdown shown before sending", true)
@@ -111,7 +114,7 @@ try {
   // ---- Memory panel ----
   await ask("Remember that I prefer morning meetings")
   await page.getByText(/Saved to memory/).waitFor({ timeout: 60_000 })
-  await page.getByRole("button", { name: /Memory/ }).first().click()
+  await page.getByRole("button", { name: /^Agent/ }).first().click()
   const memory = aside.getByText(/morning meetings/i)
   await memory.waitFor({ timeout: 15_000 })
   check("memory: shows up in 'What Vaani knows'", true)

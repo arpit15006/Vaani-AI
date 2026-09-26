@@ -19,6 +19,10 @@ export interface VaaniTrace {
   steps: TraceStep[]
   toolMs: Record<string, number>
   fallbacks: { from: string; to: string; status?: number }[]
+  /** Which model tier the router picked for this request, and why. */
+  route?: { route: "light" | "heavy"; reason: string }
+  /** How many tool schemas were sent to the model, of how many exist. */
+  tools?: { offered: number; total: number }
 }
 
 export interface VaaniMetadata {
