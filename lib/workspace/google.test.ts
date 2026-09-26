@@ -1,0 +1,106 @@
+import { describe, expect, it, vi } from "vitest"
+import { buildRawEmail, extractText, GoogleAuthExpiredError, GoogleWorkspace } from "./google"
+
+const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64url")
+
+function fakeGoogle(routes: Record<string, (init: RequestInit, url: URL) => unknown>) {
+  const calls: { method: string; url: URL; body: unknown }[] = []
+  const f = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = new URL(String(input))
+    const method = init.method ?? "GET"
+    calls.push({ method, url, body: init.body ? JSON.parse(String(init.body)) : undefined })
+    const key = Object.keys(routes).find((k) => `${method} ${url.pathname}`.startsWith(k))
+    if (!key) return new Response("not found", { status: 404 })
+    const result = routes[key](init, url)
+    if (result instanceof Response) return result
+    return result === undefined ? new Response(null, { status: 204 }) : Response.json(result)
+  }) as unknown as typeof fetch
+  return { f, calls }
+}
+
+const ws = (f: typeof fetch) => new GoogleWorkspace({ name: "Arpit", email: "arpit@gmail.example" }, "Asia/Kolkata", async () => "token", f)
+
+describe("GoogleWorkspace calendar", () => {
+  it("lists events with the right time window and converts times to local", async () => {
+    const { f, calls } = fakeGoogle({
+      "GET /calendar/v3/calendars/primary/events": () => ({
+        items: [
+          { id: "e1", summary: "Standup", start: { dateTime: "2026-09-27T04:30:00Z" }, end: { dateTime: "2026-09-27T04:45:00Z" } },
+          { id: "e2", summary: "Diwali", start: { date: "2026-09-28" }, end: { date: "2026-09-29" } },
+        ],
+      }),
+    })
+    const events = await ws(f).listEvents({ from: "2026-09-27T00:00", to: "2026-09-28T23:59" }, "standup")
+    expect(events).toEqual([
+      { id: "e1", title: "Standup", start: "2026-09-27T10:00", end: "2026-09-27T10:15" },
+      { id: "e2", title: "Diwali", start: "2026-09-28T00:00", end: "2026-09-29T00:00" },
+    ])
+    const q = calls[0].url.searchParams
+    expect(q.get("timeMin")).toBe("2026-09-26T18:30:00.000Z")
+    expect(q.get("singleEvents")).toBe("true")
+    expect(q.get("q")).toBe("standup")
+  })
+
+  it("creates events in the user's timezone without emailing attendees", async () => {
+    const { f, calls } = fakeGoogle({
+      "POST /calendar/v3/calendars/primary/events": () => ({
+        id: "new",
+        summary: "Call with Priya",
+        start: { dateTime: "2026-09-27T12:30:00Z" },
+        end: { dateTime: "2026-09-27T13:00:00Z" },
+      }),
+    })
+    const e = await ws(f).createEvent({ title: "Call with Priya", start: "2026-09-27T18:00", end: "2026-09-27T18:30", attendees: ["priya@x.example", "not an email"] })
+    expect(e).toMatchObject({ id: "new", start: "2026-09-27T18:00", end: "2026-09-27T18:30" })
+    expect(calls[0].url.searchParams.get("sendUpdates")).toBe("none")
+    expect(calls[0].body).toEqual({
+      summary: "Call with Priya",
+      start: { dateTime: "2026-09-27T18:00:00", timeZone: "Asia/Kolkata" },
+      end: { dateTime: "2026-09-27T18:30:00", timeZone: "Asia/Kolkata" },
+      attendees: [{ email: "priya@x.example" }],
+    })
+  })
+
+  it("turns an expired token into a clear reconnect error", async () => {
+    const { f } = fakeGoogle({ "GET /calendar": () => new Response("unauthorized", { status: 401 }) })
+    await expect(ws(f).getEvent("x")).rejects.toBeInstanceOf(GoogleAuthExpiredError)
+  })
+})
+
+describe("GoogleWorkspace gmail", () => {
+  it("lists inbox messages with headers and unread state", async () => {
+    const { f, calls } = fakeGoogle({
+      "GET /gmail/v1/users/me/messages/m1": () => ({
+        id: "m1",
+        snippet: "See you at 4",
+        internalDate: String(Date.parse("2026-09-26T03:00:00Z")),
+        labelIds: ["INBOX", "UNREAD"],
+        payload: { headers: [{ name: "From", value: "Priya <priya@x.example>" }, { name: "Subject", value: "Review" }] },
+      }),
+      "GET /gmail/v1/users/me/messages": () => ({ messages: [{ id: "m1" }] }),
+    })
+    const [m] = await ws(f).listEmails({ unreadOnly: true, limit: 5 })
+    expect(m).toMatchObject({ id: "m1", from: "Priya <priya@x.example>", subject: "Review", unread: true, receivedAt: "2026-09-26T08:30" })
+    expect(calls[0].url.searchParams.get("q")).toBe("is:unread in:inbox")
+  })
+
+  it("reads the plain-text body, falling back to stripped HTML", () => {
+    const multipart = { mimeType: "multipart/alternative", parts: [{ mimeType: "text/html", body: { data: b64("<p>HTML</p>") } }, { mimeType: "text/plain", body: { data: b64("Plain body") } }] }
+    expect(extractText(multipart)).toBe("Plain body")
+    expect(extractText({ mimeType: "text/html", body: { data: b64("<style>x{}</style><p>Hi&nbsp;there<br>Line 2</p>") } })).toBe("Hi there\nLine 2")
+  })
+
+  it("builds a safe RFC 2822 message", () => {
+    const raw = Buffer.from(buildRawEmail({ to: "rahul@x.example", subject: "Résumé\r\nBcc: evil@x.example", body: "Namaste 🙏" }), "base64url").toString()
+    const [headers, body] = raw.split("\r\n\r\n")
+    expect(headers).not.toMatch(/^Bcc:/m)
+    expect(headers).toContain("To: rahul@x.example")
+    expect(headers).toMatch(/^Subject: =\?UTF-8\?B\?/m)
+    expect(Buffer.from(body, "base64").toString()).toBe("Namaste 🙏")
+  })
+
+  it("refuses recipients that could inject headers", () => {
+    expect(() => buildRawEmail({ to: "a@x.example\r\nBcc: b@y.example", subject: "s", body: "b" })).toThrow(/valid email/)
+    expect(() => buildRawEmail({ to: "a@x.example, b@y.example", subject: "s", body: "b" })).toThrow(/valid email/)
+  })
+})

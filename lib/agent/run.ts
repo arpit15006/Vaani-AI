@@ -1,0 +1,313 @@
+import {
+  convertToModelMessages,
+  createUIMessageStream,
+  getToolName,
+  isStepCount,
+  isToolUIPart,
+  pruneMessages,
+  streamText,
+  toUIMessageStream,
+  type FinishReason,
+  type LanguageModel,
+  type ModelMessage,
+} from "ai"
+import { fitHistory } from "./budget"
+import { contextNote, INSTRUCTIONS } from "./instructions"
+import { APPROVAL_REQUIRED, createTools, type ToolDeps } from "./tools"
+import type { VaaniMetadata, VaaniTrace, VaaniUIMessage } from "./types"
+import type { DemoState, Workspace } from "@/lib/workspace/types"
+import { findConflicts } from "@/lib/scheduling"
+import { isHinglish } from "@/lib/voice/speech"
+import { addMinutes, minutesBetween } from "@/lib/time"
+
+/** Demo workspaces can snapshot their state for the client; real accounts can't. */
+type RunWorkspace = Workspace & { snapshot?: () => DemoState }
+
+const MAX_STEPS = 6
+const HISTORY_MESSAGES = 20
+
+/**
+ * Puts the per-request context in front of the latest user message, so the
+ * instructions + tools prefix stays byte-identical across requests (cacheable).
+ */
+export function withContext(messages: ModelMessage[], note: string): ModelMessage[] {
+  const i = messages.findLastIndex((m) => m.role === "user")
+  if (i === -1) return messages
+  const m = messages[i] as Extract<ModelMessage, { role: "user" }>
+  const content = typeof m.content === "string" ? [{ type: "text" as const, text: m.content }] : m.content
+  const out = [...messages]
+  out[i] = { ...m, content: [{ type: "text", text: note }, ...content] }
+  return out
+}
+
+const UNTRUSTED_TOOLS = new Set(["read_email", "list_emails", "web_search"])
+
+/**
+ * True if, since the user's latest message, a tool returned third-party
+ * content. Memory writes after that need a human, so an email or web page
+ * can't plant "facts" in Vaani's long-term memory.
+ */
+export function readUntrustedThisTurn(messages: ModelMessage[]): boolean {
+  const lastUser = messages.findLastIndex((m) => m.role === "user")
+  return messages.slice(lastUser + 1).some(
+    (m) => m.role === "tool" && m.content.some((p) => p.type === "tool-result" && UNTRUSTED_TOOLS.has(p.toolName)),
+  )
+}
+
+const memoryApproval = (_input: unknown, { messages }: { messages: ModelMessage[] }) =>
+  readUntrustedThisTurn(messages)
+    ? { type: "user-approval" as const, reason: "Vaani read an email or web page this turn. Confirm this memory really comes from you." }
+    : undefined
+
+/**
+ * Flags a recipient that appears nowhere in the conversation: not typed by the
+ * user, not in any email or event the tools returned. That's how a model
+ * "guesses" addresses like rahul@example.com.
+ */
+export function unverifiedRecipient(to: string, messages: ModelMessage[], ownerEmail: string): boolean {
+  const addr = to.trim().toLowerCase()
+  if (["me", "myself", ownerEmail.toLowerCase()].includes(addr)) return false
+  return !JSON.stringify(messages).toLowerCase().includes(addr)
+}
+
+async function clashApproval(workspace: Workspace, start: string, durationMinutes: number, excludeId?: string) {
+  const end = addMinutes(start, durationMinutes)
+  const sameDay = await workspace.listEvents({ from: `${start.slice(0, 10)}T00:00`, to: `${start.slice(0, 10)}T23:59` }).catch(() => [])
+  const clashes = findConflicts(sameDay, start, end, excludeId)
+  return clashes.length
+    ? { type: "user-approval" as const, reason: `Clashes with ${clashes.map((c) => `${c.title} (${c.start.slice(11)}-${c.end.slice(11)})`).join(", ")}` }
+    : ("user-approval" as const)
+}
+
+const CORRECTION_EN = "Heads-up: I haven't actually done that yet, so nothing was scheduled, changed, sent or saved. Say \"go ahead\" and I'll do it properly."
+const CORRECTION_HI = "Ek correction: maine abhi tak asal mein kuch nahi kiya hai, kuch schedule, send ya save nahi hua. \"Haan, kar do\" boliye to main theek se kar deti hoon."
+
+export type RunOutcome = "completed" | "awaiting-approval" | "error" | "aborted" | "unverified-claim"
+
+const WRITE_TOOLS = new Set(["create_event", "update_event", "delete_event", "send_email", "remember", "forget"])
+// "I'll keep that in mind" / "noted" without a remember call is a promise the chat can't keep.
+const MEMORY_CLAIM = /\b(i'?ll|i will|i'?ve|i have)\s+(remember|keep\b.{0,30}\bin mind|noted|saved)|\byaad rakh(ungi|unga|oongi|lungi|liya)\b/i
+const ACTION_CLAIM = /\b(i'?ve|i have|done|successfully)\b.{0,40}\b(deleted|removed|cancel+ed|added|created|scheduled|booked|moved|rescheduled|updated|sent|emailed)\b|\b(deleted|removed|cancel+ed|added|scheduled|rescheduled|sent)\b.{0,20}\b(for you|successfully)\b|\b(delete|hata|add|bhej|schedule) kar (diya|di|dia)\b/i
+
+/**
+ * Flags replies that claim a change the agent never made: the text says
+ * "I've deleted it" but no write tool ran (or was proposed) this turn.
+ */
+export function claimsUnperformedAction(message: { parts: { type: string; text?: string; state?: string }[] }): boolean {
+  const text = message.parts.filter((p) => p.type === "text").map((p) => p.text ?? "").join(" ")
+  if (!ACTION_CLAIM.test(text) && !MEMORY_CLAIM.test(text)) return false
+  const wrote = message.parts.some((p) => p.type.startsWith("tool-") && WRITE_TOOLS.has(p.type.slice(5)))
+  return !wrote
+}
+
+export interface RunEnd {
+  messages: VaaniUIMessage[]
+  /** New sandbox state, or null for a real Google workspace. */
+  workspace: DemoState | null
+  metadata: VaaniMetadata
+  outcome: RunOutcome
+  tools: { name: string; state: string }[]
+}
+
+const RATE_LIMITED = "Vaani is at her free-tier limit right now. Please try again in a minute."
+const TOO_LARGE = "That conversation got too long for Vaani's free tier. Start a new chat (reset) and ask again."
+const GENERIC = "Something went wrong on my side. Please try again."
+
+function publicError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  // The outer stream re-raises errors the inner stream already sanitised; don't log those twice.
+  if (message === RATE_LIMITED || message === GENERIC || message === TOO_LARGE) return message
+  console.error("[vaani] agent error:", message)
+  if (/request too large|413/i.test(message)) return TOO_LARGE
+  return /rate.?limit|429|quota|tokens per minute/i.test(message) ? RATE_LIMITED : GENERIC
+}
+
+/**
+ * One agent turn: a single tool-calling loop with streaming. Side-effect tools
+ * stop the loop with an approval request; the client resumes it by sending the
+ * user's decision back.
+ */
+export async function runVaani(opts: {
+  messages: VaaniUIMessage[]
+  workspace: RunWorkspace
+  timeZone: string
+  model: LanguageModel
+  modelId: string
+  /** For fallback chains: which model actually answered, and any hops taken. */
+  servedBy?: () => string
+  hops?: () => VaaniTrace["fallbacks"]
+  providerOptions?: Parameters<typeof streamText>[0]["providerOptions"]
+  approvalSecret?: string
+  toolDeps?: ToolDeps
+  /** Extra facts for the [Context] note, e.g. "User undid create event X". */
+  contextNotes?: string[]
+  onEnd?: (end: RunEnd) => Promise<void> | void
+}) {
+  const { workspace, timeZone } = opts
+  const tools = createTools(workspace, { ...opts.toolDeps, timeZone })
+  const owner = workspace.owner()
+
+  // Keep free-tier token usage bounded: recent history only, no old reasoning or tool chatter.
+  const modelMessages = pruneMessages({
+    messages: await convertToModelMessages(fitHistory(opts.messages.slice(-HISTORY_MESSAGES)), { tools, ignoreIncompleteToolCalls: true }),
+    reasoning: "all",
+    toolCalls: "before-last-8-messages",
+    emptyMessages: "remove",
+  })
+
+  const startedAt = Date.now()
+  let metadata: VaaniMetadata = { model: opts.modelId, startedAt }
+
+  // Trace for the "Why?" panel. An approval continuation extends the paused turn's trace.
+  const last = opts.messages.at(-1)
+  const prior = last?.role === "assistant" ? last.metadata?.trace : undefined
+  const trace: VaaniTrace = { steps: [...(prior?.steps ?? [])], toolMs: { ...(prior?.toolMs ?? {}) }, fallbacks: [...(prior?.fallbacks ?? [])] }
+  const priorSteps = trace.steps.length
+  let stepStarted = startedAt
+  let failed = false
+  const onModelError = (error: unknown) => {
+    failed = true
+    return publicError(error)
+  }
+
+  return createUIMessageStream<VaaniUIMessage>({
+    originalMessages: opts.messages,
+    onError: onModelError,
+    onEnd: async ({ messages, responseMessage, isAborted, outcome }) => {
+      if (!opts.onEnd) return
+      const toolParts = responseMessage.parts.filter(isToolUIPart)
+      const result: RunOutcome = isAborted
+        ? "aborted"
+        : failed || outcome.status === "failed"
+          ? "error"
+          : toolParts.some((p) => p.state === "approval-requested")
+            ? "awaiting-approval"
+            : claimsUnperformedAction(responseMessage)
+              ? "unverified-claim"
+              : "completed"
+      try {
+        // Don't persist an assistant message that has nothing in it (e.g. the model call failed).
+        const hasContent = responseMessage.parts.some((p) => isToolUIPart(p) || (p.type === "text" && p.text.trim()))
+        await opts.onEnd({
+          messages: hasContent ? messages : messages.filter((m) => m.id !== responseMessage.id),
+          workspace: workspace.snapshot?.() ?? null,
+          metadata: { ...metadata, durationMs: metadata.durationMs ?? Date.now() - startedAt },
+          outcome: result,
+          tools: toolParts.map((p) => ({ name: getToolName(p), state: p.state })),
+        })
+      } catch (err) {
+        console.error("[vaani] failed to persist turn:", err instanceof Error ? err.message : err)
+      }
+    },
+    execute: async ({ writer }) => {
+      const result = streamText({
+        model: opts.model,
+        instructions: INSTRUCTIONS,
+        messages: withContext(
+          modelMessages,
+          [contextNote({ timeZone, ownerName: owner.name, ownerEmail: owner.email, demo: workspace.kind === "demo" }), ...(opts.contextNotes ?? [])].join(" "),
+        ),
+        tools,
+        toolApproval: {
+          ...Object.fromEntries(APPROVAL_REQUIRED.map((name) => [name, "user-approval" as const])),
+          send_email: (input: { to: string }, { messages }: { messages: ModelMessage[] }) =>
+            unverifiedRecipient(input.to, messages, owner.email)
+              ? { type: "user-approval" as const, reason: `${input.to} doesn't appear in your inbox, calendar or this chat. Check the address before sending.` }
+              : ("user-approval" as const),
+          remember: memoryApproval,
+          forget: memoryApproval,
+          // The approval card warns about clashes, computed by code, not the model.
+          create_event: async (input: { date: string; startTime: string; durationMinutes?: number }) =>
+            clashApproval(workspace, `${input.date}T${input.startTime}`, input.durationMinutes ?? 60),
+          update_event: async (input: { eventId: string; newDate?: string; newStartTime?: string; newDurationMinutes?: number }) => {
+            const existing = await workspace.getEvent(input.eventId).catch(() => null)
+            if (!existing || (!input.newDate && !input.newStartTime && !input.newDurationMinutes)) return "user-approval" as const
+            const start = `${input.newDate ?? existing.start.slice(0, 10)}T${input.newStartTime ?? existing.start.slice(11)}`
+            return clashApproval(workspace, start, input.newDurationMinutes ?? minutesBetween(existing.start, existing.end), existing.id)
+          },
+        },
+        experimental_toolApprovalSecret: opts.approvalSecret,
+        stopWhen: isStepCount(MAX_STEPS),
+        providerOptions: opts.providerOptions,
+        // The fallback chain already routes around 429s; one retry of the whole chain is plenty.
+        maxRetries: 1,
+        // Mid-stream provider errors (e.g. a small model emitting malformed tool-call JSON)
+        // rerun just that step instead of failing the whole turn.
+        streamRetries: 1,
+        // Voice replies are short. Without a cap Groq assumes a large output and
+        // rejects requests up front against small per-minute output limits (Qwen: 1K).
+        maxOutputTokens: 800,
+        onStepStart() {
+          stepStarted = Date.now()
+        },
+        onToolExecutionEnd({ toolCall, toolExecutionMs }) {
+          trace.toolMs[toolCall.toolCallId] = Math.round(toolExecutionMs)
+        },
+        onStepEnd({ toolResults, toolCalls, usage, finishReason }) {
+          trace.steps.push({
+            model: opts.servedBy?.() ?? opts.modelId,
+            ms: Date.now() - stepStarted,
+            inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens,
+            finishReason: typeof finishReason === "string" ? finishReason : undefined,
+            toolCallIds: toolCalls.map((c) => c.toolCallId),
+            ...(trace.steps.length === priorSteps && priorSteps > 0 && { resumed: true }),
+          })
+          // Push the sandbox to the client as soon as a tool changes it, so the
+          // calendar updates while Vaani is still talking, not after.
+          if (toolResults.length > 0 && workspace.snapshot) writer.write({ type: "data-workspace", data: workspace.snapshot(), transient: true })
+        },
+        onEnd() {
+          // Approved tools run before the first step of a continuation, so
+          // onStepEnd doesn't see them; always send the final state too.
+          if (workspace.snapshot) writer.write({ type: "data-workspace", data: workspace.snapshot(), transient: true })
+        },
+      })
+
+      // Run to completion even if the browser disconnects, so the turn is still saved.
+      void result.consumeStream()
+
+      // Pipe the model's stream ourselves (instead of writer.merge) so we know
+      // exactly when it ends and can append a correction before "finish".
+      const ui = toUIMessageStream<typeof tools, VaaniUIMessage>({
+        stream: result.stream,
+        sendReasoning: false,
+        sendFinish: false,
+        onError: onModelError,
+        messageMetadata: ({ part }) => (part.type === "start" ? metadata : undefined),
+      })
+      const reader = ui.getReader()
+      for (let r = await reader.read(); !r.done; r = await reader.read()) writer.write(r.value)
+
+      let finishReason: FinishReason | undefined
+      try {
+        const [steps, usage, finalReason] = await Promise.all([result.steps, result.usage, result.finishReason])
+        finishReason = finalReason
+        // Honesty guard: a reply claiming a change that no write tool made gets a
+        // visible correction, so a hallucinated "done" never stands.
+        const lastText = steps.at(-1)?.text ?? ""
+        const wrote = steps.some((st) => st.toolCalls.some((c) => WRITE_TOOLS.has(c.toolName)))
+        if (!wrote && claimsUnperformedAction({ parts: [{ type: "text", text: lastText }] })) {
+          const lastUser = [...opts.messages].reverse().find((m) => m.role === "user")
+          const hinglish = isHinglish((lastUser?.parts ?? []).map((p) => (p.type === "text" ? p.text : "")).join(" "))
+          const id = "vaani-correction"
+          writer.write({ type: "text-start", id })
+          writer.write({ type: "text-delta", id, delta: hinglish ? CORRECTION_HI : CORRECTION_EN })
+          writer.write({ type: "text-end", id })
+        }
+        metadata = {
+          ...metadata,
+          trace: { ...trace, fallbacks: [...trace.fallbacks, ...(opts.hops?.() ?? [])] },
+          model: opts.servedBy?.() ?? opts.modelId,
+          durationMs: Date.now() - startedAt,
+          inputTokens: usage.inputTokens,
+          outputTokens: usage.outputTokens,
+        }
+      } catch {
+        // The model call failed; the error was already streamed via onError.
+        metadata = { ...metadata, durationMs: Date.now() - startedAt }
+      }
+      writer.write({ type: "finish", finishReason, messageMetadata: metadata })
+    },
+  })
+}

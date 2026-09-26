@@ -1,0 +1,224 @@
+import { localToInstant, nowLocal } from "@/lib/time"
+import {
+  WorkspaceError,
+  type CalendarEvent,
+  type Email,
+  type EventPatch,
+  type NewEvent,
+  type SentEmail,
+  type Workspace,
+} from "./types"
+
+const CAL = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
+const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
+const EMAIL_RE = /^[^\s@<>(),;:"[\]]+@[^\s@<>(),;:"[\]]+\.[a-z]{2,}$/i
+
+export class GoogleAuthExpiredError extends WorkspaceError {}
+
+interface GoogleEvent {
+  id: string
+  summary?: string
+  location?: string
+  start: { dateTime?: string; date?: string }
+  end: { dateTime?: string; date?: string }
+  attendees?: { email: string }[]
+}
+
+interface GmailPart {
+  mimeType?: string
+  body?: { data?: string }
+  parts?: GmailPart[]
+  headers?: { name: string; value: string }[]
+}
+
+function decodeBase64Url(data = ""): string {
+  return Buffer.from(data, "base64url").toString("utf8")
+}
+
+/** Prefer the plain-text part; fall back to stripped HTML. */
+export function extractText(part: GmailPart): string {
+  const find = (p: GmailPart, type: string): string | null => {
+    if (p.mimeType === type && p.body?.data) return decodeBase64Url(p.body.data)
+    for (const child of p.parts ?? []) {
+      const hit = find(child, type)
+      if (hit) return hit
+    }
+    return null
+  }
+  const plain = find(part, "text/plain")
+  if (plain) return plain
+  const html = find(part, "text/html")
+  if (html) {
+    return html
+      .replace(/<(style|script)[\s\S]*?<\/\1>/gi, "")
+      .replace(/<br\s*\/?>|<\/p>/gi, "\n")
+      .replace(/<[^>]+>/g, "")
+      .replace(/&nbsp;/g, " ")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim()
+  }
+  return ""
+}
+
+/**
+ * RFC 2822 message for Gmail's send endpoint. Recipient and subject are
+ * validated so a model-written value can't smuggle in extra headers (Bcc...).
+ */
+export function buildRawEmail(msg: { to: string; subject: string; body: string }): string {
+  const to = msg.to.trim()
+  if (!EMAIL_RE.test(to)) throw new WorkspaceError(`"${to}" isn't a valid email address`)
+  const subject = msg.subject.replace(/[\r\n]+/g, " ").trim()
+  const encodedSubject = /^[\x20-\x7e]*$/.test(subject) ? subject : `=?UTF-8?B?${Buffer.from(subject, "utf8").toString("base64")}?=`
+  const mime = [
+    `To: ${to}`,
+    `Subject: ${encodedSubject}`,
+    "MIME-Version: 1.0",
+    'Content-Type: text/plain; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    Buffer.from(msg.body, "utf8").toString("base64"),
+  ].join("\r\n")
+  return Buffer.from(mime, "utf8").toString("base64url")
+}
+
+/** The user's real Google Calendar and Gmail behind the same interface as the demo. */
+export class GoogleWorkspace implements Workspace {
+  readonly kind = "google" as const
+
+  constructor(
+    private readonly account: { name: string; email: string },
+    private readonly timeZone: string,
+    private readonly accessToken: () => Promise<string>,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  owner() {
+    return this.account
+  }
+
+  private async call<T>(url: string, init: RequestInit = {}): Promise<T> {
+    const res = await this.fetchImpl(url, {
+      ...init,
+      headers: { authorization: `Bearer ${await this.accessToken()}`, "content-type": "application/json", ...init.headers },
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (res.ok) return (res.status === 204 ? undefined : await res.json()) as T
+    const body = await res.text().catch(() => "")
+    if (res.status === 401) throw new GoogleAuthExpiredError("The Google connection has expired. Reconnect Google from the workspace panel.")
+    if (res.status === 403 && /insufficient|scope|permission/i.test(body)) {
+      throw new WorkspaceError("Vaani doesn't have permission for this. Reconnect Google and allow all the requested access.")
+    }
+    if (res.status === 404) throw new WorkspaceError("Not found in your Google account")
+    throw new WorkspaceError(`Google returned an error (${res.status})`)
+  }
+
+  private toEvent(e: GoogleEvent): CalendarEvent {
+    const local = (t: { dateTime?: string; date?: string }) => (t.dateTime ? nowLocal(this.timeZone, new Date(t.dateTime)) : `${t.date}T00:00`)
+    return {
+      id: e.id,
+      title: e.summary ?? "(no title)",
+      start: local(e.start),
+      end: local(e.end),
+      ...(e.location && { location: e.location }),
+      ...(e.attendees?.length && { attendees: e.attendees.map((a) => a.email) }),
+    }
+  }
+
+  private toGoogleTime(local: string) {
+    return { dateTime: `${local}:00`, timeZone: this.timeZone }
+  }
+
+  async listEvents(range: { from: string; to: string }, query?: string): Promise<CalendarEvent[]> {
+    const params = new URLSearchParams({
+      timeMin: localToInstant(range.from, this.timeZone).toISOString(),
+      timeMax: localToInstant(range.to, this.timeZone).toISOString(),
+      singleEvents: "true",
+      orderBy: "startTime",
+      maxResults: "50",
+      timeZone: this.timeZone,
+      ...(query && { q: query }),
+    })
+    const data = await this.call<{ items?: GoogleEvent[] }>(`${CAL}?${params}`)
+    return (data.items ?? []).map((e) => this.toEvent(e))
+  }
+
+  async getEvent(id: string): Promise<CalendarEvent> {
+    return this.toEvent(await this.call<GoogleEvent>(`${CAL}/${encodeURIComponent(id)}`))
+  }
+
+  async createEvent(event: NewEvent): Promise<CalendarEvent> {
+    if (event.end <= event.start) throw new WorkspaceError("Event must end after it starts")
+    const attendees = (event.attendees ?? []).filter((a) => EMAIL_RE.test(a)).map((email) => ({ email }))
+    const created = await this.call<GoogleEvent>(`${CAL}?sendUpdates=none`, {
+      method: "POST",
+      body: JSON.stringify({
+        summary: event.title,
+        ...(event.location && { location: event.location }),
+        start: this.toGoogleTime(event.start),
+        end: this.toGoogleTime(event.end),
+        ...(attendees.length && { attendees }),
+      }),
+    })
+    return this.toEvent(created)
+  }
+
+  async updateEvent(id: string, patch: EventPatch): Promise<CalendarEvent> {
+    if (patch.start && patch.end && patch.end <= patch.start) throw new WorkspaceError("Event must end after it starts")
+    const updated = await this.call<GoogleEvent>(`${CAL}/${encodeURIComponent(id)}?sendUpdates=none`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        ...(patch.title && { summary: patch.title }),
+        ...(patch.location && { location: patch.location }),
+        ...(patch.start && { start: this.toGoogleTime(patch.start) }),
+        ...(patch.end && { end: this.toGoogleTime(patch.end) }),
+      }),
+    })
+    return this.toEvent(updated)
+  }
+
+  async deleteEvent(id: string): Promise<CalendarEvent> {
+    const event = await this.getEvent(id)
+    await this.call(`${CAL}/${encodeURIComponent(id)}?sendUpdates=none`, { method: "DELETE" })
+    return event
+  }
+
+  async listEmails(opts: { query?: string; unreadOnly?: boolean; limit: number }): Promise<Email[]> {
+    const q = [opts.query, opts.unreadOnly ? "is:unread" : "", "in:inbox"].filter(Boolean).join(" ")
+    const list = await this.call<{ messages?: { id: string }[] }>(`${GMAIL}?${new URLSearchParams({ maxResults: String(opts.limit), q })}`)
+    const headers = ["From", "To", "Subject"].map((h) => `metadataHeaders=${h}`).join("&")
+    const messages = await Promise.all(
+      (list.messages ?? []).map((m) =>
+        this.call<{ id: string; snippet?: string; internalDate: string; labelIds?: string[]; payload: GmailPart }>(
+          `${GMAIL}/${m.id}?format=metadata&${headers}`,
+        ),
+      ),
+    )
+    return messages.map((m) => this.toEmail(m, m.snippet ?? ""))
+  }
+
+  async readEmail(id: string): Promise<Email> {
+    const m = await this.call<{ id: string; internalDate: string; labelIds?: string[]; payload: GmailPart }>(`${GMAIL}/${encodeURIComponent(id)}?format=full`)
+    return this.toEmail(m, extractText(m.payload).slice(0, 5000))
+  }
+
+  private toEmail(m: { id: string; internalDate: string; labelIds?: string[]; payload: GmailPart }, body: string): Email {
+    const header = (name: string) => m.payload.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? ""
+    return {
+      id: m.id,
+      from: header("From").slice(0, 200),
+      to: header("To").slice(0, 200),
+      subject: header("Subject").slice(0, 300) || "(no subject)",
+      body,
+      receivedAt: nowLocal(this.timeZone, new Date(Number(m.internalDate))),
+      unread: m.labelIds?.includes("UNREAD") ?? false,
+    }
+  }
+
+  async sendEmail(email: { to: string; subject: string; body: string }): Promise<SentEmail> {
+    const sent = await this.call<{ id: string }>(`${GMAIL}/send`, { method: "POST", body: JSON.stringify({ raw: buildRawEmail(email) }) })
+    return { id: sent.id, ...email, sentAt: nowLocal(this.timeZone) }
+  }
+}

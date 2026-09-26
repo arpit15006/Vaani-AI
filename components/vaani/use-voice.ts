@@ -1,0 +1,278 @@
+"use client"
+
+import { useCallback, useEffect, useRef, useState } from "react"
+import { cleanForSpeech, isEcho, isHinglish, pickVoice, splitForSynthesis } from "@/lib/voice/speech"
+import { hdVoice, type HdStatus } from "./hd-voice"
+
+// Pinned to the installed package versions (a test keeps them in sync).
+export const VAD_ASSETS = "https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.31/dist/"
+export const ORT_ASSETS = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/"
+
+const ECHO_WINDOW_MS = 8000
+
+type SpeechItem = { text: string; hd: Promise<{ audio: Float32Array; rate: number }> | null }
+
+const HD_PREF = "vaani_hd_voice"
+
+/**
+ * Speaks sentence by sentence, so the first sentence plays while the rest of
+ * the reply is still streaming. English can use Kokoro ("HD voice", neural,
+ * in-browser); Hinglish and Hindi always use the browser's Indian voice, since
+ * Kokoro can't pronounce them. One queue for both engines keeps them in order.
+ */
+export function useSpeaker() {
+  const [speaking, setSpeaking] = useState(false)
+  const [hdStatus, setHdStatus] = useState<HdStatus>("off")
+  const [hdProgress, setHdProgress] = useState(0)
+  const queue = useRef<SpeechItem[]>([])
+  const playing = useRef(false)
+  const generation = useRef(0)
+  const source = useRef<AudioBufferSourceNode | null>(null)
+  const audioCtx = useRef<AudioContext | null>(null)
+  const recent = useRef<{ text: string; at: number }[]>([])
+  const hdReady = useRef(false)
+
+  const speakBrowser = (text: string) =>
+    new Promise<void>((resolve) => {
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) return resolve()
+      const u = new SpeechSynthesisUtterance(text)
+      const voice = pickVoice(window.speechSynthesis.getVoices(), text)
+      if (voice) {
+        u.voice = voice
+        u.lang = voice.lang
+      }
+      u.rate = 1.05
+      u.onend = () => resolve()
+      u.onerror = () => resolve()
+      window.speechSynthesis.speak(u)
+    })
+
+  const playBuffer = (audio: Float32Array, rate: number) =>
+    new Promise<void>((resolve) => {
+      audioCtx.current ??= new AudioContext()
+      const ctx = audioCtx.current
+      void ctx.resume()
+      const buffer = ctx.createBuffer(1, audio.length, rate)
+      buffer.copyToChannel(audio as Float32Array<ArrayBuffer>, 0)
+      const src = ctx.createBufferSource()
+      src.buffer = buffer
+      src.connect(ctx.destination)
+      src.onended = () => resolve()
+      source.current = src
+      src.start()
+    })
+
+  const pump = useCallback(async () => {
+    if (playing.current) return
+    playing.current = true
+    const gen = generation.current
+    while (queue.current.length && gen === generation.current) {
+      const item = queue.current.shift()!
+      try {
+        if (item.hd) {
+          const { audio, rate } = await item.hd
+          if (gen !== generation.current) break
+          await playBuffer(audio, rate)
+        } else {
+          await speakBrowser(item.text)
+        }
+      } catch {
+        // HD synthesis failed or was cancelled: say it with the browser voice instead.
+        if (gen === generation.current) await speakBrowser(item.text)
+      }
+    }
+    playing.current = false
+    if (gen === generation.current) setSpeaking(false)
+  }, [])
+
+  const speak = useCallback(
+    (raw: string) => {
+      const text = cleanForSpeech(raw)
+      if (!text) return
+      const useHd = hdReady.current && !isHinglish(text)
+      // Synthesis starts now, so later chunks render while earlier ones play.
+      if (useHd) for (const chunk of splitForSynthesis(text)) queue.current.push({ text: chunk, hd: hdVoice().synth(chunk) })
+      else queue.current.push({ text, hd: null })
+      recent.current = [...recent.current.filter((r) => Date.now() - r.at < ECHO_WINDOW_MS), { text, at: Date.now() }]
+      setSpeaking(true)
+      void pump()
+    },
+    [pump],
+  )
+
+  const stop = useCallback(() => {
+    generation.current++
+    queue.current = []
+    playing.current = false
+    setSpeaking(false)
+    if (hdReady.current) hdVoice().cancel()
+    try {
+      source.current?.stop()
+    } catch {}
+    if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel()
+  }, [])
+
+  /** Turn HD voice on or off; the first time downloads the model (~92 MB, then cached). */
+  const setHd = useCallback(async (on: boolean) => {
+    try {
+      localStorage.setItem(HD_PREF, on ? "1" : "0")
+    } catch {}
+    if (!on) {
+      hdReady.current = false
+      setHdStatus("off")
+      return
+    }
+    setHdStatus("loading")
+    const hd = hdVoice()
+    hd.onProgress = setHdProgress
+    try {
+      await hd.load()
+      hdReady.current = true
+      setHdStatus("ready")
+    } catch {
+      hdReady.current = false
+      setHdStatus("error")
+    }
+  }, [])
+
+  /**
+   * Browsers only let audio start from a user gesture. Call this from a click
+   * (turning voice on) so HD playback later isn't silently blocked.
+   */
+  const unlockAudio = useCallback(() => {
+    audioCtx.current ??= new AudioContext()
+    void audioCtx.current.resume()
+  }, [])
+
+  /** What Vaani said in the last few seconds, for echo filtering. */
+  const recentlySpoken = useCallback(
+    () =>
+      recent.current
+        .filter((r) => Date.now() - r.at < ECHO_WINDOW_MS)
+        .map((r) => r.text)
+        .join(" "),
+    [],
+  )
+
+  useEffect(() => {
+    // Chrome loads voices asynchronously; touching the list starts that early.
+    if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.getVoices()
+    let wantsHd = false
+    try {
+      wantsHd = localStorage.getItem(HD_PREF) === "1"
+    } catch {}
+    if (wantsHd) void setHd(true) // model is cached after the first time
+    return stop
+  }, [setHd, stop])
+
+  return { speaking, speak, stop, recentlySpoken, unlockAudio, hd: { status: hdStatus, progress: hdProgress, set: setHd } }
+}
+
+export type ListenState = "off" | "loading" | "listening" | "hearing" | "transcribing"
+
+type MicVADInstance = { start: () => Promise<void>; destroy: () => Promise<void>; setOptions: (o: Record<string, number>) => void }
+
+/**
+ * Hands-free input: Silero VAD (in the browser) finds where speech starts and
+ * ends, and each utterance is sent to Whisper. No push-to-talk.
+ */
+export function useListener(opts: {
+  onUserSpeech: () => void
+  onTranscript: (text: string) => void
+  onError: (message: string) => void
+  recentlySpoken: () => string
+}) {
+  const [state, setState] = useState<ListenState>("off")
+  const vadRef = useRef<MicVADInstance | null>(null)
+  // Bumped by stop() and unmount, so a start() still loading can tell it was cancelled.
+  const generation = useRef(0)
+  const optsRef = useRef(opts)
+  useEffect(() => {
+    optsRef.current = opts
+  })
+
+  const transcribe = useCallback(async (audio: Float32Array, encodeWAV: (a: Float32Array) => ArrayBuffer) => {
+    setState("transcribing")
+    try {
+      const form = new FormData()
+      form.append("audio", new Blob([encodeWAV(audio)], { type: "audio/wav" }), "speech.wav")
+      const res = await fetch("/api/transcribe", { method: "POST", body: form })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error ?? "Couldn't transcribe that.")
+      const text = String(data.text ?? "").trim()
+      // Without headphones the mic hears Vaani too; drop what is just her own voice.
+      if (text && !isEcho(text, optsRef.current.recentlySpoken())) {
+        optsRef.current.onTranscript(text)
+      }
+    } catch (err) {
+      optsRef.current.onError(err instanceof Error ? err.message : "Voice error")
+    } finally {
+      setState((s) => (s === "off" ? s : "listening"))
+    }
+  }, [])
+
+  /** Resolves true once the mic is live, false if it couldn't start. */
+  const start = useCallback(async (): Promise<boolean> => {
+    if (vadRef.current) return true
+    const gen = ++generation.current
+    setState("loading")
+    try {
+      const { MicVAD, utils } = await import("@ricky0123/vad-web")
+      const vad = await MicVAD.new({
+        model: "v5",
+        baseAssetPath: VAD_ASSETS,
+        onnxWASMBasePath: ORT_ASSETS,
+        positiveSpeechThreshold: 0.6,
+        negativeSpeechThreshold: 0.4,
+        minSpeechMs: 300,
+        redemptionMs: 700,
+        preSpeechPadMs: 300,
+        onSpeechStart: () => setState("hearing"),
+        // Fires once speech has lasted minSpeechMs: a real interruption, not a cough.
+        onSpeechRealStart: () => optsRef.current.onUserSpeech(),
+        onVADMisfire: () => setState("listening"),
+        // 16-bit PCM: half the size of the default float WAV, and the server can gate silence on it.
+        onSpeechEnd: (audio: Float32Array) => void transcribe(audio, (a) => utils.encodeWAV(a, 1, 16000, 1, 16)),
+      })
+      if (gen !== generation.current) {
+        // Stopped or unmounted while the model loaded: never leave the mic open.
+        await vad.destroy()
+        return false
+      }
+      vadRef.current = vad
+      await vad.start()
+      setState("listening")
+      return true
+    } catch (err) {
+      vadRef.current = null
+      setState("off")
+      const denied = err instanceof Error && /permission|notallowed|denied/i.test(err.name + err.message)
+      optsRef.current.onError(denied ? "Microphone access was blocked. Allow it in the address bar to talk to Vaani." : "Couldn't start the microphone.")
+      return false
+    }
+  }, [transcribe])
+
+  const stop = useCallback(async () => {
+    generation.current++
+    const vad = vadRef.current
+    vadRef.current = null
+    setState("off")
+    await vad?.destroy()
+  }, [])
+
+  /** While Vaani talks, demand clearer, longer speech before treating it as an interruption. */
+  const setBargeInMode = useCallback((vaaniSpeaking: boolean) => {
+    vadRef.current?.setOptions(vaaniSpeaking ? { positiveSpeechThreshold: 0.8, minSpeechMs: 500 } : { positiveSpeechThreshold: 0.6, minSpeechMs: 300 })
+  }, [])
+
+  useEffect(
+    () => () => {
+      generation.current++
+      void vadRef.current?.destroy()
+      vadRef.current = null
+    },
+    [],
+  )
+
+  return { state, start, stop, setBargeInMode }
+}

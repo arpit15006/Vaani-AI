@@ -1,0 +1,37 @@
+import type { InferUITools, UIMessage } from "ai"
+import type { VaaniTools } from "./tools"
+import type { DemoState } from "@/lib/workspace/types"
+
+/** One model call in the agent loop. */
+export interface TraceStep {
+  model: string
+  ms: number
+  inputTokens?: number
+  outputTokens?: number
+  finishReason?: string
+  toolCallIds: string[]
+  /** First step after the user answered an approval card. */
+  resumed?: boolean
+}
+
+/** Everything the "Why?" panel shows; tool inputs/outputs come from the message parts. */
+export interface VaaniTrace {
+  steps: TraceStep[]
+  toolMs: Record<string, number>
+  fallbacks: { from: string; to: string; status?: number }[]
+}
+
+export interface VaaniMetadata {
+  model?: string
+  startedAt?: number
+  durationMs?: number
+  inputTokens?: number
+  outputTokens?: number
+  trace?: VaaniTrace
+}
+
+export type VaaniDataParts = {
+  workspace: DemoState
+}
+
+export type VaaniUIMessage = UIMessage<VaaniMetadata, VaaniDataParts, InferUITools<VaaniTools>>

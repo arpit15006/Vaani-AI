@@ -1,0 +1,69 @@
+import { z } from "zod"
+
+// Wall-clock local datetime in the user's timezone, e.g. "2026-09-26T15:00"
+export const localDateTime = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "Expected YYYY-MM-DDTHH:mm")
+
+export const calendarEventSchema = z.object({
+  id: z.string().max(64),
+  title: z.string().max(200),
+  start: localDateTime,
+  end: localDateTime,
+  location: z.string().max(200).optional(),
+  attendees: z.array(z.string().max(200)).max(20).optional(),
+})
+
+export const emailSchema = z.object({
+  id: z.string().max(64),
+  from: z.string().max(200),
+  to: z.string().max(200),
+  subject: z.string().max(300),
+  body: z.string().max(5000),
+  receivedAt: localDateTime,
+  unread: z.boolean(),
+})
+
+export const sentEmailSchema = z.object({
+  id: z.string().max(64),
+  to: z.string().max(200),
+  subject: z.string().max(300),
+  body: z.string().max(5000),
+  sentAt: localDateTime,
+})
+
+export const demoStateSchema = z.object({
+  version: z.literal(1),
+  owner: z.object({ name: z.string().max(100), email: z.string().max(200) }),
+  events: z.array(calendarEventSchema).max(100),
+  inbox: z.array(emailSchema).max(100),
+  sent: z.array(sentEmailSchema).max(100),
+})
+
+export type CalendarEvent = z.infer<typeof calendarEventSchema>
+export type Email = z.infer<typeof emailSchema>
+export type SentEmail = z.infer<typeof sentEmailSchema>
+export type DemoState = z.infer<typeof demoStateSchema>
+
+export type NewEvent = Omit<CalendarEvent, "id">
+export type EventPatch = Partial<Omit<CalendarEvent, "id">>
+
+/**
+ * Everything the agent can do to a user's workspace. Tools only talk to this
+ * interface, so the same agent runs against the sandboxed demo workspace or a
+ * real Google account.
+ */
+export interface Workspace {
+  readonly kind: "demo" | "google"
+  owner(): { name: string; email: string }
+  listEvents(range: { from: string; to: string }, query?: string): Promise<CalendarEvent[]>
+  getEvent(id: string): Promise<CalendarEvent>
+  createEvent(event: NewEvent): Promise<CalendarEvent>
+  updateEvent(id: string, patch: EventPatch): Promise<CalendarEvent>
+  deleteEvent(id: string): Promise<CalendarEvent>
+  listEmails(opts: { query?: string; unreadOnly?: boolean; limit: number }): Promise<Email[]>
+  readEmail(id: string): Promise<Email>
+  sendEmail(email: { to: string; subject: string; body: string }): Promise<SentEmail>
+}
+
+export class WorkspaceError extends Error {}

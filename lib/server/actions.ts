@@ -1,0 +1,127 @@
+import type { Db } from "mongodb"
+import { claimDueEmail, getAction, nextScheduledAt, transition } from "@/lib/db/actions"
+import { collections } from "@/lib/db/mongo"
+import type { ActionDoc, ActionStatus, SessionDoc } from "@/lib/db/schema"
+import { appendSentEmail, saveWorkspace } from "@/lib/db/sessions"
+import { modeOf } from "./session-payload"
+import { buildWorkspace } from "./workspace"
+import { DemoWorkspace } from "@/lib/workspace/demo"
+import type { DemoState } from "@/lib/workspace/types"
+
+export class ActionError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+  }
+}
+
+export interface ActionResult {
+  status: ActionStatus
+  workspace?: DemoState
+}
+
+/**
+ * Reverses a calendar change. The status flips done -> undone atomically first,
+ * so a double click can't undo twice; if Google rejects the reversal, it flips back.
+ */
+export async function undoAction(db: Db, session: SessionDoc, actionId: string): Promise<ActionResult> {
+  const action = await getAction(db, session._id, actionId)
+  if (!action) throw new ActionError("Action not found", 404)
+  if (action.mode !== modeOf(session)) throw new ActionError("That change was made in a different workspace.", 409)
+  if (action.tool === "send_email") {
+    if (action.status === "scheduled") return cancelEmail(db, session._id, actionId)
+    throw new ActionError("Sent emails can't be recalled.", 409)
+  }
+  if (!(await transition(db, session._id, actionId, "done", "undone"))) {
+    // Lost a race (double click): report the current status, not the stale one.
+    return { status: (await getAction(db, session._id, actionId))?.status ?? action.status }
+  }
+
+  const ws = buildWorkspace(session)
+  try {
+    if (action.tool === "create_event" && action.after) await ws.deleteEvent(action.after.id)
+    if (action.tool === "update_event" && action.before && action.after) {
+      const { title, start, end, location } = action.before
+      await ws.updateEvent(action.after.id, { title, start, end, ...(location && { location }) })
+    }
+    if (action.tool === "delete_event" && action.before) {
+      const { title, start, end, location, attendees } = action.before
+      await ws.createEvent({ title, start, end, ...(location && { location }), ...(attendees && { attendees }) })
+    }
+  } catch (err) {
+    await transition(db, session._id, actionId, "undone", "done", { error: err instanceof Error ? err.message : String(err) })
+    throw new ActionError(`Couldn't undo: ${err instanceof Error ? err.message : err}`, 502)
+  }
+  if (ws instanceof DemoWorkspace) {
+    const workspace = ws.snapshot()
+    await saveWorkspace(db, session._id, workspace)
+    return { status: "undone", workspace }
+  }
+  return { status: "undone" }
+}
+
+export async function cancelEmail(db: Db, sessionId: string, actionId: string): Promise<ActionResult> {
+  const before = await transition(db, sessionId, actionId, "scheduled", "cancelled")
+  if (before) return { status: "cancelled" }
+  const action = await getAction(db, sessionId, actionId)
+  if (!action) throw new ActionError("Action not found", 404)
+  return { status: action.status } // already sent/sending: too late to cancel
+}
+
+async function send(db: Db, session: SessionDoc, action: ActionDoc): Promise<ActionStatus> {
+  const ws = buildWorkspace(session)
+  try {
+    const sent = await ws.sendEmail(action.email!)
+    if (ws instanceof DemoWorkspace) await appendSentEmail(db, session._id, sent)
+    await transition(db, session._id, action._id, "sending", "sent")
+    return "sent"
+  } catch (err) {
+    await transition(db, session._id, action._id, "sending", "failed", { error: err instanceof Error ? err.message : String(err) })
+    return "failed"
+  }
+}
+
+/** Sends every scheduled email that is due. Safe to call from anywhere, any number of times. */
+export async function sendDueEmails(db: Db, sessionId: string, now = new Date()): Promise<number> {
+  let count = 0
+  for (let action = await claimDueEmail(db, sessionId, now); action; action = await claimDueEmail(db, sessionId, now)) {
+    const session = await collections(db).sessions.findOne({ _id: sessionId })
+    if (!session || action.mode !== modeOf(session)) {
+      await transition(db, sessionId, action._id, "sending", "failed", { error: "Workspace changed before sending" })
+      continue
+    }
+    await send(db, session, action)
+    count++
+  }
+  return count
+}
+
+/** Client "commit" at the end of its countdown: send now if due, then report the status. */
+export async function commitEmail(db: Db, sessionId: string, actionId: string, now = new Date()): Promise<ActionResult> {
+  await sendDueEmails(db, sessionId, now)
+  let action = await getAction(db, sessionId, actionId)
+  // Another worker may be mid-send; give it a moment so the client gets a final answer.
+  for (let i = 0; action?.status === "sending" && i < 10; i++) {
+    await new Promise((r) => setTimeout(r, 300))
+    action = await getAction(db, sessionId, actionId)
+  }
+  if (!action) throw new ActionError("Action not found", 404)
+  const session = action.status === "sent" && action.mode === "demo" ? await collections(db).sessions.findOne({ _id: sessionId }) : null
+  return { status: action.status, ...(session && { workspace: session.workspace }) }
+}
+
+/**
+ * Runs after the response (Next.js `after()`): waits out the undo window of
+ * any email scheduled in this request, then sends it. The client's commit and
+ * the next page load are backups; all paths are idempotent.
+ */
+export async function drainScheduledEmails(db: Db, sessionId: string, maxWaitMs = 20_000): Promise<void> {
+  const deadline = Date.now() + maxWaitMs
+  for (let next = await nextScheduledAt(db, sessionId); next && next.getTime() <= deadline; next = await nextScheduledAt(db, sessionId)) {
+    const wait = next.getTime() - Date.now()
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait + 50))
+    await sendDueEmails(db, sessionId)
+  }
+}

@@ -1,0 +1,51 @@
+import { isToolUIPart } from "ai"
+import type { VaaniUIMessage } from "./types"
+
+export class HistoryError extends Error {}
+
+export const MAX_CHAT_MESSAGES = 100
+
+/**
+ * The server owns chat history; the browser sends only its newest message.
+ * That message may be either
+ *   - a new user message, which is appended, or
+ *   - the last assistant message carrying the user's approve/reject decisions.
+ *     Only those decisions are taken from the client. Every other byte of the
+ *     message comes from the stored copy, so history can't be rewritten.
+ */
+export function mergeIncoming(stored: VaaniUIMessage[], incoming: VaaniUIMessage): VaaniUIMessage[] {
+  if (incoming.role === "user") {
+    if (stored.some((m) => m.id === incoming.id)) throw new HistoryError("Duplicate message id")
+    if (stored.length + 1 > MAX_CHAT_MESSAGES) throw new HistoryError("This chat is full. Start a new one.")
+    const parts = incoming.parts.filter((p) => p.type === "text")
+    if (parts.length === 0) throw new HistoryError("Message has no text")
+    return [...stored, { id: incoming.id, role: "user", parts }]
+  }
+
+  const last = stored.at(-1)
+  if (incoming.role !== "assistant" || !last || last.role !== "assistant" || last.id !== incoming.id) {
+    throw new HistoryError("Only the latest assistant message can be continued")
+  }
+
+  const decisions = new Map<string, { approved: boolean; reason?: string }>()
+  for (const part of incoming.parts) {
+    if (isToolUIPart(part) && part.state === "approval-responded" && part.approval) {
+      decisions.set(part.approval.id, {
+        approved: part.approval.approved === true,
+        reason: typeof part.approval.reason === "string" ? part.approval.reason.slice(0, 200) : undefined,
+      })
+    }
+  }
+
+  let applied = 0
+  const parts = last.parts.map((part) => {
+    if (!isToolUIPart(part) || part.state !== "approval-requested" || !part.approval) return part
+    const decision = decisions.get(part.approval.id)
+    if (!decision) return part
+    applied++
+    return { ...part, state: "approval-responded" as const, approval: { ...part.approval, ...decision } }
+  }) as VaaniUIMessage["parts"]
+
+  if (applied === 0) throw new HistoryError("No pending approval matches this response")
+  return [...stored.slice(0, -1), { ...last, parts }]
+}
