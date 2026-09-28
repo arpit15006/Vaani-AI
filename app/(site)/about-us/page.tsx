@@ -1,3 +1,4 @@
+import { SITE_URL } from '@/lib/site/url'
 import type { Metadata } from 'next'
 
 import HeroSection from '@/components/site/about-us/hero-section'
@@ -14,7 +15,7 @@ export const metadata: Metadata = {
     'Why Vaani exists, how it was built, and the milestones from version 1.0 to 2.0.',
   keywords: ['Vaani', 'about', 'AI agent'],
   alternates: {
-    canonical: `${process.env.NEXT_PUBLIC_APP_URL}/about`
+    canonical: `${SITE_URL}/about`
   }
 }
 
@@ -24,26 +25,26 @@ const jsonLd = {
     {
       '@context': 'https://schema.org',
       '@type': 'WebSite',
-      '@id': `${process.env.NEXT_PUBLIC_APP_URL}#website`,
+      '@id': `${SITE_URL}#website`,
       name: 'Vaani',
       description: 'Vaani is a voice-first AI assistant for your calendar and inbox that never changes anything without your approval.',
-      url: `${process.env.NEXT_PUBLIC_APP_URL}`,
+      url: `${SITE_URL}`,
       inLanguage: 'en-US'
     },
     {
       '@context': 'https://schema.org',
       '@type': 'WebPage',
-      '@id': `${process.env.NEXT_PUBLIC_APP_URL}/about#webpage`,
+      '@id': `${SITE_URL}/about#webpage`,
       name: 'About Us',
       description:
         'Why Vaani exists, how it was built, and the milestones from version 1.0 to 2.0.',
-      url: `${process.env.NEXT_PUBLIC_APP_URL}/about`,
+      url: `${SITE_URL}/about`,
       isPartOf: {
-        '@id': `${process.env.NEXT_PUBLIC_APP_URL}#website`
+        '@id': `${SITE_URL}#website`
       },
       potentialAction: {
         '@type': 'ReadAction',
-        target: [`${process.env.NEXT_PUBLIC_APP_URL}/about`]
+        target: [`${SITE_URL}/about`]
       }
     }
   ]

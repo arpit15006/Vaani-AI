@@ -1,3 +1,4 @@
+import { SITE_URL } from '@/lib/site/url'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
@@ -45,7 +46,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     description: metadata.description,
     keywords: metadata.keywords,
     alternates: {
-      canonical: `${process.env.NEXT_PUBLIC_APP_URL}/blog/${metadata.slug}`
+      canonical: `${SITE_URL}/blog/${metadata.slug}`
     }
   }
 }
@@ -85,25 +86,25 @@ const BlogDetailsPage = async ({ params }: { params: Promise<{ slug: string }> }
       {
         '@context': 'https://schema.org',
         '@type': 'WebSite',
-        '@id': `${process.env.NEXT_PUBLIC_APP_URL}#website`,
+        '@id': `${SITE_URL}#website`,
         name: 'Vaani',
         description: 'Vaani is a voice-first AI assistant for your calendar and inbox that never changes anything without your approval.',
-        url: `${process.env.NEXT_PUBLIC_APP_URL}`,
+        url: `${SITE_URL}`,
         inLanguage: 'en-US'
       },
       {
         '@context': 'https://schema.org',
         '@type': 'WebPage',
-        '@id': `${process.env.NEXT_PUBLIC_APP_URL}#webpage`,
+        '@id': `${SITE_URL}#webpage`,
         name: `Blog: ${metadata.title}`,
         description: metadata.description,
-        url: `${process.env.NEXT_PUBLIC_APP_URL}/blog/${metadata.slug}`,
+        url: `${SITE_URL}/blog/${metadata.slug}`,
         isPartOf: {
-          '@id': `${process.env.NEXT_PUBLIC_APP_URL}#website`
+          '@id': `${SITE_URL}#website`
         },
         potentialAction: {
           '@type': 'ReadAction',
-          target: [`${process.env.NEXT_PUBLIC_APP_URL}/blog/${metadata.slug}`]
+          target: [`${SITE_URL}/blog/${metadata.slug}`]
         }
       },
       {
@@ -114,19 +115,19 @@ const BlogDetailsPage = async ({ params }: { params: Promise<{ slug: string }> }
             '@type': 'ListItem',
             position: 1,
             name: 'Home',
-            item: `${process.env.NEXT_PUBLIC_APP_URL}`
+            item: `${SITE_URL}`
           },
           {
             '@type': 'ListItem',
             position: 2,
             name: 'Engineering notes',
-            item: `${process.env.NEXT_PUBLIC_APP_URL}/blog`
+            item: `${SITE_URL}/blog`
           },
           {
             '@type': 'ListItem',
             position: 3,
             name: metadata.title,
-            item: `${process.env.NEXT_PUBLIC_APP_URL}/blog/${metadata.slug}`
+            item: `${SITE_URL}/blog/${metadata.slug}`
           }
         ]
       }

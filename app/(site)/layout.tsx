@@ -1,3 +1,4 @@
+import { SITE_URL } from '@/lib/site/url'
 import type { ReactNode } from 'react'
 
 import { Geist, Geist_Mono, Orbitron } from 'next/font/google'
@@ -29,7 +30,7 @@ export const metadata: Metadata = {
   title: { template: '%s · Vaani', default: 'Vaani · Voice-first AI assistant for your calendar and inbox' },
   description,
   keywords: ['voice assistant', 'AI agent', 'Hinglish', 'calendar assistant', 'email assistant', 'MCP server', 'AI SDK'],
-  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? 'https://vaani-ai-pi.vercel.app'),
+  metadataBase: new URL(SITE_URL),
   openGraph: { title: 'Vaani', description, type: 'website', siteName: 'Vaani', images: [{ url: '/site/og-image.png', width: 1200, height: 630, alt: 'Vaani' }] },
   twitter: { card: 'summary_large_image', title: 'Vaani', description }
 }

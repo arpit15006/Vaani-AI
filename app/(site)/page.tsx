@@ -1,3 +1,4 @@
+import { SITE_URL } from '@/lib/site/url'
 import AboutUs from '@/components/site/blocks/about-us-section/about-us-section'
 import BlogCarousel from '@/components/site/blocks/blog-component/blog-component'
 import CTA from '@/components/site/blocks/cta-section/cta-section'
@@ -15,11 +16,11 @@ const jsonLd = {
     {
       '@context': 'https://schema.org',
       '@type': 'WebSite',
-      '@id': `${process.env.NEXT_PUBLIC_APP_URL}#website`,
+      '@id': `${SITE_URL}#website`,
       name: 'Vaani',
       description:
         'Vaani is a voice-first AI assistant for your calendar and inbox that works in English, Hinglish and four more Indian languages, and never changes anything without your approval.',
-      url: `${process.env.NEXT_PUBLIC_APP_URL}`,
+      url: `${SITE_URL}`,
       inLanguage: 'en-US'
     }
   ]

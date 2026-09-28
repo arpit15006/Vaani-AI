@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { LOGO } from "@/lib/email/logo"
 import { EMAIL_RE, recipientProblem, splitRecipients } from "@/lib/email/recipients"
 import { renderEmail, type EmailSender } from "@/lib/email/template"
+import { SITE_URL } from "@/lib/site/url"
 import { localToInstant, nowLocal } from "@/lib/time"
 import {
   WorkspaceError,
@@ -317,7 +318,7 @@ export class GoogleWorkspace implements Workspace {
   }
 
   async sendEmail(email: { to: string; subject: string; body: string }): Promise<SentEmail> {
-    const sent = await this.call<{ id: string }>(`${GMAIL}/send`, { method: "POST", body: JSON.stringify({ raw: buildRawEmail(email, this.account, process.env.NEXT_PUBLIC_APP_URL) }) })
+    const sent = await this.call<{ id: string }>(`${GMAIL}/send`, { method: "POST", body: JSON.stringify({ raw: buildRawEmail(email, this.account, SITE_URL) }) })
     return { id: sent.id, ...email, sentAt: nowLocal(this.timeZone) }
   }
 }
