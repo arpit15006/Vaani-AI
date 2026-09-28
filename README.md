@@ -1,7 +1,3 @@
-
-
-https://github.com/user-attachments/assets/c7f1a247-617f-414b-a33d-d7b1d59c39a0
-
 <div align="center">
 
 <img src="public/icon-192.png" alt="Vaani logo" width="72" />
@@ -25,7 +21,7 @@ and never sends or changes anything until you approve it.
 ---
 
 ## Demo
-
+https://github.com/user-attachments/assets/c7f1a247-617f-414b-a33d-d7b1d59c39a0
 <!--
   Demo video. With YouTube (unlisted is fine), swap in your video ID in both places:
     <a href="https://www.youtube.com/watch?v=VIDEO_ID">
