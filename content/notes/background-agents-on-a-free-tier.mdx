@@ -1,0 +1,38 @@
+---
+slug: 'background-agents-on-a-free-tier'
+title: 'Background Agents on a Free Tier'
+description: 'Reminders, a morning briefing, routines, inbox triage and meeting prep, run every 15 minutes by a GitHub Actions cron, each exactly once.'
+publishedAt: '2026-09-26'
+author:
+  name: 'Arpit Kumar Patel'
+  picture: '/site/avatar.png'
+  designation: 'Builder, Vaani'
+image: '/site/notes/background.png'
+featured: false
+keywords: ['Background Jobs', 'Cron', 'Web Push', 'MongoDB', 'Serverless']
+readTime: '5 min'
+---
+
+A proactive assistant needs something to run when nobody has the app open. Vercel’s free cron runs once a day, which is useless for “meeting in 15 minutes”. GitHub Actions is free for public repos and can run every 15 minutes, so it calls a secret-protected `/api/cron/tick` instead.
+
+## One tick, cheap work first
+
+Each tick does the deterministic work first (meeting reminders and the 8 am briefing), then model work (routines, inbox triage, meeting prep) until a 45-second budget runs out. The morning briefing is built from data with templates: zero tokens, and it can’t hallucinate.
+
+## Exactly once, even when runs overlap
+
+GitHub’s cron starts late and sometimes overlaps. Every piece of work is claimed atomically in MongoDB before it happens:
+
+- a notification’s key is inserted with a unique `_id`, so a duplicate fails and nothing is sent twice
+- a routine is claimed by moving its `nextRunAt` in the same update that reads it
+- a triaged email or meeting brief is claimed with an upsert on its own id
+
+Tests run two cron passes at the same time and check that each thing happened once.
+
+## Budgets
+
+Background model calls share the free quota with live chats, so they have their own daily cap per user and globally. Triage runs on the small model with structured output and no tools, and each email is triaged once.
+
+## Push without paying
+
+Notifications are Web Push with VAPID keys, end-to-end encrypted to the browser. A test sends a real encrypted request to a local HTTPS push server and decrypts it with the browser’s key to prove only the browser can read it.

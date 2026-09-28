@@ -59,7 +59,7 @@ try {
   check("routine: needs approval to be created", card)
   await page.getByRole("button", { name: "Approve" }).click()
   await turnDone()
-  await page.getByRole("button", { name: /^Agent/ }).click()
+  await page.getByRole("tab", { name: /^Agent/ }).click()
   const routine = aside.locator("[data-routine]").first()
   await routine.waitFor({ timeout: 15_000 })
   check("routine: listed with its schedule", /Every day at 07:00/.test(await routine.innerText()), (await routine.innerText()).split("\n").slice(0, 2).join(" | "))

@@ -1,22 +1,28 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport, getToolName, isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses } from "ai"
-import { ArrowUp, AudioLines, Bell, BellOff, BellRing, LayoutPanelLeft, Loader2, MessageSquare, Mic, Sparkles, Square } from "lucide-react"
+import { ArrowUp, AudioLines, Bell, BellOff, BellRing, CalendarDays, CloudSun, Globe, Mail, ShieldCheck, X, LayoutPanelLeft, Loader2, MessageSquare, Mic, PanelRightClose, PanelRightOpen, Sparkles, Square } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ThemeToggle } from "@/components/ui/theme-toggle"
 import { BriefingCard } from "./briefing-card"
+import { VaaniMark, VaaniOrb } from "./brand"
 import { BatchApproval, ChangesCard, PlanChecklist } from "./plan"
 import { useProposals } from "./proposals-panel"
 import { ToolCall, type ActionOp, type ActionStatus } from "./tool-call"
 import { TraceViewer } from "./trace-viewer"
 import { useReminders } from "./use-reminders"
 import { useListener, useSpeaker } from "./use-voice"
+import { streamingSupported, useStreamingListener } from "./use-streaming-listener"
+import { LiveOverlay, type LiveApproval, type LivePhase } from "./live-overlay"
 import { WorkspacePanel } from "./workspace-panel"
 import type { VaaniUIMessage } from "@/lib/agent/types"
 import { describeApproval, replyLang, takeSentences } from "@/lib/voice/speech"
+import { takeSpeakable } from "@/lib/voice/streaming"
+import { describeProposal, isWriteTool } from "@/lib/agent/describe"
+import { TOOL_LABELS } from "@/lib/agent/tool-labels"
 import { isLangCode, LANG_OPTIONS, LANGS, type LangCode } from "@/lib/voice/languages"
 import { interpretApprovalReply } from "@/lib/voice/transcript"
 import type { DemoState } from "@/lib/workspace/types"
@@ -44,6 +50,17 @@ const GOOGLE_NOTICES: Record<string, string> = {
   error: "Couldn't connect Google. Please try again.",
   unavailable: "Google sign-in isn't configured on this server yet.",
   "no-session": "Your session expired. Reload the page and try again.",
+}
+
+/** An icon for a suggested prompt, from what it's about. */
+function suggestionIcon(text: string) {
+  const t = text.toLowerCase()
+  if (/security|phishing|verify/.test(t)) return ShieldCheck
+  if (/email|inbox|reply|mail/.test(t)) return Mail
+  if (/rain|weather|mausam/.test(t)) return CloudSun
+  if (/news|latest|trade/.test(t)) return Globe
+  if (/calendar|schedule|kal|call|meeting|[\u0900-\u0DFF]/.test(t)) return CalendarDays
+  return Sparkles
 }
 
 // Sent with a rejection so the model doesn't mistake it for a failure.
@@ -83,12 +100,27 @@ export function VaaniChat() {
   const [workspace, setWorkspace] = useState<DemoState | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [view, setView] = useState<"chat" | "workspace">("chat")
+  // Desktop only: the workspace panel can be folded away so the chat gets the full width.
+  const [panelOpen, setPanelOpen] = useState(true)
+  useEffect(() => {
+    try {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- restoring a saved preference once
+      if (localStorage.getItem("vaani_panel") === "closed") setPanelOpen(false)
+    } catch {}
+  }, [])
+  const showPanel = (open: boolean) => {
+    setPanelOpen(open)
+    try {
+      localStorage.setItem("vaani_panel", open ? "open" : "closed")
+    } catch {}
+  }
   const [notice, setNotice] = useState<string | null>(null)
   const [memoryVersion, setMemoryVersion] = useState(0)
   const proposals = useProposals(memoryVersion, session !== null)
   const [focusAgent, setFocusAgent] = useState(0)
   const reviewRequests = () => {
     setView("workspace")
+    showPanel(true)
     setFocusAgent((n) => n + 1)
   }
   // Tapping a "needs your OK" notification opens /chat?review=1.
@@ -97,8 +129,11 @@ export function VaaniChat() {
     if (!url.searchParams.has("review")) return
     url.searchParams.delete("review")
     window.history.replaceState(null, "", url.pathname + url.search)
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time read of the notification deep link
-    reviewRequests()
+    // One-time read of the notification deep link: open the panel on the Agent tab (not saved as a preference).
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- see above
+    setView("workspace")
+    setPanelOpen(true)
+    setFocusAgent((n) => n + 1)
   }, [])
   const [language, setLanguage] = useState<LangCode>("auto")
   useEffect(() => {
@@ -161,22 +196,24 @@ export function VaaniChat() {
   }
 
   return (
-    <div className="flex h-dvh flex-col bg-background">
-      <header className="flex items-center justify-between gap-2 border-b px-3 py-2.5 sm:px-4">
-        <Link href="/" className="flex shrink-0 items-center gap-2">
-          <span className="flex size-7 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">V</span>
-          <span className="font-semibold">Vaani</span>
-          <span className="hidden rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground min-[400px]:inline">
-            {session?.google ? "google" : "demo"}
+    <div className="app-backdrop relative flex h-dvh flex-col">
+      <div aria-hidden className="app-grid pointer-events-none absolute inset-x-0 top-0 h-80" />
+      <header className="relative z-10 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background/70 px-3 backdrop-blur-xl sm:px-5">
+        <Link href="/" className="flex shrink-0 items-center gap-2.5 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4">
+          <VaaniMark className="size-7" />
+          <span className="font-[family-name:var(--font-orbitron)] text-lg font-extrabold tracking-tight">Vaani</span>
+          <span className="hidden items-center gap-1.5 rounded-full border border-border/70 bg-background/60 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground min-[420px]:inline-flex">
+            <span className={cn("size-1.5 rounded-full", session?.google ? "bg-emerald-500" : "bg-amber-500")} />
+            {session?.google ? "Google" : "Demo"}
           </span>
         </Link>
-        <div className="flex min-w-0 items-center gap-0.5 sm:gap-1">
+        <div className="flex min-w-0 items-center gap-1.5">
           <select
             value={language}
             onChange={(e) => isLangCode(e.target.value) && chooseLanguage(e.target.value)}
             aria-label="Language"
             title="Language for listening and speaking"
-            className="h-8 min-w-0 max-w-28 rounded-md border bg-background px-1.5 text-xs text-muted-foreground sm:max-w-none"
+            className="h-9 min-w-0 max-w-28 cursor-pointer rounded-full border border-border/70 bg-background/60 px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-brand sm:max-w-none"
           >
             {LANG_OPTIONS.map((l) => (
               <option key={l} value={l}>
@@ -184,55 +221,77 @@ export function VaaniChat() {
               </option>
             ))}
           </select>
-          {!["checking", "unsupported", "unavailable"].includes(reminders.state) && (
+          <div className="flex items-center rounded-full border border-border/70 bg-background/60 p-0.5">
+            {!["checking", "unsupported", "unavailable"].includes(reminders.state) && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="rounded-full"
+                onClick={toggleReminders}
+                disabled={reminders.state === "busy"}
+                aria-pressed={reminders.state === "on"}
+                aria-label="Reminders"
+                title={
+                  reminders.state === "on"
+                    ? "Reminders on: a nudge before each meeting and a briefing at 8 am. Click to turn off."
+                    : "Get a notification before each meeting and a morning briefing"
+                }
+              >
+                {reminders.state === "on" ? <BellRing className="text-brand" /> : reminders.state === "denied" ? <BellOff /> : <Bell />}
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="rounded-full lg:hidden"
+              aria-label={view === "chat" ? "Workspace" : "Chat"}
+              onClick={() => setView(view === "chat" ? "workspace" : "chat")}
+            >
+              {view === "chat" ? <LayoutPanelLeft /> : <MessageSquare />}
+              <span className="hidden sm:inline">{view === "chat" ? "Workspace" : "Chat"}</span>
+            </Button>
             <Button
               variant="ghost"
               size="icon"
-              onClick={toggleReminders}
-              disabled={reminders.state === "busy"}
-              aria-pressed={reminders.state === "on"}
-              aria-label="Reminders"
-              title={
-                reminders.state === "on"
-                  ? "Reminders on: a nudge before each meeting and a briefing at 8 am. Click to turn off."
-                  : "Get a notification before each meeting and a morning briefing"
-              }
+              className="relative hidden rounded-full lg:inline-flex"
+              onClick={() => showPanel(!panelOpen)}
+              aria-expanded={panelOpen}
+              aria-controls="workspace-panel"
+              aria-label={panelOpen ? "Hide workspace panel" : "Show workspace panel"}
+              title={panelOpen ? "Hide workspace panel" : "Show workspace panel"}
             >
-              {reminders.state === "on" ? <BellRing /> : reminders.state === "denied" ? <BellOff /> : <Bell />}
+              {panelOpen ? <PanelRightClose /> : <PanelRightOpen />}
+              {!panelOpen && proposals.pending > 0 && (
+                <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-amber-500 ring-2 ring-background" aria-label={`${proposals.pending} waiting for your OK`} />
+              )}
             </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="lg:hidden"
-            aria-label={view === "chat" ? "Workspace" : "Chat"}
-            onClick={() => setView(view === "chat" ? "workspace" : "chat")}
-          >
-            {view === "chat" ? <LayoutPanelLeft /> : <MessageSquare />}
-            <span className="hidden sm:inline">{view === "chat" ? "Workspace" : "Chat"}</span>
-          </Button>
-          <ThemeToggle />
+            <ThemeToggle />
+          </div>
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1">
-        <main className={cn("flex min-w-0 flex-1 flex-col", view === "workspace" && "hidden lg:flex")}>
+      <div className="relative flex min-h-0 flex-1">
+        <main className={cn("relative flex min-w-0 flex-1 flex-col", view === "workspace" && "hidden lg:flex")}>
           {proposals.pending > 0 && (
             <button
               onClick={reviewRequests}
-              className="mx-auto mt-3 flex w-full max-w-2xl items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-left text-sm"
+              className="animate-rise mx-auto mt-4 flex w-[calc(100%-2rem)] max-w-3xl cursor-pointer items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-left text-sm backdrop-blur transition-colors hover:bg-amber-500/15"
             >
-              <span>
+              <span className="flex items-center gap-2.5">
+                <span className="relative flex size-2">
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-amber-500 opacity-60 motion-reduce:hidden" />
+                  <span className="relative inline-flex size-2 rounded-full bg-amber-500" />
+                </span>
                 {proposals.pending} {proposals.pending === 1 ? "request needs" : "requests need"} your OK
               </span>
-              <span className="text-xs font-medium underline underline-offset-2">Review</span>
+              <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">Review</span>
             </button>
           )}
           {notice && (
-            <div className="mx-auto mt-3 flex w-full max-w-2xl items-start justify-between gap-3 rounded-lg border bg-muted/40 px-3 py-2 text-sm" role="status">
+            <div className="animate-rise mx-auto mt-4 flex w-[calc(100%-2rem)] max-w-3xl items-start justify-between gap-3 rounded-2xl border border-border/70 bg-background/70 px-4 py-2.5 text-sm shadow-sm backdrop-blur" role="status">
               <span>{notice}</span>
-              <button className="text-muted-foreground hover:text-foreground" onClick={() => setNotice(null)} aria-label="Dismiss">
-                ×
+              <button className="-m-1 rounded-full p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" onClick={() => setNotice(null)} aria-label="Dismiss">
+                <X className="size-4" />
               </button>
             </div>
           )}
@@ -264,20 +323,32 @@ export function VaaniChat() {
           )}
         </main>
 
-        <aside className={cn("w-full border-l lg:block lg:w-[360px]", view === "chat" ? "hidden" : "block")}>
-          {workspace && session && (
-            <WorkspacePanel
-              state={workspace}
-              google={session.google}
-              googleAvailable={session.googleAvailable}
-              onReset={() => start("/api/session/reset")}
-              onDisconnectGoogle={disconnectGoogle}
-              memoryVersion={memoryVersion}
-              proposals={proposals}
-              onWorkspace={setWorkspace}
-              focusAgent={focusAgent}
-            />
+        <aside
+          id="workspace-panel"
+          className={cn(
+            "w-full border-l border-border/60 bg-background/50 backdrop-blur-xl lg:block lg:shrink-0 lg:overflow-hidden",
+            // Width animates; visibility flips at the end of closing, so hidden controls leave the tab order.
+            "lg:transition-[width,visibility] lg:duration-300 lg:ease-out motion-reduce:transition-none",
+            panelOpen ? "lg:w-[380px]" : "lg:invisible lg:w-0 lg:border-l-0",
+            view === "chat" ? "hidden" : "block",
           )}
+        >
+          {/* Fixed width inside, so the content slides instead of reflowing while the panel opens or closes. */}
+          <div className="h-full w-full lg:w-[380px]">
+            {workspace && session && (
+              <WorkspacePanel
+                state={workspace}
+                google={session.google}
+                googleAvailable={session.googleAvailable}
+                onReset={() => start("/api/session/reset")}
+                onDisconnectGoogle={disconnectGoogle}
+                memoryVersion={memoryVersion}
+                proposals={proposals}
+                onWorkspace={setWorkspace}
+                focusAgent={focusAgent}
+              />
+            )}
+          </div>
         </aside>
       </div>
     </div>
@@ -384,6 +455,7 @@ function ChatPane({
 
   const busy = status === "submitted" || status === "streaming"
   const titles = eventTitles(messages, google ? null : workspace)
+  const sender = useMemo(() => (google ? { name: google.name, email: google.email } : workspace?.owner), [google, workspace])
 
   // ---- Undo / delayed send ----
   const [actions, setActions] = useState<Record<string, ActionStatus>>({})
@@ -431,6 +503,14 @@ function ChatPane({
   const speaker = useSpeaker(language)
   const { speak } = speaker
   const spoken = useRef<{ id: string; upTo: number } | null>(null)
+  // "stream": the browser's real-time recogniser (live captions). "whisper": VAD + Whisper fallback.
+  const [engine, setEngine] = useState<"stream" | "whisper">("stream")
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("vaani_voice_engine") === "whisper") setEngine("whisper")
+    } catch {}
+  }, [])
+  const [voiceNote, setVoiceNote] = useState<string | null>(null)
   const announced = useRef(new Set<string>())
 
   // Latest-state handler for transcripts; the listener calls it via a ref.
@@ -449,17 +529,36 @@ function ChatPane({
     }
   })
 
-  const listener = useListener({
+  const listenerOpts = {
     onUserSpeech: speaker.stop, // barge-in: the moment the user talks, Vaani stops
-    onTranscript: (text) => onTranscript.current(text),
+    onTranscript: (text: string) => onTranscript.current(text),
     onError: setVoiceError,
     recentlySpoken: speaker.recentlySpoken,
     language,
+  }
+  const whisper = useListener(listenerOpts)
+  const streamer = useStreamingListener({
+    ...listenerOpts,
+    // The browser recogniser can't reach its service: carry on with Whisper.
+    onUnavailable: () => {
+      setEngine("whisper")
+      try {
+        localStorage.setItem("vaani_voice_engine", "whisper")
+      } catch {}
+      setVoiceNote("This browser's live recognition isn't working, so Vaani switched to standard voice. Please say that again.")
+      void whisper.start()
+    },
   })
+  const listener = engine === "stream" ? streamer : whisper
 
-  useEffect(() => listener.setBargeInMode(speaker.speaking), [speaker.speaking, listener])
+  const { setBargeInMode: streamBargeIn } = streamer
+  const { setBargeInMode: whisperBargeIn } = whisper
+  useEffect(() => {
+    streamBargeIn(speaker.speaking)
+    whisperBargeIn(speaker.speaking)
+  }, [speaker.speaking, streamBargeIn, whisperBargeIn])
 
-  // Speak the reply sentence by sentence as it streams in.
+  // Speak the reply as it streams in: the first clause as soon as it's there, then sentence by sentence.
   useEffect(() => {
     if (!voiceOn) return
     const last = messages.at(-1)
@@ -467,8 +566,8 @@ function ChatPane({
     const text = textOf(last)
     const cursor = spoken.current?.id === last.id ? spoken.current : { id: last.id, upTo: 0 }
     const final = status === "ready" || status === "error"
-    const { sentences, rest } = takeSentences(text.slice(cursor.upTo), final)
-    sentences.forEach(speak)
+    const { chunks, rest } = takeSpeakable(text.slice(cursor.upTo), final, cursor.upTo === 0)
+    chunks.forEach(speak)
     spoken.current = { id: last.id, upTo: text.length - rest.length }
   }, [messages, status, voiceOn, speak])
 
@@ -495,18 +594,48 @@ function ChatPane({
     if (voiceOn) {
       setVoiceOn(false)
       speaker.stop()
-      await listener.stop()
+      await Promise.all([streamer.stop(), whisper.stop()])
       return
     }
     setVoiceError(null)
+    setVoiceNote(null)
+    const useStream = engine === "stream" && streamingSupported()
+    if (!useStream) setEngine("whisper")
+    const mic = useStream ? streamer : whisper
     speaker.unlockAudio() // inside the click: lets HD audio play later
     // Don't read out what's already on screen; only what comes next.
     const last = messages.at(-1)
     if (last?.role === "assistant") spoken.current = { id: last.id, upTo: textOf(last).length }
     for (const p of pendingApprovals(last)) announced.current.add(p.approval!.id)
     setVoiceOn(true)
-    if (!(await listener.start())) setVoiceOn(false)
+    if (!(await mic.start())) setVoiceOn(false)
   }
+
+  // ---- Live screen state ----
+  const lastMsg = messages.at(-1)
+  const lastUserText = textOf([...messages].reverse().find((m) => m.role === "user"))
+  const livePhase: LivePhase =
+    listener.state === "loading"
+      ? "starting"
+      : speaker.speaking
+        ? "speaking"
+        : busy
+          ? "thinking"
+          : listener.state === "hearing"
+            ? "hearing"
+            : "listening"
+  const liveApprovals: LiveApproval[] = pendingApprovals(lastMsg).map((p) => {
+    const name = p.type.slice(5)
+    const input = (p.input ?? {}) as Record<string, unknown>
+    const changes = (input.changes ?? []) as { tool: string; input: Record<string, unknown> }[]
+    const describe = (tool: string, inp: Record<string, unknown>) =>
+      isWriteTool(tool) ? describeProposal(tool, inp, titles.get(String(inp.eventId ?? ""))) : (TOOL_LABELS[tool] ?? tool)
+    return {
+      id: p.approval!.id,
+      summary: name === "propose_changes" ? changes.map((c) => describe(c.tool, c.input)).join(" · ") : describe(name, input),
+      warning: p.approval?.requestReason,
+    }
+  })
 
   const voiceStatus =
     listener.state === "loading"
@@ -519,30 +648,75 @@ function ChatPane({
             ? "Transcribing..."
             : pendingApprovals(messages.at(-1)).length
               ? 'Say "yes" or "no" (haan / nahi).'
-              : "Listening. Just speak, in English or Hinglish."
+              : language === "auto"
+                ? "Listening. Tip: pick your language at the top for better accuracy."
+                : `Listening in ${LANGS[language].label}. Just speak.`
 
   return (
     <>
-      <div ref={scrollRef} className="flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-2xl flex-col gap-5 px-4 py-6">
+      {voiceOn && (
+        <LiveOverlay
+          phase={livePhase}
+          heard={(engine === "stream" && streamer.interim) || lastUserText}
+          reply={lastMsg?.role === "assistant" ? textOf(lastMsg) : ""}
+          approvals={liveApprovals}
+          onApprove={(approved) => pendingApprovals(lastMsg).forEach((p) => respond(p.approval!.id, approved))}
+          getLevel={engine === "stream" ? streamer.getLevel : () => (whisper.state === "hearing" ? 0.6 : 0)}
+          onInterrupt={speaker.stop}
+          onEnd={() => void toggleVoice()}
+          hd={{
+            label: speaker.hd.status === "loading" ? `HD voice ${speaker.hd.progress}%` : speaker.hd.status === "ready" ? "HD voice on" : "HD voice (English)",
+            active: speaker.hd.status === "ready",
+            busy: speaker.hd.status === "loading",
+            toggle: () => {
+              speaker.unlockAudio()
+              void speaker.hd.set(speaker.hd.status === "off" || speaker.hd.status === "error")
+            },
+          }}
+          note={voiceError ?? voiceNote ?? (speaker.missingVoice ? `No ${speaker.missingVoice} voice on this device, so those replies are shown but not spoken.` : null)}
+        />
+      )}
+      <div ref={scrollRef} className="relative flex-1 overflow-y-auto">
+        <div className="mx-auto flex max-w-3xl flex-col gap-7 px-4 py-8 sm:px-6">
           <BriefingCard timeZone={timeZone} lang={language === "hi" ? "hi" : "en"} onListen={listenTo} />
           {messages.length === 0 && (
-            <div className="space-y-5 pt-10">
-              <div className="space-y-2">
-                <h1 className="text-2xl font-semibold tracking-tight">Namaste{google ? `, ${google.name.split(" ")[0]}` : ""}, I&apos;m Vaani.</h1>
-                <p className="text-muted-foreground">
+            <div className="animate-rise flex flex-col items-center gap-8 pt-6 text-center sm:pt-12">
+              <div className="relative">
+                <span aria-hidden className="absolute -inset-10 rounded-full bg-foreground/10 blur-3xl" />
+                <VaaniOrb className="relative size-20 sm:size-24" />
+              </div>
+              <div className="space-y-3">
+                <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
+                  Namaste{google ? `, ${google.name.split(" ")[0]}` : ""},{" "}
+                  <span className="bg-linear-to-r from-foreground to-muted-foreground bg-clip-text text-transparent">I&apos;m Vaani.</span>
+                </h1>
+                <p className="mx-auto max-w-xl text-pretty text-muted-foreground">
                   {google
-                    ? `I'm connected to your Google account (${google.email}). I can read your calendar and inbox and search the web; anything that changes them waits for your approval.`
-                    : "I manage a calendar and inbox for you, in English or Hinglish, and I can search the web. This demo runs on a private sandboxed workspace, so try anything. I can read on my own, but I never send or change anything without your approval."}
+                    ? `Connected to ${google.email}. I read your calendar and inbox and search the web; anything that changes them waits for your approval.`
+                    : "Your calendar and inbox, handled by voice or text in English, Hinglish and more. This demo is a private sandbox, so try anything: I read on my own, and never send or change anything without your OK."}
                 </p>
               </div>
-              <div className="flex flex-wrap gap-2">
-                {[...(LANGS[language].suggestion ? [LANGS[language].suggestion!] : []), ...(google ? GOOGLE_SUGGESTIONS : DEMO_SUGGESTIONS)].map((s) => (
-                  <button key={s} onClick={() => send(s)} className="rounded-full border px-3 py-1.5 text-left text-sm transition-colors hover:bg-muted">
-                    {s}
-                  </button>
-                ))}
+              <div className="grid w-full gap-2.5 text-left sm:grid-cols-2">
+                {[...(LANGS[language].suggestion ? [LANGS[language].suggestion!] : []), ...(google ? GOOGLE_SUGGESTIONS : DEMO_SUGGESTIONS)].map((s) => {
+                  const Icon = suggestionIcon(s)
+                  return (
+                    <button
+                      key={s}
+                      onClick={() => send(s)}
+                      className="group flex min-h-14 cursor-pointer items-center gap-3 rounded-2xl text-left border border-border/70 bg-background/60 px-3.5 py-3 text-sm backdrop-blur transition-all duration-200 hover:-translate-y-0.5 hover:border-brand/40 hover:bg-background hover:shadow-md focus-visible:outline-2 focus-visible:outline-brand motion-reduce:hover:translate-y-0"
+                    >
+                      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground transition-colors group-hover:bg-brand/15 group-hover:text-brand">
+                        <Icon className="size-4" />
+                      </span>
+                      <span className="line-clamp-2">{s}</span>
+                    </button>
+                  )
+                })}
               </div>
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <ShieldCheck className="size-3.5" />
+                Reads on its own. Every email and change waits for your OK.
+              </p>
             </div>
           )}
 
@@ -553,7 +727,9 @@ function ChatPane({
             // "Undo all" once several changes from one reply went through.
             const undoable = actionIds([message]).filter((id) => ["done", "scheduled", undefined].includes(actions[id]))
             return (
-            <div key={message.id} className={cn("flex flex-col gap-2", message.role === "user" ? "items-end" : "items-start")}>
+            <div key={message.id} className={cn("animate-rise flex gap-3", message.role === "user" ? "justify-end" : "justify-start")}>
+              {message.role === "assistant" && <VaaniOrb active={busy && message.id === messages.at(-1)?.id} className="mt-0.5 size-7" />}
+              <div className={cn("flex min-w-0 flex-col gap-2.5", message.role === "user" ? "max-w-[85%] items-end" : "flex-1 items-start")}>
               {message.parts.map((part, i) => {
                 if (part.type === "text" && part.text.trim()) {
                   return (
@@ -561,8 +737,10 @@ function ChatPane({
                       key={i}
                       data-role={message.role}
                       className={cn(
-                        "max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed",
-                        message.role === "user" ? "bg-primary text-primary-foreground" : "bg-muted",
+                        "whitespace-pre-wrap text-[15px] leading-7",
+                        message.role === "user"
+                          ? "rounded-3xl rounded-br-lg bg-foreground px-4 py-2.5 leading-relaxed text-background shadow-sm"
+                          : "max-w-full pt-0.5 text-foreground",
                       )}
                     >
                       {part.text}
@@ -587,6 +765,7 @@ function ChatPane({
                       actionStatus={(id) => actions[id]}
                       onAction={onAction}
                       onRespond={respond}
+                      sender={sender}
                     />
                   )
                 }
@@ -602,22 +781,23 @@ function ChatPane({
               )}
               {undoable.length >= 2 && status === "ready" && (
                 <button
-                  className="rounded-full border px-3 py-1 text-xs hover:bg-muted"
+                  className="cursor-pointer rounded-full border border-border/70 bg-background/60 px-3 py-1 text-xs font-medium transition-colors hover:bg-muted"
                   onClick={() => undoable.forEach((id) => void onAction(actions[id] === "scheduled" ? "cancel" : "undo", id))}
                 >
                   Undo all {undoable.length}
                 </button>
               )}
               {message.role === "assistant" && message.metadata?.durationMs !== undefined && (
-                <p className="flex items-center gap-2 px-1 text-[11px] text-muted-foreground">
-                  <span>
-                    {message.metadata.model} · {(message.metadata.durationMs / 1000).toFixed(1)}s
+                <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <span className="rounded-full bg-muted/70 px-2 py-0.5 font-medium">{message.metadata.model?.split("/").pop()}</span>
+                  <span className="tabular-nums">
+                    {(message.metadata.durationMs / 1000).toFixed(1)}s
                     {message.metadata.inputTokens !== undefined &&
                       ` · ${((message.metadata.inputTokens ?? 0) + (message.metadata.outputTokens ?? 0)).toLocaleString()} tokens`}
                   </span>
                   {message.metadata.trace && (
                     <button
-                      className="rounded-full border px-2 py-0.5 hover:bg-muted hover:text-foreground"
+                      className="cursor-pointer rounded-full border border-border/70 px-2 py-0.5 font-medium transition-colors hover:border-brand/40 hover:text-foreground"
                       aria-expanded={openTrace === message.id}
                       onClick={() => setOpenTrace(openTrace === message.id ? null : message.id)}
                     >
@@ -627,14 +807,24 @@ function ChatPane({
                 </p>
               )}
               {openTrace === message.id && <TraceViewer message={message} />}
+              </div>
             </div>
             )
           })}
 
-          {status === "submitted" && <div className="h-9 w-16 animate-pulse rounded-2xl bg-muted" />}
+          {status === "submitted" && (
+            <div className="animate-rise flex items-center gap-3" aria-label="Vaani is thinking">
+              <VaaniOrb active className="size-7" />
+              <span className="flex gap-1">
+                {[0, 150, 300].map((d) => (
+                  <span key={d} className="size-1.5 animate-bounce rounded-full bg-muted-foreground/60 motion-reduce:animate-none" style={{ animationDelay: `${d}ms` }} />
+                ))}
+              </span>
+            </div>
+          )}
 
           {(error || voiceError || actionError) && (
-            <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+            <div className="rounded-2xl border border-destructive/30 bg-destructive/5 px-4 py-2.5 text-sm text-destructive">
               {error ? readError(error) : (voiceError ?? actionError)}
             </div>
           )}
@@ -642,7 +832,7 @@ function ChatPane({
       </div>
 
       <form
-        className="mx-auto w-full max-w-2xl px-4 pb-4"
+        className="relative mx-auto w-full max-w-3xl px-4 pb-3 sm:px-6 sm:pb-4"
         onSubmit={(e) => {
           e.preventDefault()
           send(input)
@@ -680,7 +870,7 @@ function ChatPane({
             </button>
           </div>
         )}
-        <div className="flex items-end gap-2 rounded-2xl border bg-background p-2 shadow-sm focus-within:ring-2 focus-within:ring-ring/40">
+        <div className="flex items-end gap-2 rounded-[28px] border border-border/70 bg-background/80 p-2 shadow-xl shadow-black/5 backdrop-blur-xl transition-[border-color,box-shadow] duration-200 focus-within:border-brand/50 focus-within:ring-4 focus-within:ring-brand/15 dark:shadow-black/30">
           <Button
             type="button"
             size="icon"
@@ -688,7 +878,11 @@ function ChatPane({
             onClick={toggleVoice}
             title={voiceOn ? "Turn off voice" : "Talk to Vaani"}
             aria-pressed={voiceOn}
-            className={cn(voiceOn && listener.state === "hearing" && "ring-2 ring-red-500/40")}
+            className={cn(
+              "size-10 rounded-full",
+              !voiceOn && "bg-brand/10 text-brand hover:bg-brand/20 hover:text-brand",
+              voiceOn && listener.state === "hearing" && "ring-2 ring-red-500/40",
+            )}
           >
             {listener.state === "loading" || listener.state === "transcribing" ? (
               <Loader2 className="animate-spin" />
@@ -710,18 +904,19 @@ function ChatPane({
             rows={1}
             maxLength={2000}
             placeholder="Ask Vaani anything..."
-            className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-[15px] outline-none"
+            className="max-h-40 min-h-10 flex-1 resize-none bg-transparent px-2 py-2 text-[15px] outline-none placeholder:text-muted-foreground/70"
           />
           {busy ? (
-            <Button type="button" size="icon" variant="secondary" onClick={() => stop()} title="Stop">
-              <Square />
+            <Button type="button" size="icon" variant="secondary" className="size-10 rounded-full" onClick={() => stop()} title="Stop">
+              <Square className="fill-current" />
             </Button>
           ) : (
-            <Button type="submit" size="icon" disabled={!input.trim()} title="Send">
+            <Button type="submit" size="icon" className="size-10 rounded-full transition-transform active:scale-95" disabled={!input.trim()} title="Send">
               <ArrowUp />
             </Button>
           )}
         </div>
+        <p className="mt-2 hidden text-center text-[11px] text-muted-foreground sm:block">Vaani can make mistakes. Every email and calendar change waits for your approval.</p>
       </form>
     </>
   )

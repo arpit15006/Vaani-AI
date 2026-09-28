@@ -15,6 +15,7 @@ const browser = await chromium.launch({ args: ["--use-fake-ui-for-media-stream",
 const ctx = await browser.newContext({ permissions: ["microphone"], timezoneId: "Asia/Kolkata" })
 await ctx.addInitScript(() => {
   localStorage.setItem("vaani_hd_voice", "1")
+  localStorage.setItem("vaani_voice_engine", "whisper")
   window.__hd = []; window.__browserTts = []
   const start = AudioBufferSourceNode.prototype.start
   AudioBufferSourceNode.prototype.start = function (...a) { window.__hd.push({ at: performance.now(), dur: this.buffer?.duration, ctx: this.context.state }); return start.apply(this, a) }

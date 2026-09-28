@@ -62,6 +62,16 @@ describe("isEcho", () => {
   it("lets a real interruption through", () => {
     expect(isEcho("wait, cancel the dinner please", spoken)).toBe(false)
   })
+  it("doesn't mistake a new Hinglish request for echo just because it shares common words", () => {
+    // Found by the live-voice test: 6 of 10 words overlapped, so the request was dropped.
+    const reply = "Kal aapke paas do events hain: subah 11:00 baje Rahul ke saath 1:1, aur shaam ko 7:30 baje Ananya ke saath dinner."
+    expect(isEcho("Kal shaam 6 baje Priya ke saath 30 min call rakh do", reply)).toBe(false)
+    expect(isEcho("aur shaam ko 7:30 baje Ananya ke saath dinner", reply)).toBe(true)
+  })
+  it("never drops a short answer to Vaani's question", () => {
+    expect(isEcho("no", "Should I go ahead? Say yes or no.")).toBe(false)
+    expect(isEcho("haan", "Karun? Haan ya na boliye.")).toBe(false)
+  })
 })
 
 describe("describeApproval", () => {

@@ -48,7 +48,7 @@ try {
     .waitFor({ timeout: 15_000 })
     .then(() => true, () => false)
   check("chat: approved event appears in workspace panel", added)
-  const reply = await page.locator("main .bg-muted").last().innerText()
+  const reply = await page.locator('main [data-role="assistant"]').last().innerText()
   check("chat: assistant confirmed", reply.length > 5, reply.slice(0, 100))
   await page.screenshot({ path: `${SHOTS}/3-approved.png` })
 
@@ -73,7 +73,7 @@ try {
   check("reset: sandbox reseeded", (await aside.getByText(/call.*priya|priya.*call/i).count()) === 0)
 
   // ---- Trace viewer + Undo (fresh sandbox after reset) ----
-  const turnDone = () => page.getByTitle("Send").waitFor({ timeout: 60_000 }) // the Stop button is gone
+  const turnDone = () => page.getByTitle("Send").waitFor({ timeout: 120_000 }) // the Stop button is gone
   const ask = async (text) => {
     await page.getByPlaceholder("Ask Vaani anything...").fill(text)
     await page.getByPlaceholder("Ask Vaani anything...").press("Enter")
@@ -107,14 +107,15 @@ try {
   await page.getByRole("button", { name: "Cancel" }).click()
   await page.getByText("cancelled, not sent").waitFor({ timeout: 15_000 })
   await page.waitForTimeout(12_000) // past the window: it must still not send
-  await page.getByRole("button", { name: /Sent/ }).first().click()
+  await page.getByRole("tab", { name: /Sent/ }).first().click()
   check("email: cancelled email never reached Sent", await aside.getByText(/Nothing sent yet/).isVisible())
   await page.screenshot({ path: `${SHOTS}/8-cancelled-email.png` })
 
   // ---- Memory panel ----
+  await turnDone() // the email turn may still be streaming on a slow fallback model
   await ask("Remember that I prefer morning meetings")
   await page.getByText(/Saved to memory/).waitFor({ timeout: 60_000 })
-  await page.getByRole("button", { name: /^Agent/ }).first().click()
+  await page.getByRole("tab", { name: /^Agent/ }).first().click()
   const memory = aside.getByText(/morning meetings/i)
   await memory.waitFor({ timeout: 15_000 })
   check("memory: shows up in 'What Vaani knows'", true)

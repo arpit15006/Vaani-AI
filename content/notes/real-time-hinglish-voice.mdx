@@ -1,0 +1,42 @@
+---
+slug: 'real-time-hinglish-voice'
+title: 'Making Hinglish Voice Feel Real-Time, Without a Realtime API'
+description: 'Whisper was inventing sentences from fan noise. Here is how Vaani got live captions, barge-in and a ~1.9 s first reply on free, browser-native pieces.'
+publishedAt: '2026-09-28'
+author:
+  name: 'Arpit Kumar Patel'
+  picture: '/site/avatar.png'
+  designation: 'Builder, Vaani'
+image: '/site/notes/voice.png'
+featured: true
+keywords: ['Voice AI', 'Speech Recognition', 'Hinglish', 'Whisper', 'Real-time']
+readTime: '7 min'
+---
+
+In real use, Vaani was “listening very wrong”, and the complaint was fair. Measuring real clips showed three different failures.
+
+## What was going wrong
+
+1. **Invented sentences.** Whisper had a style prompt to nudge it toward Roman-script Hinglish. On background noise it repeated pieces of that prompt: a fan came back as “Aapka din kaisa chal raha hai?”.
+2. **Wrong language.** Short replies were auto-detected as other languages: “haan theek hai” came back as Chinese.
+3. **Guesses sent as requests.** Low-confidence output like “Hva?” went straight to the agent.
+
+The fix for the batch path: no prompt, a language retry when Whisper picks something Vaani doesn’t support, and dropping results below a confidence floor.
+
+## Going real-time
+
+Batch transcription always feels turn-based, so the live mode now uses the browser’s streaming recogniser (Indian English, which writes Hinglish naturally, or a native locale for Tamil, Telugu, Bengali and Marathi). You see your words as you speak.
+
+- **Endpointing:** phrases split by short pauses are joined, and the request goes out 0.5 s after you stop.
+- **Speaking early:** Vaani starts talking at the first clause of her reply, not the first full sentence.
+- **Barge-in:** start talking and she stops, while her own voice through the speakers is ignored.
+
+Measured: about **1.9 s** from you stopping to her first spoken word on the primary model.
+
+## The bug only Hinglish could find
+
+The echo filter decided a user’s sentence was just Vaani’s own voice whenever 60% of its words appeared in her last reply. In Hinglish, words like *kal, ke, saath, do* are everywhere, so real requests were silently dropped. It now compares word pairs instead of single words, and never drops short answers like “haan” or “no”.
+
+## When the browser can’t
+
+Some browsers expose a recogniser that silently returns nothing. A watchdog notices speech on the mic with no words coming back, switches to the Whisper path, and remembers it for next time.

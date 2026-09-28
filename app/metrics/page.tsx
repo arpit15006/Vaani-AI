@@ -220,6 +220,20 @@ const OUTCOMES: Record<string, string> = {
   aborted: "Stopped by the user",
 }
 
+/**
+ * One bar per model. Older runs were recorded under the upstream name
+ * ("openai/gpt-oss-120b", "qwen/..."), newer ones as "groq/..."; both are the
+ * same model, so their turns are added together.
+ */
+function modelRows(models: Metrics["models"]) {
+  const turns = new Map<string, number>()
+  for (const x of models) {
+    const label = x.name.replace(/^(openai|qwen)\//, "groq/")
+    turns.set(label, (turns.get(label) ?? 0) + x.turns)
+  }
+  return [...turns].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value)
+}
+
 const seconds = (ms: number | null) => (ms === null ? "-" : `${(ms / 1000).toFixed(1)}s`)
 const compact = (n: number | null) => (n === null ? "-" : new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n))
 const pct = (part: number, whole: number) => (whole ? `${Math.round((part / whole) * 100)}%` : "-")
@@ -313,7 +327,7 @@ export default async function MetricsPage() {
               </section>
               <section className="space-y-4">
                 <h2 className="font-medium">Which model answered</h2>
-                <Bars rows={m.models.map((x) => ({ label: x.name.replace(/^(openai|qwen)\//, "groq/"), value: x.turns }))} total={m.turns} unit="turns" />
+                <Bars rows={modelRows(m.models)} total={m.turns} unit="turns" />
               </section>
             </div>
 

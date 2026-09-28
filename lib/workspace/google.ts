@@ -1,3 +1,7 @@
+import { randomUUID } from "node:crypto"
+import { LOGO } from "@/lib/email/logo"
+import { EMAIL_RE, recipientProblem, splitRecipients } from "@/lib/email/recipients"
+import { renderEmail, type EmailSender } from "@/lib/email/template"
 import { localToInstant, nowLocal } from "@/lib/time"
 import {
   WorkspaceError,
@@ -11,7 +15,6 @@ import {
 
 const CAL = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
 const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
-const EMAIL_RE = /^[^\s@<>(),;:"[\]]+@[^\s@<>(),;:"[\]]+\.[a-z]{2,}$/i
 
 export class GoogleAuthExpiredError extends WorkspaceError {}
 
@@ -63,23 +66,79 @@ export function extractText(part: GmailPart): string {
   return ""
 }
 
+/** RFC 2047 encoding for a header value that isn't plain ASCII. */
+function encodeHeader(value: string): string {
+  return /^[\x20-\x7e]*$/.test(value) ? value : `=?UTF-8?B?${Buffer.from(value, "utf8").toString("base64")}?=`
+}
+
+/** A From display name: quoted when ASCII (a comma would otherwise split it), encoded when not. */
+function displayName(value: string): string {
+  return /^[\x20-\x7e]*$/.test(value) ? `"${value}"` : encodeHeader(value)
+}
+
+/** Base64 wrapped at 76 characters per line, as MIME expects. */
+function base64Lines(data: string | Buffer): string {
+  return (typeof data === "string" ? Buffer.from(data, "utf8") : data).toString("base64").replace(/.{76}(?=.)/g, "$&\r\n")
+}
+
 /**
- * RFC 2822 message for Gmail's send endpoint. Recipient and subject are
- * validated so a model-written value can't smuggle in extra headers (Bcc...).
+ * RFC 2822 message for Gmail's send endpoint: the designed HTML email (logo
+ * embedded by Content-ID so it shows even when remote images are blocked) with
+ * a plain-text alternative. Recipient, subject and sender name are validated
+ * so a model-written value can't smuggle in extra headers (Bcc...).
  */
-export function buildRawEmail(msg: { to: string; subject: string; body: string }): string {
-  const to = msg.to.trim()
-  if (!EMAIL_RE.test(to)) throw new WorkspaceError(`"${to}" isn't a valid email address`)
+export function buildRawEmail(msg: { to: string; subject: string; body: string }, sender?: EmailSender, appUrl?: string): string {
+  const problem = recipientProblem(msg.to)
+  const recipients = splitRecipients(msg.to).valid
+  if (problem || recipients.includes("me")) throw new WorkspaceError(problem ?? 'Resolve "me" to an address before sending')
+  // Each address matched EMAIL_RE (no spaces, CR/LF or separators), so joining them is header-safe.
+  const to = recipients.join(", ")
   const subject = msg.subject.replace(/[\r\n]+/g, " ").trim()
-  const encodedSubject = /^[\x20-\x7e]*$/.test(subject) ? subject : `=?UTF-8?B?${Buffer.from(subject, "utf8").toString("base64")}?=`
+  const from = sender && EMAIL_RE.test(sender.email) ? { name: sender.name.replace(/[\r\n"\\<>]+/g, " ").trim(), email: sender.email } : undefined
+  if (!from) {
+    const plain = [`To: ${to}`, `Subject: ${encodeHeader(subject)}`, "MIME-Version: 1.0", 'Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", base64Lines(msg.body)]
+    return Buffer.from(plain.join("\r\n"), "utf8").toString("base64url")
+  }
+  const { html, text } = renderEmail({
+    subject,
+    body: msg.body,
+    sender: from,
+    logoSrc: "cid:vaani-logo",
+    logoSize: LOGO,
+    appUrl,
+  })
+  const alt = `vaani-alt-${randomUUID()}`
+  const rel = `vaani-rel-${randomUUID()}`
   const mime = [
+    `From: ${displayName(`${from.name || from.email} via Vaani`)} <${from.email}>`,
     `To: ${to}`,
-    `Subject: ${encodedSubject}`,
+    `Subject: ${encodeHeader(subject)}`,
     "MIME-Version: 1.0",
+    `Content-Type: multipart/alternative; boundary="${alt}"`,
+    "",
+    `--${alt}`,
     'Content-Type: text/plain; charset="UTF-8"',
     "Content-Transfer-Encoding: base64",
     "",
-    Buffer.from(msg.body, "utf8").toString("base64"),
+    base64Lines(text),
+    `--${alt}`,
+    `Content-Type: multipart/related; boundary="${rel}"`,
+    "",
+    `--${rel}`,
+    'Content-Type: text/html; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    base64Lines(html),
+    `--${rel}`,
+    "Content-Type: image/png",
+    "Content-Transfer-Encoding: base64",
+    "Content-ID: <vaani-logo>",
+    'Content-Disposition: inline; filename="vaani.png"',
+    "",
+    base64Lines(Buffer.from(LOGO.png, "base64")),
+    `--${rel}--`,
+    `--${alt}--`,
+    "",
   ].join("\r\n")
   return Buffer.from(mime, "utf8").toString("base64url")
 }
@@ -218,7 +277,7 @@ export class GoogleWorkspace implements Workspace {
   }
 
   async sendEmail(email: { to: string; subject: string; body: string }): Promise<SentEmail> {
-    const sent = await this.call<{ id: string }>(`${GMAIL}/send`, { method: "POST", body: JSON.stringify({ raw: buildRawEmail(email) }) })
+    const sent = await this.call<{ id: string }>(`${GMAIL}/send`, { method: "POST", body: JSON.stringify({ raw: buildRawEmail(email, this.account, process.env.NEXT_PUBLIC_APP_URL) }) })
     return { id: sent.id, ...email, sentAt: nowLocal(this.timeZone) }
   }
 }

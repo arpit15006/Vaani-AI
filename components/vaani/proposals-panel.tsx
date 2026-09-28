@@ -75,15 +75,15 @@ export function ProposalsPanel({ state, onWorkspace }: { state: ReturnType<typeo
     if (data.workspace && onWorkspace) onWorkspace(data.workspace)
   }
 
-  if (proposals === null) return <p className="px-1 text-sm text-muted-foreground">Loading…</p>
+  if (proposals === null) return <p className="rounded-2xl border border-dashed border-border/80 px-4 py-4 text-center text-xs leading-relaxed text-muted-foreground">Loading…</p>
   if (proposals.length === 0) {
-    return <p className="px-1 text-sm text-muted-foreground">Nothing waiting. When a routine, inbox triage or a connected app wants to change something, it shows up here for your OK.</p>
+    return <p className="rounded-2xl border border-dashed border-border/80 px-4 py-4 text-center text-xs leading-relaxed text-muted-foreground">Nothing waiting. When a routine, inbox triage or a connected app wants to change something, it shows up here for your OK.</p>
   }
   return (
     <div className="space-y-2">
-      {error && <p className="rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-xs text-destructive">{error}</p>}
+      {error && <p className="rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-xs text-destructive">{error}</p>}
       {proposals.slice(0, 12).map((p) => (
-        <div key={p.id} data-proposal={p.status} className={cn("space-y-2 rounded-lg border p-3 text-sm", p.status === "pending" && "border-amber-500/40 bg-amber-500/5")}>
+        <div key={p.id} data-proposal={p.status} className={cn("animate-rise space-y-2.5 rounded-2xl border border-border/60 bg-background/70 p-4 text-sm", p.status === "pending" && "border-amber-500/30 bg-linear-to-b from-amber-500/10 to-amber-500/[0.02] shadow-sm")}>
           <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="flex items-center gap-1.5">
               <Bot className="size-3.5" />
@@ -120,14 +120,14 @@ export function ProposalsPanel({ state, onWorkspace }: { state: ReturnType<typeo
           )}
           {p.status === "pending" && (
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" onClick={() => void decide(p, "approve")}>
+              <Button size="sm" className="rounded-full px-4" onClick={() => void decide(p, "approve")}>
                 <Check /> Approve
               </Button>
-              <Button size="sm" variant="outline" onClick={() => void decide(p, "reject")}>
+              <Button size="sm" variant="outline" className="rounded-full px-4" onClick={() => void decide(p, "reject")}>
                 <X /> Reject
               </Button>
               {p.draft && editing?.id !== p.id && (
-                <Button size="sm" variant="ghost" onClick={() => setEditing({ id: p.id, subject: p.draft!.subject, body: p.draft!.body })}>
+                <Button size="sm" variant="ghost" className="rounded-full" onClick={() => setEditing({ id: p.id, subject: p.draft!.subject, body: p.draft!.body })}>
                   <Pencil /> Edit
                 </Button>
               )}

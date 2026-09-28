@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { getToolName, type DynamicToolUIPart, type ToolUIPart } from "ai"
 import {
   CalendarDays,
@@ -8,6 +8,7 @@ import {
   CalendarX,
   CalendarClock,
   Check,
+  ChevronDown,
   CircleAlert,
   CloudSun,
   Globe,
@@ -24,6 +25,7 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { TOOL_LABELS } from "@/lib/agent/tool-labels"
 import { describeSchedule, type Schedule } from "@/lib/routines"
+import { renderEmail, type EmailSender } from "@/lib/email/template"
 
 type AnyToolPart = ToolUIPart | DynamicToolUIPart
 
@@ -59,7 +61,50 @@ function Row({ label, value }: { label: string; value?: string | number }) {
   )
 }
 
-function ApprovalDetails({ name, input, titleOf }: { name: string; input: Record<string, unknown>; titleOf: (id: string) => string | undefined }) {
+/** The email exactly as the recipient will see it, rendered by the same template the server sends. */
+function EmailPreview({ subject, body, sender }: { subject: string; body: string; sender: EmailSender }) {
+  const [open, setOpen] = useState(false)
+  const [height, setHeight] = useState(480)
+  const frame = useRef<HTMLIFrameElement>(null)
+  const html = useMemo(() => renderEmail({ subject, body, sender, logoSrc: "/email/vaani-logo.png" }).html, [subject, body, sender])
+  return (
+    <div className="pt-1">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="inline-flex items-center gap-1 rounded-full text-xs font-medium text-brand hover:underline focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:outline-none"
+      >
+        <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} />
+        {open ? "Hide preview" : "Preview the email"}
+      </button>
+      {open && (
+        <iframe
+          ref={frame}
+          title="Email preview"
+          srcDoc={html}
+          // Same-origin (no scripts) so the frame can be sized to its content.
+          sandbox="allow-same-origin"
+          onLoad={() => setHeight(Math.min(frame.current?.contentDocument?.documentElement.scrollHeight ?? 480, 900))}
+          style={{ height }}
+          className="animate-rise mt-2 w-full rounded-xl border border-border/60 bg-[#f5f5f5]"
+        />
+      )}
+    </div>
+  )
+}
+
+function ApprovalDetails({
+  name,
+  input,
+  titleOf,
+  sender,
+}: {
+  name: string
+  input: Record<string, unknown>
+  titleOf: (id: string) => string | undefined
+  sender?: EmailSender
+}) {
   const eventTitle = (id: unknown) => titleOf(String(id)) ?? String(id)
   switch (name) {
     case "send_email":
@@ -68,6 +113,7 @@ function ApprovalDetails({ name, input, titleOf }: { name: string; input: Record
           <Row label="To" value={String(input.to ?? "")} />
           <Row label="Subject" value={String(input.subject ?? "")} />
           <Row label="Body" value={String(input.body ?? "")} />
+          {sender && <EmailPreview subject={String(input.subject ?? "")} body={String(input.body ?? "")} sender={sender} />}
         </>
       )
     case "create_event":
@@ -154,8 +200,11 @@ export function ToolCall({
   actionStatus,
   onAction,
   onRespond,
+  sender,
 }: {
   part: AnyToolPart
+  /** Who an email goes out on behalf of, for the preview. */
+  sender?: EmailSender
   /** Resolves an event id to its title, for approval cards. */
   titleOf: (eventId: string) => string | undefined
   /** False once the conversation has moved on; old approvals can't be answered. */
@@ -173,25 +222,27 @@ export function ToolCall({
   if (part.state === "approval-requested" && part.approval && !part.approval.isAutomatic && actionable) {
     const approvalId = part.approval.id
     return (
-      <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-4 space-y-3">
-        <div className="flex items-center gap-2 text-sm font-medium">
-          <ShieldCheck className="size-4 text-amber-600 dark:text-amber-400" />
+      <div className="w-full max-w-xl space-y-3.5 rounded-2xl border border-amber-500/30 bg-linear-to-b from-amber-500/10 to-amber-500/[0.02] p-4 shadow-sm">
+        <div className="flex items-center gap-2.5 text-sm font-medium">
+          <span className="flex size-7 items-center justify-center rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400">
+            <ShieldCheck className="size-4" />
+          </span>
           Vaani wants to: {meta.label.toLowerCase()}
         </div>
-        <div className="space-y-1.5">
-          <ApprovalDetails name={name} input={input} titleOf={titleOf} />
+        <div className="space-y-1.5 rounded-xl border border-border/60 bg-background/70 p-3">
+          <ApprovalDetails name={name} input={input} titleOf={titleOf} sender={sender} />
         </div>
         {part.approval.requestReason && (
-          <p className="flex items-start gap-1.5 rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-300">
+          <p className="flex items-start gap-1.5 rounded-xl bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
             <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
             {part.approval.requestReason}
           </p>
         )}
-        <div className="flex gap-2 pt-1">
-          <Button size="sm" onClick={() => onRespond(approvalId, true)}>
+        <div className="flex gap-2">
+          <Button size="sm" className="rounded-full px-4" onClick={() => onRespond(approvalId, true)}>
             <Check /> Approve
           </Button>
-          <Button size="sm" variant="outline" onClick={() => onRespond(approvalId, false)}>
+          <Button size="sm" variant="outline" className="rounded-full px-4" onClick={() => onRespond(approvalId, false)}>
             <X /> Reject
           </Button>
         </div>
@@ -220,7 +271,7 @@ export function ToolCall({
 
   if (output?.scheduled && onAction) {
     return (
-      <div className="flex w-fit max-w-full items-center gap-2 rounded-lg border bg-muted/40 px-3 py-1.5 text-xs">
+      <div className="flex w-fit max-w-full items-center gap-2 rounded-full border border-border/70 bg-background/70 px-3 py-1.5 shadow-xs backdrop-blur text-xs">
         <Icon className="size-3.5 text-muted-foreground" />
         <span className="font-medium">{meta.label}</span>
         <EmailCountdown id={output.scheduled.actionId} sendAt={output.scheduled.sendAt} status={actionStatus?.(output.scheduled.actionId)} onAction={onAction} />
@@ -231,7 +282,7 @@ export function ToolCall({
   if (output?.actionId && onAction) {
     const st = actionStatus?.(output.actionId) ?? "done"
     return (
-      <div className="flex w-fit max-w-full items-center gap-2 rounded-lg border bg-muted/40 px-3 py-1.5 text-xs">
+      <div className="flex w-fit max-w-full items-center gap-2 rounded-full border border-border/70 bg-background/70 px-3 py-1.5 shadow-xs backdrop-blur text-xs">
         <Icon className="size-3.5 text-muted-foreground" />
         <span className="font-medium">{meta.label}</span>
         {st === "undone" ? (
@@ -256,7 +307,7 @@ export function ToolCall({
   if (sources.length > 0) {
     return (
       <div className="flex max-w-full flex-wrap items-center gap-1.5 text-xs">
-        <span className="flex items-center gap-1.5 rounded-lg border bg-muted/40 px-3 py-1.5">
+        <span className="flex items-center gap-1.5 rounded-full border border-border/70 bg-background/70 px-3 py-1.5 shadow-xs backdrop-blur">
           <Icon className="size-3.5 text-muted-foreground" />
           <span className="font-medium">{meta.label}</span>
         </span>
@@ -266,7 +317,7 @@ export function ToolCall({
             href={url}
             target="_blank"
             rel="noopener noreferrer nofollow"
-            className="max-w-48 truncate rounded-full border px-2.5 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="max-w-48 truncate rounded-full border border-border/70 bg-background/70 px-2.5 py-1 text-muted-foreground transition-colors hover:border-brand/40 hover:text-foreground"
           >
             {new URL(url).hostname.replace(/^www\./, "")}
           </a>
@@ -276,7 +327,7 @@ export function ToolCall({
   }
 
   return (
-    <div className="flex items-center gap-2 rounded-lg border bg-muted/40 px-3 py-1.5 text-xs w-fit max-w-full">
+    <div className="flex items-center gap-2 rounded-full border border-border/70 bg-background/70 px-3 py-1.5 shadow-xs backdrop-blur text-xs w-fit max-w-full">
       {running ? <Loader2 className="size-3.5 animate-spin" /> : <Icon className="size-3.5 text-muted-foreground" />}
       <span className="font-medium">{meta.label}</span>
       <span className={cn("truncate", status.tone)}>{status.text}</span>

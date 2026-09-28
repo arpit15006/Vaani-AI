@@ -51,7 +51,7 @@ export function BriefingCard({ timeZone, lang, onListen }: { timeZone: string; l
   }
 
   return (
-    <section aria-label="Daily briefing" className="rounded-2xl border bg-muted/30 p-4">
+    <section aria-label="Daily briefing" className="animate-rise rounded-3xl border border-border/60 bg-linear-to-br from-brand/12 via-background/70 to-background/70 p-5 shadow-sm backdrop-blur">
       <div className="flex items-start justify-between gap-3">
         <h2 className="flex items-center gap-2 font-semibold">
           <Sun className="size-4 text-amber-500" />

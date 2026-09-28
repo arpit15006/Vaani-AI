@@ -1,10 +1,10 @@
-import { transcribe } from "ai"
-import { getTranscriptionModel } from "@/lib/agent/model"
+import { TRANSCRIPTION_MODEL_ID } from "@/lib/agent/model"
 import { getDb } from "@/lib/db/mongo"
 import { hitLimit } from "@/lib/db/rate-limit"
 import { touchSession } from "@/lib/db/sessions"
 import { clientIp, isCrossSite, jsonError, readSessionId } from "@/lib/server/http"
-import { cleanTranscript, echoesPrompt, wavRms } from "@/lib/voice/transcript"
+import { groqWhisper, transcribeSpeech } from "@/lib/voice/stt"
+import { wavRms } from "@/lib/voice/transcript"
 import { isLangCode, LANGS } from "@/lib/voice/languages"
 
 export const maxDuration = 30
@@ -18,10 +18,6 @@ const DAY = 24 * 60 * MINUTE
 // Groq's free Whisper tier allows 2,000 requests a day for the whole app.
 const DAILY_STT_LIMIT = Number(process.env.DAILY_STT_LIMIT) || 1500
 
-// Whisper's prompt conditions spelling and script: Roman-script Hinglish here
-// nudges Hindi speech toward the script the chat uses. It's small talk, not a
-// command, so it can't be mistaken for a request if Whisper echoes it on noise.
-const STYLE_PROMPT = "Namaste, main Vaani hoon. Aap kaise hain? Haan ji, main bilkul theek hoon, aapka din kaisa chal raha hai?"
 
 export async function POST(req: Request) {
   if (isCrossSite(req)) return jsonError(403, "Cross-site request blocked.")
@@ -58,21 +54,9 @@ export async function POST(req: Request) {
   if (!perSession.ok || !global.ok) return jsonError(429, "Voice has hit today's free limit. You can still type!")
 
   try {
-    const result = await transcribe({
-      model: getTranscriptionModel(),
-      audio: bytes,
-      // A chosen language tells Whisper what to expect; the Hinglish style prompt only helps Hindi/auto.
-      providerOptions: {
-        groq: {
-          temperature: 0,
-          ...(language.whisper && { language: language.whisper }),
-          ...((language.code === "auto" || language.code === "hi") && { prompt: STYLE_PROMPT }),
-        },
-      },
-      maxRetries: 1,
-    })
-    const text = cleanTranscript(result.text)
-    return Response.json({ text: echoesPrompt(text, STYLE_PROMPT) ? "" : text, language: result.language ?? null })
+    const result = await transcribeSpeech(groqWhisper(process.env.GROQ_API_KEY, TRANSCRIPTION_MODEL_ID), bytes, { hint: language.whisper })
+    if (result.dropped || result.retried) console.info(`[vaani] stt: ${result.dropped ?? "kept"}${result.retried ? " after a language retry" : ""}`)
+    return Response.json({ text: result.text, language: result.language })
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     console.error("[vaani] transcription failed:", message)

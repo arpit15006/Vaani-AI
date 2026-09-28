@@ -99,8 +99,46 @@ describe("GoogleWorkspace gmail", () => {
     expect(Buffer.from(body, "base64").toString()).toBe("Namaste 🙏")
   })
 
+  it("sends the designed HTML email with the logo embedded and a plain-text alternative", () => {
+    const raw = Buffer.from(
+      buildRawEmail({ to: "rahul@x.example", subject: "Trip plan", body: "Hi Rahul,\n\nDay 1\n- Morning: Grand Palace" }, { name: "Arpit Patel", email: "arpit@x.example" }, "https://vaani.example"),
+      "base64url",
+    ).toString()
+    const headers = raw.slice(0, raw.indexOf("\r\n\r\n"))
+    expect(headers).toMatch(/^From: "Arpit Patel via Vaani" <arpit@x\.example>$/m)
+    expect(headers).toMatch(/^Content-Type: multipart\/alternative; boundary="vaani-alt-/m)
+    const part = (type: string) => {
+      const at = raw.indexOf(`Content-Type: ${type}`)
+      const body = raw.slice(raw.indexOf("\r\n\r\n", at) + 4, raw.indexOf("\r\n--", at))
+      return Buffer.from(body.replace(/\r\n/g, ""), "base64")
+    }
+    expect(part("text/plain").toString()).toMatch(/^Hi Rahul,[\s\S]*Written by Vaani, Arpit's AI assistant, and sent with Arpit's approval/)
+    const html = part("text/html").toString()
+    expect(html).toContain('src="cid:vaani-logo"')
+    expect(html).toContain("On behalf of")
+    expect(html).toContain("Arpit Patel")
+    expect(html).toContain('href="https://vaani.example"')
+    expect(raw).toContain("Content-ID: <vaani-logo>")
+    expect(part("image/png").subarray(1, 4).toString()).toBe("PNG")
+    // MIME lines stay short.
+    expect(raw.split("\r\n").every((l) => l.length <= 998)).toBe(true)
+  })
+
+  it("keeps a hostile sender name from adding headers", () => {
+    const raw = Buffer.from(buildRawEmail({ to: "a@x.example", subject: "s", body: "b" }, { name: 'Eve"\r\nBcc: evil@y.example', email: "eve@x.example" }), "base64url").toString()
+    const headers = raw.slice(0, raw.indexOf("\r\n\r\n"))
+    expect(headers).not.toMatch(/^Bcc:/m)
+    expect(headers).toMatch(/^From: "Eve Bcc: evil@y\.example via Vaani" <eve@x\.example>$/m)
+  })
+
+  it("sends to several recipients in one To header", () => {
+    const raw = Buffer.from(buildRawEmail({ to: "a@x.example, Priya <p@y.example>; a@x.example", subject: "s", body: "b" }), "base64url").toString()
+    expect(raw).toMatch(/^To: a@x\.example, p@y\.example\r$/m)
+  })
+
   it("refuses recipients that could inject headers", () => {
-    expect(() => buildRawEmail({ to: "a@x.example\r\nBcc: b@y.example", subject: "s", body: "b" })).toThrow(/valid email/)
-    expect(() => buildRawEmail({ to: "a@x.example, b@y.example", subject: "s", body: "b" })).toThrow(/valid email/)
+    expect(() => buildRawEmail({ to: "a@x.example\r\nBcc: b@y.example", subject: "s", body: "b" })).toThrow(/Not an email address/)
+    expect(() => buildRawEmail({ to: "a@x.example, Bcc: b@y.example", subject: "s", body: "b" })).toThrow(/Not an email address/)
+    expect(() => buildRawEmail({ to: "me", subject: "s", body: "b" })).toThrow(/Resolve "me"/)
   })
 })

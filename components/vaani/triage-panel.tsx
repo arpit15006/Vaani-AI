@@ -60,12 +60,12 @@ export function TriagePanel({ state, onDone }: { state: ReturnType<typeof useTri
 
   return (
     <div className="space-y-2">
-      <Button size="sm" variant="outline" onClick={() => void run()} disabled={busy}>
+      <Button size="sm" variant="outline" className="rounded-full" onClick={() => void run()} disabled={busy}>
         {busy ? <Loader2 className="animate-spin" /> : <Sparkles />} {busy ? "Reading your inbox…" : "Triage my inbox"}
       </Button>
       {error && <p className="text-xs text-destructive">{error}</p>}
       {data?.triage.map((t) => (
-        <div key={t.emailId} data-triage={t.category} className="space-y-0.5 rounded-lg border px-3 py-2 text-sm">
+        <div key={t.emailId} data-triage={t.category} className="space-y-0.5 rounded-2xl border border-border/60 bg-background/70 px-3.5 py-3 text-sm">
           <div className="flex items-center gap-2">
             <CategoryChip category={t.category} />
             <p className="truncate font-medium">{t.subject}</p>
@@ -75,7 +75,7 @@ export function TriagePanel({ state, onDone }: { state: ReturnType<typeof useTri
         </div>
       ))}
       {data?.briefs.map((b) => (
-        <div key={b.id} className="space-y-1 rounded-lg border px-3 py-2 text-sm">
+        <div key={b.id} className="space-y-1 rounded-2xl border border-border/60 bg-background/70 px-3.5 py-3 text-sm">
           <p className="flex items-center gap-1.5 font-medium">
             <CalendarClock className="size-3.5 text-muted-foreground" />
             Prep: {b.title} at {b.start.slice(11)}

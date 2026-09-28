@@ -44,6 +44,8 @@ async function run(wav, name, steps) {
   const problems = []
   try {
     const ctx = await browser.newContext({ timezoneId: "Asia/Kolkata", permissions: ["microphone"] })
+    // This suite covers the Whisper path (the live recogniser has its own suite).
+    await ctx.addInitScript(() => localStorage.setItem("vaani_voice_engine", "whisper"))
     await ctx.addInitScript(recordSpeech)
     const page = await ctx.newPage()
     page.on("pageerror", (e) => problems.push(e.message.slice(0, 160)))
@@ -54,7 +56,7 @@ async function run(wav, name, steps) {
     await page.getByRole("heading", { name: /namaste/i }).waitFor({ timeout: 20_000 })
     const started = Date.now()
     await page.getByTitle("Talk to Vaani").click()
-    await page.getByText(/Listening\. Just speak/).waitFor({ timeout: 60_000 })
+    await page.getByText(/^Listening/).first().waitFor({ timeout: 60_000 })
     check(`${name}: mic + VAD ready`, true, `${Date.now() - started}ms`)
     await steps(page)
   } catch (err) {

@@ -70,7 +70,7 @@ export function ConnectPanel() {
   return (
     <div className="space-y-3 text-sm">
       {tokens?.map((t) => (
-        <div key={t.id} className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2">
+        <div key={t.id} className="flex items-center justify-between gap-2 rounded-2xl border border-border/60 bg-background/70 px-3.5 py-3">
           <span className="flex min-w-0 items-center gap-2">
             <Plug className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="truncate font-medium">{t.name}</span>
@@ -85,7 +85,7 @@ export function ConnectPanel() {
         </div>
       ))}
       {created ? (
-        <div className="space-y-2 rounded-lg border border-emerald-500/40 bg-emerald-500/5 p-3">
+        <div className="space-y-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-3.5">
           <p className="text-xs">Token for {created.name}. Copy it now; it won&apos;t be shown again.</p>
           <CopyBlock
             label="Cursor / VS Code (mcp.json)"
@@ -104,7 +104,7 @@ export function ConnectPanel() {
             void create()
           }}
         >
-          <input aria-label="App name" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} className="min-w-0 flex-1 rounded-md border bg-background px-2 text-sm" />
+          <input aria-label="App name" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} className="min-h-9 min-w-0 flex-1 rounded-full border border-border/70 bg-background px-3 text-sm" />
           <Button size="sm" type="submit" disabled={!name.trim()}>
             Connect an app
           </Button>

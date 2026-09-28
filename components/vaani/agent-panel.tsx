@@ -1,21 +1,96 @@
 "use client"
 
-import type { ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
+import { Brain, ChevronDown, Inbox, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
 import { ConnectPanel } from "./connect-panel"
 import { MemoryPanel } from "./memory-panel"
 import { RoutinesPanel } from "./routines-panel"
 import { TriagePanel, type useTriage } from "./triage-panel"
 import { ProposalsPanel, type useProposals } from "./proposals-panel"
 import type { DemoState } from "@/lib/workspace/types"
+import { cn } from "@/lib/utils"
 
-function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+/** Whether a section is open, remembered per section in this browser only. */
+function useSectionOpen(id: string, defaultOpen: boolean) {
+  const key = `vaani_section_${id}`
+  const [open, setOpen] = useState(defaultOpen)
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(key)
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- read once after hydration
+      if (saved === "open" || saved === "closed") setOpen(saved === "open")
+    } catch {
+      // Storage blocked (private window): the section keeps its default.
+    }
+  }, [key])
+  const toggle = () =>
+    setOpen((o) => {
+      try {
+        localStorage.setItem(key, o ? "closed" : "open")
+      } catch {}
+      return !o
+    })
+  return [open, toggle] as const
+}
+
+/** A panel section whose header folds it away. */
+export function CollapsibleSection({
+  id,
+  icon: Icon,
+  title,
+  hint,
+  badge,
+  defaultOpen = true,
+  children,
+}: {
+  id: string
+  icon: LucideIcon
+  title: string
+  hint?: string
+  badge?: number
+  defaultOpen?: boolean
+  children: ReactNode
+}) {
+  const [open, toggle] = useSectionOpen(id, defaultOpen)
+  const bodyId = `section-${id}`
   return (
-    <section className="space-y-2">
-      <div className="px-1">
-        <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
-        {hint && <p className="text-[11px] text-muted-foreground/80">{hint}</p>}
+    <section>
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={open}
+        aria-controls={bodyId}
+        className="group flex w-full cursor-pointer items-start gap-2.5 rounded-xl px-1 py-1 text-left transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+      >
+        <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-brand/10 text-brand">
+          <Icon className="size-3.5" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2 text-sm font-semibold">
+            <h3>{title}</h3>
+            {!!badge && (
+              <span className="rounded-full bg-amber-500/15 px-1.5 text-[10px] font-medium text-amber-700 tabular-nums dark:text-amber-300">{badge}</span>
+            )}
+          </span>
+          {hint && <span className="block text-xs font-normal text-muted-foreground">{hint}</span>}
+        </span>
+        <ChevronDown
+          aria-hidden
+          className={cn("mt-1.5 size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-hover:text-foreground", !open && "-rotate-90")}
+        />
+      </button>
+      {/* Grid rows animate between 0fr and 1fr, so the section folds smoothly at any height. */}
+      <div
+        id={bodyId}
+        className={cn(
+          "grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none",
+          open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+        )}
+      >
+        <div inert={!open} className="-mx-1 min-h-0 overflow-hidden px-1">
+          <div className="pt-3 pb-1">{children}</div>
+        </div>
       </div>
-      {children}
     </section>
   )
 }
@@ -33,22 +108,33 @@ export function AgentPanel({
   onWorkspace?: (w: DemoState) => void
 }) {
   return (
-    <div className="space-y-6">
-      <Section title="Waiting for your OK" hint="From routines, inbox triage and connected apps. Nothing runs until you approve.">
+    <div className="space-y-5">
+      <CollapsibleSection
+        id="approvals"
+        icon={ShieldCheck}
+        title="Waiting for your OK"
+        hint="From routines, inbox triage and connected apps. Nothing runs until you approve."
+        badge={proposals.pending}
+      >
         <ProposalsPanel state={proposals} onWorkspace={onWorkspace} />
-      </Section>
-      <Section title="Inbox triage and meeting prep" hint="Runs on its own every 15 minutes once notifications are on.">
+      </CollapsibleSection>
+      <CollapsibleSection id="triage" icon={Inbox} title="Inbox triage and meeting prep" hint="Runs on its own every 15 minutes once notifications are on.">
         <TriagePanel state={triage} onDone={() => void proposals.refresh()} />
-      </Section>
-      <Section title="Routines" hint="Recurring tasks Vaani runs on its own. Ask for one in chat.">
+      </CollapsibleSection>
+      <CollapsibleSection id="routines" icon={Repeat} title="Routines" hint="Recurring tasks Vaani runs on its own. Ask for one in chat.">
         <RoutinesPanel version={memoryVersion} onRan={() => void proposals.refresh()} />
-      </Section>
-      <Section title="What Vaani knows about you">
+      </CollapsibleSection>
+      <CollapsibleSection id="memory" icon={Brain} title="What Vaani knows about you">
         <MemoryPanel version={memoryVersion} />
-      </Section>
-      <Section title="Connected apps (MCP)" hint="Use Vaani from Cursor, VS Code or any MCP client. They read on their own; changes wait for your OK here.">
+      </CollapsibleSection>
+      <CollapsibleSection
+        id="apps"
+        icon={Plug}
+        title="Connected apps (MCP)"
+        hint="Use Vaani from Cursor, VS Code or any MCP client. They read on their own; changes wait for your OK here."
+      >
         <ConnectPanel />
-      </Section>
+      </CollapsibleSection>
     </div>
   )
 }

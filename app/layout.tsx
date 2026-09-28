@@ -1,11 +1,14 @@
 import type { Metadata, Viewport } from "next"
-import { Inter } from "next/font/google"
+import { Inter, Orbitron } from "next/font/google"
 import "./globals.css"
 
 const inter = Inter({
   subsets: ["latin"],
   variable: "--font-inter",
 })
+
+// The Vaani wordmark font (headers in the app and on the site).
+const orbitron = Orbitron({ subsets: ["latin"], variable: "--font-orbitron", weight: ["800"] })
 
 export const metadata: Metadata = {
   title: "Vaani - your AI assistant for calendar and email",
@@ -23,7 +26,7 @@ const themeScript = `try{var t=localStorage.getItem("vaaniai_theme");if(t==="dar
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={inter.variable} suppressHydrationWarning>
+    <html lang="en" className={`${inter.variable} ${orbitron.variable}`} data-scroll-behavior="smooth" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>

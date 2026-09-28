@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
-import { readUIMessageStream, simulateReadableStream, type UIMessageChunk } from "ai"
+import { convertToModelMessages, readUIMessageStream, simulateReadableStream, type UIMessageChunk } from "ai"
 import { MockLanguageModelV4 } from "ai/test"
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider"
-import { claimsUnperformedAction, plannedChanges, runVaani } from "./run"
+import { claimsUnperformedAction, plannedChanges, repairToolInputs, runVaani } from "./run"
 import type { VaaniUIMessage } from "./types"
 import { DemoWorkspace, seedDemoState } from "@/lib/workspace/demo"
 import type { DemoState } from "@/lib/workspace/types"
@@ -70,7 +70,9 @@ async function turn(opts: {
   for (let r = await reader.read(); !r.done; r = await reader.read()) chunks.push(r.value as UIMessageChunk)
 
   let assistant: VaaniUIMessage | undefined
-  for await (const m of readUIMessageStream<VaaniUIMessage>({ stream: simulateReadableStream({ chunks }) })) assistant = m
+  // An approval response continues the pending assistant message rather than starting a new one.
+  const pending = opts.messages.at(-1)?.role === "assistant" ? structuredClone(opts.messages.at(-1)) : undefined
+  for await (const m of readUIMessageStream<VaaniUIMessage>({ message: pending, stream: simulateReadableStream({ chunks }) })) assistant = m
 
   const workspaceChunk = chunks.findLast((c) => c.type === "data-workspace") as { data: DemoState } | undefined
   return { assistant: assistant!, state: workspaceChunk?.data ?? opts.state, calls: calls(), chunks }
@@ -331,6 +333,39 @@ describe("honesty guard", () => {
     })
     expect(JSON.stringify(assistant.parts)).not.toMatch(/Heads-up|correction/)
   })
+
+  it("stays quiet after the user approves the change (the approved tool runs before the first step)", async () => {
+    const state = seedDemoState(TZ, NOW)
+    const ask = user("Kal 3 baje focus time block kar do")
+    const first = await turn({
+      messages: [ask],
+      state,
+      turns: [{ toolCalls: [{ name: "create_event", input: { title: "Focus time", date: "2026-09-26", startTime: "15:00", durationMinutes: 90 } }] }],
+    })
+    const second = await turn({
+      messages: [ask, respond(first.assistant, "create_event", true)],
+      state: first.state,
+      turns: [{ text: "Done, I’ve scheduled focus time tomorrow at 3 pm." }],
+    })
+    expect(second.state.events.some((e) => e.title === "Focus time")).toBe(true)
+    expect(JSON.stringify(second.assistant.parts)).not.toMatch(/Heads-up|correction/)
+  })
+
+  it("still corrects a claim after the user denied the change", async () => {
+    const state = seedDemoState(TZ, NOW)
+    const ask = user("Block focus time tomorrow at 3pm")
+    const first = await turn({
+      messages: [ask],
+      state,
+      turns: [{ toolCalls: [{ name: "create_event", input: { title: "Focus time", date: "2026-09-26", startTime: "15:00", durationMinutes: 90 } }] }],
+    })
+    const second = await turn({
+      messages: [ask, respond(first.assistant, "create_event", false)],
+      state: first.state,
+      turns: [{ text: "Done, I’ve scheduled focus time tomorrow at 3 pm." }],
+    })
+    expect(JSON.stringify(second.assistant.parts)).toMatch(/Heads-up|correction/)
+  })
 })
 
 describe("recipient check", () => {
@@ -462,5 +497,91 @@ describe("unescapeNewlines", () => {
     const { unescapeNewlines } = await import("./describe")
     expect(unescapeNewlines("Hi Rahul,\\n\\nThanks")).toBe("Hi Rahul,\n\nThanks")
     expect(unescapeNewlines("Path C:\\new\nline")).toBe("Path C:\\new\nline")
+  })
+})
+
+describe("claimsUnperformedAction with typographic apostrophes", () => {
+  it("catches “I’ve scheduled” as well as “I've scheduled”", () => {
+    const msg = (text: string) => ({ parts: [{ type: "text", text }] })
+    expect(claimsUnperformedAction(msg("Sure, I’ve scheduled a quick test email to you."))).toBe(true)
+    expect(claimsUnperformedAction(msg("Sure, I've scheduled a quick test email to you."))).toBe(true)
+  })
+})
+
+describe("repairToolInputs", () => {
+  it("replays a garbled tool call as a JSON object, so the chat isn't stuck on a provider 400", async () => {
+    const history = [
+      user("Email Priya"),
+      {
+        id: "a",
+        role: "assistant",
+        parts: [
+          { type: "tool-send_email", toolCallId: "c1", state: "output-error", input: undefined, rawInput: '{"to":"priya@acme.example","body":"x', errorText: "Invalid input" },
+          { type: "tool-list_events", toolCallId: "c2", state: "output-error", input: '{"fromDate":"2026-09-26"}', errorText: "Invalid input" },
+          { type: "text", text: "Sorry, that failed." },
+        ],
+      },
+      user("Try again"),
+    ] as unknown as VaaniUIMessage[]
+    const repaired = repairToolInputs(await convertToModelMessages(history, { ignoreIncompleteToolCalls: true }))
+    const calls = repaired.flatMap((m) => (m.role === "assistant" && typeof m.content !== "string" ? m.content.filter((p) => p.type === "tool-call") : []))
+    expect(calls.map((c) => c.input)).toEqual([{}, { fromDate: "2026-09-26" }])
+    // The failure itself is still in the history for the model to see.
+    expect(JSON.stringify(repaired)).toContain("Invalid input")
+  })
+
+  it("a follow-up turn after a garbled call still reaches the model", async () => {
+    const history = [
+      user("Email Priya"),
+      { id: "a", role: "assistant", parts: [{ type: "tool-send_email", toolCallId: "c1", state: "output-error", input: undefined, rawInput: '{"to":', errorText: "Invalid input" }] },
+      user("What's on my calendar tomorrow?"),
+    ] as unknown as VaaniUIMessage[]
+    let sent: unknown
+    const model = new MockLanguageModelV4({
+      doStream: async (options) => {
+        sent = options.prompt
+        return {
+          stream: simulateReadableStream({
+            chunks: [
+              { type: "text-start" as const, id: "t" },
+              { type: "text-delta" as const, id: "t", delta: "You have a 1:1 with Rahul." },
+              { type: "text-end" as const, id: "t" },
+              { type: "finish" as const, finishReason: { unified: "stop" as const, raw: undefined }, usage },
+            ],
+          }),
+        }
+      },
+    })
+    const stream = await runVaani({ messages: history, workspace: new DemoWorkspace(seedDemoState(TZ, NOW), TZ), timeZone: TZ, model, modelId: "mock" })
+    const reader = stream.getReader()
+    while (!(await reader.read()).done) {}
+    const call = JSON.stringify(sent).match(/"type":"tool-call"[^}]*"input":(\{[^}]*\}|"[^"]*")/)
+    expect(call?.[1]).toBe("{}")
+  })
+})
+
+describe("several recipients", () => {
+  it("one email to two people: both addresses on the approval card and in Sent", async () => {
+    const state = seedDemoState(TZ, NOW)
+    const ask = user("Email the plan to priya@acme.example and rahul@mentors.example")
+    const first = await turn({
+      messages: [ask],
+      state,
+      turns: [{ toolCalls: [{ name: "send_email", input: { to: "priya@acme.example, rahul@mentors.example", subject: "Plan", body: "Hi both" } }] }],
+    })
+    expect(toolPart(first.assistant, "send_email")?.state).toBe("approval-requested")
+    const second = await turn({ messages: [ask, respond(first.assistant, "send_email", true)], state: first.state, turns: [{ text: "Sent to both." }] })
+    expect(second.state.sent.at(-1)?.to).toBe("priya@acme.example, rahul@mentors.example")
+  })
+
+  it("a name instead of an address goes back to the model, never to an approval card", async () => {
+    const { assistant } = await turn({
+      messages: [user("Email Utkarsh the plan")],
+      state: seedDemoState(TZ, NOW),
+      turns: [{ toolCalls: [{ name: "send_email", input: { to: "Utkarsh", subject: "Plan", body: "Hi" } }] }, { text: "What's Utkarsh's email address?" }],
+    })
+    const part = assistant.parts.find((p) => "toolName" in p && p.toolName === "send_email") as { state: string; errorText?: string } | undefined
+    expect(part?.state).toBe("output-error")
+    expect(part?.errorText).toMatch(/Not an email address/)
   })
 })

@@ -56,7 +56,7 @@ export function PlanChecklist({ part, message }: { part: ToolPart; message: Vaan
   if (!plan?.steps?.length) return null
   const states = stepStates(message, plan.steps)
   return (
-    <div className="w-full max-w-md space-y-2 rounded-xl border p-3 text-sm" data-testid="plan">
+    <div className="w-full max-w-md space-y-2 rounded-2xl border border-border/60 bg-background/70 p-4 text-sm" data-testid="plan">
       <p className="flex items-center gap-2 font-medium">
         <ListChecks className="size-4 text-muted-foreground" />
         {plan.goal}
@@ -98,7 +98,7 @@ export function ChangesCard({
   const results = part.state === "output-available" ? ((part.output as { results?: ChangeResult[] })?.results ?? []) : null
   const pending = part.state === "approval-requested" && part.approval && onRespond
   return (
-    <div className={cn("w-full space-y-3 rounded-xl border p-4", pending && "border-amber-500/40 bg-amber-500/5")} data-testid={pending ? "batch-approval" : "batch-result"}>
+    <div className={cn("w-full max-w-xl space-y-3 rounded-2xl border border-border/60 bg-background/70 p-4", pending && "border-amber-500/30 bg-linear-to-b from-amber-500/10 to-amber-500/[0.02] shadow-sm")} data-testid={pending ? "batch-approval" : "batch-result"}>
       <p className="flex items-center gap-2 text-sm font-medium">
         <ShieldCheck className="size-4 text-amber-600 dark:text-amber-400" />
         {pending ? `Vaani wants to make ${changes.length} changes` : `${changes.length} changes`}
@@ -125,10 +125,10 @@ export function ChangesCard({
       {pending && part.approval?.requestReason && <p className="text-xs text-amber-800 dark:text-amber-300">{part.approval.requestReason}</p>}
       {pending && (
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => onRespond(part.approval!.id, true)}>
+          <Button size="sm" className="rounded-full px-4" onClick={() => onRespond(part.approval!.id, true)}>
             <Check /> Approve all
           </Button>
-          <Button size="sm" variant="outline" onClick={() => onRespond(part.approval!.id, false)}>
+          <Button size="sm" variant="outline" className="rounded-full px-4" onClick={() => onRespond(part.approval!.id, false)}>
             <X /> Reject all
           </Button>
         </div>
@@ -168,7 +168,7 @@ export function BatchApproval({
   const [checked, setChecked] = useState<Record<string, boolean>>(() => Object.fromEntries(parts.map((p) => [p.approval!.id, true])))
   const selected = parts.filter((p) => checked[p.approval!.id]).length
   return (
-    <div className="w-full space-y-3 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4" data-testid="batch-approval">
+    <div className="w-full max-w-xl space-y-3 rounded-2xl border border-amber-500/30 bg-linear-to-b from-amber-500/10 to-amber-500/[0.02] p-4 shadow-sm" data-testid="batch-approval">
       <p className="flex items-center gap-2 text-sm font-medium">
         <ShieldCheck className="size-4 text-amber-600 dark:text-amber-400" />
         Vaani wants to make {parts.length} changes
@@ -194,10 +194,10 @@ export function BatchApproval({
         })}
       </ul>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" disabled={selected === 0} onClick={() => onSubmit(parts.map((p) => ({ approvalId: p.approval!.id, approved: !!checked[p.approval!.id] })))}>
+        <Button size="sm" className="rounded-full px-4" disabled={selected === 0} onClick={() => onSubmit(parts.map((p) => ({ approvalId: p.approval!.id, approved: !!checked[p.approval!.id] })))}>
           <Check /> Approve {selected === parts.length ? "all" : `${selected} selected`}
         </Button>
-        <Button size="sm" variant="outline" onClick={() => onSubmit(parts.map((p) => ({ approvalId: p.approval!.id, approved: false })))}>
+        <Button size="sm" variant="outline" className="rounded-full px-4" onClick={() => onSubmit(parts.map((p) => ({ approvalId: p.approval!.id, approved: false })))}>
           <X /> Reject all
         </Button>
       </div>

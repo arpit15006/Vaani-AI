@@ -1,0 +1,36 @@
+---
+slug: 'every-write-needs-your-ok'
+title: 'Every Write Needs Your OK: Human-in-the-Loop by Design'
+description: 'Signed approvals, proposals for background agents and MCP clients, undo and a delayed send: how Vaani can act for you without ever acting without you.'
+publishedAt: '2026-09-26'
+author:
+  name: 'Arpit Kumar Patel'
+  picture: '/site/avatar.png'
+  designation: 'Builder, Vaani'
+image: '/site/notes/approvals.png'
+featured: true
+keywords: ['Human in the Loop', 'AI Agents', 'Tool Approvals', 'MCP', 'Security']
+readTime: '6 min'
+---
+
+Reading is automatic. Anything that changes your world (an email, a calendar change, a routine) stops for a decision from you. That single rule shapes the whole architecture.
+
+## Signed approvals in the chat
+
+When the model calls a write tool, the turn pauses on an approval card. The approval is HMAC-signed and bound to the tool, the call id and the exact input, so a client can’t forge one or edit the email after you approved it. Approved emails still wait 10 seconds with a Cancel button, and every calendar change can be undone.
+
+## One card for a whole plan
+
+“Block Monday 7 to 9 and email Rahul about it” used to produce two separate cards. Asking the model nicely to batch them didn’t work reliably, so it’s enforced in code: once a plan has two or more changes, the single-change tools are switched off and the model must put everything in one `propose_changes` call. Each change is checked against its own tool’s schema first, and unknown fields are rejected, not silently dropped (an `end` field once quietly turned a 2-hour block into the 60-minute default).
+
+## When nobody is watching: proposals
+
+Routines, inbox triage and MCP clients (Cursor, VS Code) run without you in the loop. For them, a write becomes a **proposal** stored in MongoDB. You approve it in the Agent tab, or straight from a push notification, and only then does it run, through the same tool code, with the same undo. Nothing is approved by default, and unanswered proposals expire.
+
+## Safer by construction
+
+- Inbox triage calls the model with **no tools at all**, so an injected email has nothing to act with.
+- Draft replies are addressed by code to the original sender, never by the model.
+- MCP tokens are stored only as hashes and can only propose, never act.
+
+The result is an agent that can do real work for you, and a system where the worst a confused model can do is ask.

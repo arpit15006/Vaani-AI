@@ -86,10 +86,15 @@ const words = (s: string) =>
  */
 export function isEcho(transcript: string, recentlySpoken: string): boolean {
   const heard = words(transcript)
-  if (heard.length === 0) return false
-  const spoken = new Set(words(recentlySpoken))
-  const overlap = heard.filter((w) => spoken.has(w)).length
-  return overlap / heard.length >= 0.6
+  // One or two words ("haan", "no", "wait") are never treated as echo: they're
+  // usually the user answering the question Vaani just asked.
+  if (heard.length < 3) return false
+  // Echo repeats whole phrases; a new sentence only shares scattered words. Comparing
+  // word pairs keeps Hinglish function words (kal, ke, saath, do) from causing false echoes.
+  const pairs = (w: string[]) => w.slice(1).map((x, i) => `${w[i]} ${x}`)
+  const spoken = new Set(pairs(words(recentlySpoken)))
+  const heardPairs = pairs(heard)
+  return heardPairs.filter((p) => spoken.has(p)).length / heardPairs.length >= 0.6
 }
 
 /** The spoken question for an approval card, in the user's language, so voice users don't have to look. */

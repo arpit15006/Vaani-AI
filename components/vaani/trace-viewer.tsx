@@ -29,7 +29,7 @@ export function TraceViewer({ message }: { message: VaaniUIMessage }) {
   const totalOut = trace.steps.reduce((s, x) => s + (x.outputTokens ?? 0), 0)
 
   return (
-    <div className="w-full space-y-3 rounded-xl border bg-background p-3 text-xs" data-testid="trace">
+    <div className="w-full space-y-3 rounded-2xl border border-border/60 bg-background/80 p-4 text-xs backdrop-blur" data-testid="trace">
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
         <span>{trace.steps.length} model call{trace.steps.length === 1 ? "" : "s"}</span>
         <span>
@@ -75,7 +75,7 @@ export function TraceViewer({ message }: { message: VaaniUIMessage }) {
               const part = toolParts.get(id)
               const name = part ? getToolName(part) : "tool"
               return (
-                <details key={id} className="ml-5 rounded-lg border px-2 py-1.5">
+                <details key={id} className="ml-5 rounded-xl border border-border/60 bg-muted/30 px-2.5 py-1.5">
                   <summary className="flex cursor-pointer list-none items-center gap-1.5">
                     <ChevronRight className="size-3 transition-transform [details[open]_&]:rotate-90" />
                     <Wrench className="size-3 text-muted-foreground" />

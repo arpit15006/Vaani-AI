@@ -43,10 +43,10 @@ export function MemoryPanel({ version }: { version: number }) {
     await fetch(`/api/memories/${id}`, { method: "DELETE" })
   }
 
-  if (memories === null) return <p className="px-1 text-sm text-muted-foreground">Loading…</p>
+  if (memories === null) return <p className="rounded-2xl border border-dashed border-border/80 px-4 py-4 text-center text-xs leading-relaxed text-muted-foreground">Loading…</p>
   if (memories.length === 0) {
     return (
-      <p className="px-1 text-sm text-muted-foreground">
+      <p className="rounded-2xl border border-dashed border-border/80 px-4 py-4 text-center text-xs leading-relaxed text-muted-foreground">
         Nothing yet. Try &ldquo;Remember that I don&apos;t take meetings before 10&rdquo;. Everything Vaani remembers shows up here, and you can edit or delete it.
       </p>
     )
@@ -54,7 +54,7 @@ export function MemoryPanel({ version }: { version: number }) {
   return (
     <ul className="space-y-1.5">
       {memories.map((m) => (
-        <li key={m.id} className="group flex items-start gap-2 rounded-lg border px-3 py-2 text-sm">
+        <li key={m.id} className="group flex items-start gap-2 rounded-2xl border border-border/60 bg-background/70 px-3.5 py-3 text-sm">
           <Brain className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
           {editing?.id === m.id ? (
             <form

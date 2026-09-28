@@ -72,12 +72,13 @@ export async function getAction(db: Db, sessionId: string, id: string): Promise<
   return collections(db).actions.findOne({ _id: id, sessionId })
 }
 
+/** Status and, for a failed send, why it failed. */
+export async function actionOutcomes(db: Db, sessionId: string, ids: string[]): Promise<Record<string, { status: ActionStatus; error?: string }>> {
+  const docs = await collections(db).actions.find({ sessionId, _id: { $in: ids.slice(0, 100) } }, { projection: { status: 1, error: 1 } }).toArray()
+  return Object.fromEntries(docs.map((d) => [d._id, { status: d.status, ...(d.error && { error: d.error }) }]))
+}
+
 export async function actionStatuses(db: Db, sessionId: string, ids: string[]): Promise<Record<string, ActionStatus>> {
   const docs = await collections(db).actions.find({ sessionId, _id: { $in: ids.slice(0, 100) } }, { projection: { status: 1 } }).toArray()
   return Object.fromEntries(docs.map((d) => [d._id, d.status]))
-}
-
-/** Undone/cancelled actions from the last few minutes, so the model knows its history changed. */
-export async function recentReversals(db: Db, sessionId: string, since: Date): Promise<ActionDoc[]> {
-  return collections(db).actions.find({ sessionId, status: { $in: ["undone", "cancelled"] }, updatedAt: { $gte: since } }).limit(5).toArray()
 }

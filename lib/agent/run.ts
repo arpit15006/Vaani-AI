@@ -21,6 +21,7 @@ import type { VaaniMetadata, VaaniTrace, VaaniUIMessage } from "./types"
 import { WorkspaceError, type DemoState, type Workspace } from "@/lib/workspace/types"
 import { findConflicts } from "@/lib/scheduling"
 import { isHinglish } from "@/lib/voice/speech"
+import { splitRecipients } from "@/lib/email/recipients"
 import { addMinutes, minutesBetween } from "@/lib/time"
 
 /** Demo workspaces can snapshot their state for the client; real accounts can't. */
@@ -68,9 +69,11 @@ const memoryApproval = (_input: unknown, { messages }: { messages: ModelMessage[
  * "guesses" addresses like rahul@example.com.
  */
 export function unverifiedRecipient(to: string, messages: ModelMessage[], ownerEmail: string): boolean {
-  const addr = to.trim().toLowerCase()
-  if (["me", "myself", ownerEmail.toLowerCase()].includes(addr)) return false
-  return !JSON.stringify(messages).toLowerCase().includes(addr)
+  const seen = JSON.stringify(messages).toLowerCase()
+  return splitRecipients(to).valid.some((a) => {
+    const addr = a.toLowerCase()
+    return addr !== "me" && addr !== ownerEmail.toLowerCase() && !seen.includes(addr)
+  })
 }
 
 async function clashApproval(workspace: Workspace, start: string, durationMinutes: number, excludeId?: string) {
@@ -114,10 +117,43 @@ const ACTION_CLAIM = /\b(i'?ve|i have|done|successfully)\b.{0,40}\b(deleted|remo
  * "I've deleted it" but no write tool ran (or was proposed) this turn.
  */
 export function claimsUnperformedAction(message: { parts: { type: string; text?: string; state?: string }[] }): boolean {
-  const text = message.parts.filter((p) => p.type === "text").map((p) => p.text ?? "").join(" ")
+  // Models often write typographic apostrophes ("I’ve"); normalise before matching.
+  const text = message.parts
+    .filter((p) => p.type === "text")
+    .map((p) => p.text ?? "")
+    .join(" ")
+    .replace(/[\u2018\u2019\u02BC]/g, "'")
   if (!ACTION_CLAIM.test(text) && !MEMORY_CLAIM.test(text)) return false
   const wrote = message.parts.some((p) => p.type.startsWith("tool-") && WRITE_TOOLS.has(p.type.slice(5)))
   return !wrote
+}
+
+/**
+ * A tool call the model garbled is saved with its raw text as the input, and
+ * replaying that string makes providers reject the whole request ("Failed to
+ * parse tool call arguments as JSON"), so every later turn in the chat failed.
+ * Replay it as a JSON object instead; its error result still tells the model
+ * the call failed.
+ */
+export function repairToolInputs(messages: ModelMessage[]): ModelMessage[] {
+  const isObject = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v)
+  return messages.map((m) => {
+    if (m.role !== "assistant" || typeof m.content === "string" || !m.content.some((p) => p.type === "tool-call" && !isObject(p.input))) return m
+    return {
+      ...m,
+      content: m.content.map((p) => {
+        if (p.type !== "tool-call" || isObject(p.input)) return p
+        let input: unknown = {}
+        try {
+          const parsed: unknown = typeof p.input === "string" ? JSON.parse(p.input) : undefined
+          if (isObject(parsed)) input = parsed
+        } catch {
+          // Not JSON at all: an empty object keeps the call's shape valid.
+        }
+        return { ...p, input }
+      }),
+    }
+  })
 }
 
 export interface RunEnd {
@@ -139,6 +175,15 @@ function publicError(error: unknown): string {
   if (message === RATE_LIMITED || message === GENERIC || message === TOO_LARGE) return message
   // Workspace errors are written for people ("No event with id ..."), and the model needs them to recover.
   if (error instanceof WorkspaceError) return message
+  // Bad tool input ("Not an email address: ...") only describes what the model wrote; it needs the reason to fix it.
+  // Matched on the text: the outer stream re-raises it as a string.
+  if (/^Invalid \w+ input: /.test(message)) return message
+  const invalid = /Invalid input for tool (\w+)/.exec(message)
+  if (invalid) {
+    const issues = message.slice(message.indexOf("Error message:") + 1 || message.length)
+    const reasons = [...issues.matchAll(/"message":\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => JSON.parse(`"${m[1]}"`) as string)
+    return `Invalid ${invalid[1]} input: ${reasons.join("; ") || "check the arguments"}`
+  }
   console.error("[vaani] agent error:", message)
   if (/request too large|413/i.test(message)) return TOO_LARGE
   return /rate.?limit|429|quota|tokens per minute/i.test(message) ? RATE_LIMITED : GENERIC
@@ -173,7 +218,7 @@ export async function runVaani(opts: {
 
   // Keep free-tier token usage bounded: recent history only, no old reasoning or tool chatter.
   const modelMessages = pruneMessages({
-    messages: await convertToModelMessages(fitHistory(opts.messages.slice(-HISTORY_MESSAGES)), { tools, ignoreIncompleteToolCalls: true }),
+    messages: repairToolInputs(await convertToModelMessages(fitHistory(opts.messages.slice(-HISTORY_MESSAGES)), { tools, ignoreIncompleteToolCalls: true })),
     reasoning: "all",
     toolCalls: "before-last-8-messages",
     emptyMessages: "remove",
@@ -359,7 +404,12 @@ export async function runVaani(opts: {
         // Honesty guard: a reply claiming a change that no write tool made gets a
         // visible correction, so a hallucinated "done" never stands.
         const lastText = steps.at(-1)?.text ?? ""
-        const wrote = steps.some((st) => st.toolCalls.some((c) => WRITE_TOOLS.has(c.toolName)))
+        // A write the user just approved runs before the first step, so it never shows up in `steps`.
+        const pending = opts.messages.at(-1)
+        const approvedWrite =
+          pending?.role === "assistant" &&
+          pending.parts.some((p) => isToolUIPart(p) && WRITE_TOOLS.has(getToolName(p)) && "approval" in p && p.approval?.approved === true)
+        const wrote = approvedWrite || steps.some((st) => st.toolCalls.some((c) => WRITE_TOOLS.has(c.toolName)))
         if (!wrote && claimsUnperformedAction({ parts: [{ type: "text", text: lastText }] })) {
           const lastUser = [...opts.messages].reverse().find((m) => m.role === "user")
           const hinglish = isHinglish((lastUser?.parts ?? []).map((p) => (p.type === "text" ? p.text : "")).join(" "))

@@ -13,7 +13,7 @@ import { recordRun } from "@/lib/db/runs"
 import { saveWorkspace, touchSession } from "@/lib/db/sessions"
 import { clientIp, isCrossSite, jsonError, readSessionId, safeTimeZone } from "@/lib/server/http"
 import { googleConfigured } from "@/lib/google/oauth"
-import { agentContext, contextNotes } from "@/lib/server/agent-context"
+import { agentContext, annotateReversals, contextNotes } from "@/lib/server/agent-context"
 import { drainScheduledEmails } from "@/lib/server/actions"
 import { after } from "next/server"
 import { modeOf } from "@/lib/server/session-payload"
@@ -82,7 +82,6 @@ export async function POST(req: Request) {
   const { workspace, deps: toolDeps } = ctx
   // After the response: send any email whose undo window has passed. Idempotent with the client's commit.
   after(() => drainScheduledEmails(db, sessionId).catch((err) => console.error("[vaani] scheduled send failed:", err?.message)))
-  const notes = await contextNotes(db, session, body.language)
   const tools = createTools(workspace, toolDeps)
 
   let messages: VaaniUIMessage[]
@@ -100,6 +99,9 @@ export async function POST(req: Request) {
 
   // Zero-token router: simple look-ups go to the small model, everything else to the big one.
   const route = routerEnabled() ? routeTurn(messages) : undefined
+  const notes = await contextNotes(db, session, body.language)
+  // Undone changes, cancelled emails and failed sends are marked in the history itself.
+  messages = await annotateReversals(db, sessionId, messages)
   let model
   try {
     model = getModel({ privateData: Boolean(google), route: route?.route })

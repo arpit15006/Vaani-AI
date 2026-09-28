@@ -9,6 +9,7 @@ import { compactEmailBody } from "./budget"
 import { gatherPrep } from "./prep"
 import { DAYS, describeSchedule, type Schedule } from "@/lib/routines"
 import { APPROVAL_REQUIRED, unescapeNewlines } from "./describe"
+import { recipientProblem, splitRecipients } from "@/lib/email/recipients"
 
 export interface ToolDeps {
   /** Injected so the route can apply the Tavily budget and tests can fake it. */
@@ -59,7 +60,16 @@ const updateEventInput = z.object({
 })
 const deleteEventInput = z.object({ eventId: z.string() })
 const sendEmailInput = z.object({
-  to: z.string().min(1).max(200),
+  // Checked here, so a bad address goes back to the model to fix, never to an approval card.
+  to: z
+    .string()
+    .min(1)
+    .max(600)
+    .describe('One address, or several separated by commas; "me" for the user')
+    .superRefine((to, ctx) => {
+      const problem = recipientProblem(to)
+      if (problem) ctx.addIssue({ code: "custom", message: problem })
+    }),
   subject: z.string().min(1).max(300),
   body: z.string().min(1).max(5000),
 })
@@ -238,7 +248,8 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
       description: 'Send an email; to="me" emails the user (user approves first).',
       inputSchema: sendEmailInput,
       execute: async ({ to, subject, body }) => {
-        const recipient = ["me", "myself"].includes(to.trim().toLowerCase()) ? workspace.owner().email : to
+        const owner = workspace.owner().email
+        const recipient = [...new Set(splitRecipients(to).valid.map((a) => (a === "me" ? owner : a)))].join(", ")
         if (deps.scheduleEmail) {
           const { actionId, sendAt } = await deps.scheduleEmail({ to: recipient, subject, body })
           return { scheduled: { actionId, to: recipient, subject, sendAt: sendAt.toISOString(), undoSeconds: Math.round((sendAt.getTime() - Date.now()) / 1000) } }

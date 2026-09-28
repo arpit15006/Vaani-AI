@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // The downloaded landing-page template (its pages are ported into app/(site)).
+    "shadcn-nextjs-matter-landing-page-2.0.0/**",
   ]),
 ]);
 

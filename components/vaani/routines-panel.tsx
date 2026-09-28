@@ -57,19 +57,19 @@ export function RoutinesPanel({ version, onRan }: { version: number; onRan?: () 
     await fetch(`/api/routines/${id}`, { method: "DELETE" })
   }
 
-  if (routines === null) return <p className="px-1 text-sm text-muted-foreground">Loading…</p>
+  if (routines === null) return <p className="rounded-2xl border border-dashed border-border/80 px-4 py-4 text-center text-xs leading-relaxed text-muted-foreground">Loading…</p>
   if (routines.length === 0) {
     return (
-      <p className="px-1 text-sm text-muted-foreground">
+      <p className="rounded-2xl border border-dashed border-border/80 px-4 py-4 text-center text-xs leading-relaxed text-muted-foreground">
         None yet. Try &ldquo;Every Friday at 5 pm, summarise my week and email it to me&rdquo; or &ldquo;Har subah 8 baje weather batao&rdquo;.
       </p>
     )
   }
   return (
     <div className="space-y-2">
-      {error && <p className="rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-xs text-destructive">{error}</p>}
+      {error && <p className="rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-xs text-destructive">{error}</p>}
       {routines.map((r) => (
-        <div key={r.id} data-routine={r.id} className={cn("space-y-1.5 rounded-lg border p-3 text-sm", !r.enabled && "opacity-60")}>
+        <div key={r.id} data-routine={r.id} className={cn("space-y-2 rounded-2xl border border-border/60 bg-background/70 p-4 text-sm", !r.enabled && "opacity-60")}>
           <div className="flex items-start justify-between gap-2">
             <p className="flex items-center gap-1.5 font-medium">
               <Repeat className="size-3.5 text-muted-foreground" />

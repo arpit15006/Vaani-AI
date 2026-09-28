@@ -1,6 +1,8 @@
 import type { Db } from "mongodb"
+import { isToolUIPart } from "ai"
 import type { ToolDeps } from "@/lib/agent/tools"
-import { recentReversals, recordAction, scheduleEmail } from "@/lib/db/actions"
+import type { VaaniUIMessage } from "@/lib/agent/types"
+import { actionOutcomes, recordAction, scheduleEmail } from "@/lib/db/actions"
 import { addMemory, deleteMemory, listMemories, memoryNote, memoryOwner } from "@/lib/db/memories"
 import { createRoutine, deleteRoutine, listRoutines } from "@/lib/db/routines"
 import { hitLimit } from "@/lib/db/rate-limit"
@@ -80,26 +82,54 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
 
 export type AgentContext = ReturnType<typeof agentContext>
 
-/** Per-request facts for the model: memories, preferred language, and recent undos. */
+/** Per-request facts for the model: memories and the preferred language. */
 export async function contextNotes(db: Db, session: SessionDoc, language?: LangCode): Promise<string[]> {
-  const [reversals, memories] = await Promise.all([
-    recentReversals(db, session._id, new Date(Date.now() - 30 * MINUTE)),
-    listMemories(db, memoryOwner(session).owner),
-  ])
+  const memories = await listMemories(db, memoryOwner(session).owner)
   const lang = language && language !== "auto" ? LANGS[language] : null
   return [
     memoryNote(memories),
     lang
       ? `Preferred language: ${lang.label}. Reply in ${lang.label}${lang.code === "hi" ? " (Roman-script Hinglish if they write in Roman script)" : lang.code === "en" ? "" : ` using its own script`} unless the user writes in another language.`
       : "",
-  ]
-    .filter(Boolean)
-    .concat(
-      reversals.map((a) =>
-        // Phrased as finished history: weaker models read "undid create event" as a request to delete it.
-        a.tool === "send_email"
-          ? `Already handled: the user cancelled the email "${a.email?.subject}", so it was not sent. No action needed.`
-          : `Already handled: the user pressed Undo on the earlier ${a.tool.replace("_", " ")} for "${(a.after ?? a.before)?.title}", and it is already reversed. No action needed; don't change it again unless asked.`,
-      ),
-    )
+  ].filter(Boolean)
+}
+
+type Outcome = { actionId?: string; scheduled?: { actionId: string }; userReversed?: string; deliveryFailed?: string }
+
+/**
+ * Makes the history tell the truth about what happened after a tool ran: a
+ * change the user later reversed gets a `userReversed` note, and an email that
+ * failed to send (sending happens after the turn) gets `deliveryFailed`. The
+ * model reads it where it belongs, in the history, instead of as an extra
+ * instruction next to the new message (which made it answer the old
+ * cancellation instead of the new request).
+ */
+export async function annotateReversals(db: Db, sessionId: string, messages: VaaniUIMessage[]): Promise<VaaniUIMessage[]> {
+  const ids = new Set<string>()
+  for (const m of messages)
+    for (const p of m.parts) {
+      if (!isToolUIPart(p) || p.state !== "output-available") continue
+      const o = p.output as Outcome
+      const id = o?.actionId ?? o?.scheduled?.actionId
+      if (id && !o.userReversed && !o.deliveryFailed) ids.add(id)
+    }
+  if (ids.size === 0) return messages
+  const outcomes = await actionOutcomes(db, sessionId, [...ids])
+  const notes = new Map<string, Partial<Outcome>>()
+  for (const [id, { status, error }] of Object.entries(outcomes)) {
+    if (status === "cancelled") notes.set(id, { userReversed: "The user cancelled this email before it was sent." })
+    else if (status === "undone") notes.set(id, { userReversed: "The user undid this change; it is reversed." })
+    // Sending happens after the turn, so without this the model believes a failed email went out.
+    else if (status === "failed") notes.set(id, { deliveryFailed: `This email was NOT sent: ${error ?? "sending failed"}.` })
+  }
+  if (notes.size === 0) return messages
+  return messages.map((m) => ({
+    ...m,
+    parts: m.parts.map((p) => {
+      if (!isToolUIPart(p) || p.state !== "output-available") return p
+      const o = p.output as Outcome
+      const id = o?.actionId ?? o?.scheduled?.actionId
+      return id && notes.has(id) ? ({ ...p, output: { ...(p.output as object), ...notes.get(id) } } as typeof p) : p
+    }),
+  }))
 }

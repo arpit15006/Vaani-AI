@@ -39,6 +39,8 @@
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -46,6 +48,17 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
+  /* Marketing site (app/(site)): vertical/horizontal marquees */
+  --animate-marquee-horizontal: marquee-horizontal var(--marquee-duration) infinite linear;
+  --animate-marquee-vertical: marquee-vertical var(--marquee-duration) infinite linear;
+  @keyframes marquee-horizontal {
+    from { transform: translateX(0); }
+    to { transform: translateX(calc(-100% - var(--marquee-gap))); }
+  }
+  @keyframes marquee-vertical {
+    from { transform: translateY(0); }
+    to { transform: translateY(calc(-100% - var(--marquee-gap))); }
+  }
 }
 
 /* ===== LIGHT MODE (default) ===== */
@@ -82,6 +95,9 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+  /* Vaani's accent: monochrome, like the landing page (same as --primary) */
+  --brand: oklch(0.205 0 0);
+  --brand-foreground: oklch(0.985 0 0);
 }
 
 /* ===== DARK MODE ===== */
@@ -117,6 +133,8 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 5%);
   --sidebar-ring: oklch(0.556 0 0);
+  --brand: oklch(0.922 0 0);
+  --brand-foreground: oklch(0.1 0 0);
 }
 
 @layer base {
@@ -141,3 +159,62 @@
 ::-webkit-scrollbar-thumb:hover { background: oklch(0.7 0 0); }
 :is(.dark) ::-webkit-scrollbar-thumb { background: oklch(0.35 0 0); }
 :is(.dark) ::-webkit-scrollbar-thumb:hover { background: oklch(0.45 0 0); }
+/* Live voice orb */
+@keyframes vaani-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.12); }
+}
+@keyframes vaani-think {
+  0%, 100% { opacity: 0.55; transform: scale(0.96); }
+  50% { opacity: 0.9; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-phase] { animation: none !important; }
+}
+
+/* ===== Marketing site (app/(site)), from the Matter template ===== */
+.site .input-default { @apply h-9; }
+.site .input-lg { @apply h-10; }
+.site .input-sm { @apply h-8; }
+.site .input-size-lg { @apply size-10; }
+.site [data-slot='button'][data-size='lg']:not(.px-6) { @apply px-4; }
+.site [data-slot='button'][data-size='default']:not(.px-6) { @apply px-3; }
+a.link-animated { position: relative; text-decoration: none; }
+a.link-animated:before {
+  border-block-end: 1px solid;
+  content: '';
+  inset: 0;
+  position: absolute;
+  transform: scaleX(0);
+  transform-origin: right;
+  transition: transform 0.3s ease-in-out;
+}
+a.link-animated:hover::before { transform: scaleX(1); transform-origin: left; }
+
+/* ===== App shell (chat + workspace) ===== */
+/* A soft brand glow at the top and a faint grid, like the landing page. */
+.app-backdrop {
+  background:
+    radial-gradient(1100px 420px at 50% -8%, color-mix(in oklch, var(--foreground) 7%, transparent), transparent 70%),
+    var(--background);
+}
+.app-grid {
+  background-image:
+    linear-gradient(color-mix(in oklch, var(--foreground) 5%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in oklch, var(--foreground) 5%, transparent) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse 70% 45% at 50% 0%, #000 30%, transparent 75%);
+}
+/* Vaani's avatar: a tiny version of the voice orb, a graphite pearl. */
+.vaani-orb {
+  background: radial-gradient(circle at 30% 30%, #fafafa, #a3a3a3 42%, #262626 78%, #0a0a0a);
+  box-shadow: 0 0 0 1px color-mix(in oklch, var(--foreground) 14%, transparent), 0 4px 14px -4px color-mix(in oklch, var(--foreground) 35%, transparent);
+}
+@keyframes vaani-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.animate-rise { animation: vaani-rise 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .animate-rise { animation: none; }
+}

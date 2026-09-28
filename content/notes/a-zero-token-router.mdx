@@ -1,0 +1,38 @@
+---
+slug: 'a-zero-token-router'
+title: 'A Zero-Token Router That Cut Tokens by 26%'
+description: 'Two small routers in plain code decide which model answers and which tools it sees. No classifier model, no extra calls, and an eval run to prove it.'
+publishedAt: '2026-09-26'
+author:
+  name: 'Arpit Kumar Patel'
+  picture: '/site/avatar.png'
+  designation: 'Builder, Vaani'
+image: '/site/notes/router.png'
+featured: true
+keywords: ['LLM Routing', 'Token Optimization', 'Free Tier', 'AI SDK', 'Groq']
+readTime: '5 min'
+---
+
+Vaani runs entirely on free tiers. On Groq’s free plan the big model (`gpt-oss-120b`) has a small per-minute and per-day token budget, and it is the scarcest thing in the whole system. So the question for every request is simple: does this need the big model at all?
+
+## Router 1: which model
+
+A few lines of code look at the request:
+
+- Simple look-ups (“what’s on tomorrow”, weather, news, free slots) go to the small, fast `gpt-oss-20b`.
+- Anything that changes something, reads untrusted email, plans multiple steps, or is in an Indic script goes to the big model.
+- When unsure, it picks the big model.
+
+It costs zero tokens, because it isn’t a model. The “Why?” trace on every reply shows the decision and the reason.
+
+## Router 2: which tools
+
+Every tool schema is sent on every model call. After plans, routines and meeting prep arrived, a plain calendar question cost **7.6K tokens**, close to the free per-minute limit on its own. Now the planning, routine and prep tools are only offered when the request is about them. Measured back to back on the same models, the same calendar turn dropped to **5.7K tokens (−26%)**.
+
+## Four models, one chain
+
+Behind both routers is a fallback chain (`gpt-oss-120b`, `gpt-oss-20b`, `qwen`, `gemini-flash-lite`). A rate limit hops straight to the next model instead of waiting. One bug worth sharing: a model whose stream broke mid-reply (a malformed tool call) used to be retried on the *same* model. Now a broken stream demotes that model for the rest of the request.
+
+## Proving it
+
+The nightly eval suite can run with the router switched off, and `/metrics` shows the router-on and router-off scores side by side. A router that saves tokens but loses accuracy isn’t a win.
