@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { convertToModelMessages, readUIMessageStream, simulateReadableStream, type UIMessageChunk } from "ai"
 import { MockLanguageModelV4 } from "ai/test"
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider"
-import { claimsUnperformedAction, plannedChanges, repairToolInputs, runVaani } from "./run"
+import { claimsUnperformedAction, plannedChanges, repairToolInputs, runVaani, voiceNote } from "./run"
 import type { VaaniUIMessage } from "./types"
 import { DemoWorkspace, seedDemoState } from "@/lib/workspace/demo"
 import type { DemoState } from "@/lib/workspace/types"
@@ -583,5 +583,70 @@ describe("several recipients", () => {
     const part = assistant.parts.find((p) => "toolName" in p && p.toolName === "send_email") as { state: string; errorText?: string } | undefined
     expect(part?.state).toBe("output-error")
     expect(part?.errorText).toMatch(/Not an email address/)
+  })
+})
+
+describe("conversation context", () => {
+  function capture() {
+    let prompt = ""
+    const model = new MockLanguageModelV4({
+      doStream: async (options) => {
+        prompt = JSON.stringify(options.prompt)
+        return {
+          stream: simulateReadableStream({
+            chunks: [
+              { type: "text-start" as const, id: "t" },
+              { type: "text-delta" as const, id: "t", delta: "Okay." },
+              { type: "text-end" as const, id: "t" },
+              { type: "finish" as const, finishReason: { unified: "stop" as const, raw: undefined }, usage },
+            ],
+          }),
+        }
+      },
+    })
+    return { model, prompt: () => prompt }
+  }
+  async function run(messages: VaaniUIMessage[]) {
+    const { model, prompt } = capture()
+    const stream = await runVaani({ messages, workspace: new DemoWorkspace(seedDemoState(TZ, NOW), TZ), timeZone: TZ, model, modelId: "mock" })
+    const reader = stream.getReader()
+    while (!(await reader.read()).done) {}
+    return prompt()
+  }
+
+  it("tells the model a spoken message may be misheard, and only then", async () => {
+    const spoken = { ...user("Send it to Uttarj"), metadata: { voice: true } } as VaaniUIMessage
+    expect(await run([spoken])).toContain("[Voice]")
+    expect(await run([user("Send it to Uttarj")])).not.toContain("[Voice]")
+  })
+
+  it("names the person a misheard name probably means", () => {
+    const spoken = { ...user("Can you drop the mail for Uttarj?"), metadata: { voice: true } } as VaaniUIMessage
+    const note = voiceNote(spoken, [user("Remember that Utkarsh's email is u@x.example"), spoken])
+    expect(note).toContain('"Uttarj" is probably Utkarsh')
+    expect(voiceNote({ ...user("What's on tomorrow?"), metadata: { voice: true } } as VaaniUIMessage, [])).not.toContain("probably")
+  })
+
+  it("keeps a digest of messages trimmed from a long chat", async () => {
+    const long: VaaniUIMessage[] = [user("Plan my Thailand trip and email it to Utkarsh")]
+    for (let i = 0; i < 30; i++) {
+      long.push({ id: `a${i}`, role: "assistant", parts: [{ type: "text", text: `Reply ${i}` }] } as VaaniUIMessage)
+      long.push({ ...user(`follow-up ${i}`), id: `u${i}` })
+    }
+    const prompt = await run(long)
+    expect(prompt).toContain("[Earlier in this chat")
+    expect(prompt).toContain("Plan my Thailand trip and email it to Utkarsh")
+  })
+})
+
+describe("find_contact", () => {
+  it("finds a misheard name among the people the user deals with", async () => {
+    const { assistant } = await turn({
+      messages: [user("Email Rahool the notes")],
+      state: seedDemoState(TZ, NOW),
+      turns: [{ toolCalls: [{ name: "find_contact", input: { name: "Rahool" } }] }, { text: "Found Rahul." }],
+    })
+    const part = toolPart(assistant, "find_contact") as { output?: { matches: { name: string; email: string }[] } } | undefined
+    expect(part?.output?.matches[0]).toMatchObject({ name: "Rahul Verma", email: "rahul@mentors.example" })
   })
 })

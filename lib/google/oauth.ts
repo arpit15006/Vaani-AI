@@ -13,6 +13,9 @@ export const GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/calendar.events", // sensitive
   "https://www.googleapis.com/auth/gmail.readonly", // restricted
   "https://www.googleapis.com/auth/gmail.send", // sensitive
+  // Read-only, to find people by name ("email Utkarsh"). Needs the People API enabled.
+  "https://www.googleapis.com/auth/contacts.readonly", // sensitive
+  "https://www.googleapis.com/auth/contacts.other.readonly", // sensitive
 ]
 
 export interface GoogleLink {

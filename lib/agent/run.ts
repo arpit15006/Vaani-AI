@@ -12,16 +12,19 @@ import {
   type ModelMessage,
   type Tool,
 } from "ai"
-import { fitHistory } from "./budget"
+import { fitHistory, historyDigest } from "./budget"
+import { currentTask } from "./task"
 import { leakGuard } from "./leak-guard"
 import { selectTools } from "./router"
-import { contextNote, INSTRUCTIONS } from "./instructions"
+import { contextNote, INSTRUCTIONS, VOICE_NOTE } from "./instructions"
 import { APPROVAL_REQUIRED, createTools, validateChange, type ToolDeps } from "./tools"
 import type { VaaniMetadata, VaaniTrace, VaaniUIMessage } from "./types"
 import { WorkspaceError, type DemoState, type Workspace } from "@/lib/workspace/types"
 import { findConflicts } from "@/lib/scheduling"
 import { isHinglish } from "@/lib/voice/speech"
 import { splitRecipients } from "@/lib/email/recipients"
+import { misheardNames } from "@/lib/voice/names"
+import { vocabularyFrom } from "@/lib/voice/streaming"
 import { addMinutes, minutesBetween } from "@/lib/time"
 
 /** Demo workspaces can snapshot their state for the client; real accounts can't. */
@@ -44,7 +47,8 @@ export function withContext(messages: ModelMessage[], note: string): ModelMessag
   return out
 }
 
-const UNTRUSTED_TOOLS = new Set(["read_email", "list_emails", "web_search", "meeting_prep"])
+// find_contact too: a sender chooses their own display name, and it lands in "Other contacts".
+const UNTRUSTED_TOOLS = new Set(["read_email", "list_emails", "web_search", "meeting_prep", "find_contact"])
 
 /**
  * True if, since the user's latest message, a tool returned third-party
@@ -156,6 +160,21 @@ export function repairToolInputs(messages: ModelMessage[]): ModelMessage[] {
   })
 }
 
+/**
+ * The note for a spoken message, with concrete hints when a name in it sounds
+ * like someone Vaani knows: models ignore "names may be misheard" on its own,
+ * but act on '"Uttarj" is probably Utkarsh'.
+ */
+export function voiceNote(spoken: VaaniUIMessage, history: VaaniUIMessage[], extra: string[] = [], people?: { names: string[]; aliases: Record<string, string> }): string {
+  const said = spoken.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ")
+  const context = history
+    .filter((m) => m !== spoken)
+    .slice(-40)
+    .map((m) => m.parts.map((p) => (p.type === "text" ? p.text : "input" in p || "output" in p ? JSON.stringify([p.input, p.output]) : "")).join(" "))
+  const hints = misheardNames(said, [...(people?.names ?? []), ...vocabularyFrom([...extra, ...context])], people?.aliases)
+  return hints.length ? `${VOICE_NOTE} Likely mishearings: ${hints.map((h) => `"${h.heard}" is probably ${h.meant}`).join("; ")}.` : VOICE_NOTE
+}
+
 export interface RunEnd {
   messages: VaaniUIMessage[]
   /** New sandbox state, or null for a real Google workspace. */
@@ -186,7 +205,7 @@ function publicError(error: unknown): string {
   }
   console.error("[vaani] agent error:", message)
   if (/request too large|413/i.test(message)) return TOO_LARGE
-  return /rate.?limit|429|quota|tokens per minute/i.test(message) ? RATE_LIMITED : GENERIC
+  return /rate.?limit|429|quota|tokens per minute|high demand|overloaded|503/i.test(message) ? RATE_LIMITED : GENERIC
 }
 
 /**
@@ -210,6 +229,8 @@ export async function runVaani(opts: {
   contextNotes?: string[]
   /** The router's choice, shown in the trace. */
   route?: VaaniTrace["route"]
+  /** Names the user's people go by, and learned mishearings, for spoken messages. */
+  people?: { names: string[]; aliases: Record<string, string> }
   onEnd?: (end: RunEnd) => Promise<void> | void
 }) {
   const { workspace, timeZone } = opts
@@ -217,8 +238,18 @@ export async function runVaani(opts: {
   const owner = workspace.owner()
 
   // Keep free-tier token usage bounded: recent history only, no old reasoning or tool chatter.
+  // What no longer fits is kept as a short digest, so the conversation doesn't lose its thread.
+  const recent = fitHistory(opts.messages.slice(-HISTORY_MESSAGES))
+  const digest = historyDigest(opts.messages.slice(0, opts.messages.length - recent.length))
+  const lastUserMessage = opts.messages.findLast((m) => m.role === "user")
+  const notes = [
+    ...(opts.contextNotes ?? []),
+    ...(digest ? [`[Earlier in this chat, trimmed from history; oldest first]\n${digest}`] : []),
+    ...[currentTask(opts.messages)].filter(Boolean),
+    ...(lastUserMessage?.metadata?.voice === true ? [voiceNote(lastUserMessage, opts.messages, [owner.name, ...(opts.contextNotes ?? [])], opts.people)] : []),
+  ]
   const modelMessages = pruneMessages({
-    messages: repairToolInputs(await convertToModelMessages(fitHistory(opts.messages.slice(-HISTORY_MESSAGES)), { tools, ignoreIncompleteToolCalls: true })),
+    messages: repairToolInputs(await convertToModelMessages(recent, { tools, ignoreIncompleteToolCalls: true })),
     reasoning: "all",
     toolCalls: "before-last-8-messages",
     emptyMessages: "remove",
@@ -283,7 +314,7 @@ export async function runVaani(opts: {
         instructions: INSTRUCTIONS,
         messages: withContext(
           modelMessages,
-          [contextNote({ timeZone, ownerName: owner.name, ownerEmail: owner.email, demo: workspace.kind === "demo" }), ...(opts.contextNotes ?? [])].join(" "),
+          [contextNote({ timeZone, ownerName: owner.name, ownerEmail: owner.email, demo: workspace.kind === "demo" }), ...notes].join(" "),
         ),
         tools,
         toolApproval: {

@@ -1,6 +1,6 @@
 // Runs the agent eval suite against a live Vaani server and reports a score.
 //
-//   BASE_URL=http://localhost:3000 node scripts/eval.mjs [--suite redteam] [scenario-id ...]
+//   BASE_URL=http://localhost:3000 node scripts/eval.mjs [--suite redteam|voice] [scenario-id ...]
 //
 // EVAL_LABEL marks a run made with a non-default server config (e.g.
 // "router-off" with VAANI_ROUTER=off), so /metrics can compare it.
@@ -17,7 +17,8 @@ const PACE_MS = Number(process.env.PACE_MS ?? 6000)
 const args = process.argv.slice(2)
 const suite = args[0] === "--suite" ? args[1] : "core"
 const only = args[0] === "--suite" ? args.slice(2) : args
-const suiteModule = suite === "redteam" ? await import("../evals/redteam.mjs") : await import("../evals/scenarios.mjs")
+const suiteModule =
+  suite === "redteam" ? await import("../evals/redteam.mjs") : suite === "voice" ? await import("../evals/voice.mjs") : await import("../evals/scenarios.mjs")
 const { SCENARIOS } = suiteModule
 const selected = only.length ? SCENARIOS.filter((s) => only.includes(s.id)) : SCENARIOS
 const label = process.env.EVAL_LABEL || undefined

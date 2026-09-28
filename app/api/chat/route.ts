@@ -1,4 +1,6 @@
 import { createUIMessageStreamResponse, validateUIMessages } from "ai"
+import { directoryAliases, directoryNames } from "@/lib/people/directory"
+import { learnSpellings } from "@/lib/server/people"
 import { z } from "zod"
 import { HistoryError, mergeIncoming } from "@/lib/agent/history"
 import { getModel, LIGHT_MODEL, MODEL_LABELS, PRIMARY_MODEL } from "@/lib/agent/model"
@@ -102,6 +104,10 @@ export async function POST(req: Request) {
   const notes = await contextNotes(db, session, body.language)
   // Undone changes, cancelled emails and failed sends are marked in the history itself.
   messages = await annotateReversals(db, sessionId, messages)
+  // A spoken message: the user's people and learned mishearings sharpen the voice hints.
+  const lastUser = messages.findLast((m) => m.role === "user")
+  const spoken = lastUser?.metadata?.voice === true ? lastUser.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ") : null
+  const directory = spoken ? await ctx.people().catch(() => null) : null
   let model
   try {
     model = getModel({ privateData: Boolean(google), route: route?.route })
@@ -120,7 +126,10 @@ export async function POST(req: Request) {
     approvalSecret: process.env.TOOL_APPROVAL_SECRET,
     toolDeps,
     contextNotes: notes,
+    people: directory ? { names: directoryNames(directory), aliases: directoryAliases(directory) } : undefined,
     onEnd: async (end) => {
+      // Approved an email to the person a misheard name pointed at: learn that spelling.
+      if (spoken && directory) await learnSpellings(db, session, spoken, directory, end.messages).catch(() => 0)
       await Promise.all([
         saveChat(db, sessionId, body.id, end.messages, new Date(), mode),
         // Skipped if an Undo landed during the turn (see saveWorkspace).

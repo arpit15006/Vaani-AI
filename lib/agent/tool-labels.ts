@@ -9,6 +9,7 @@ export const TOOL_LABELS: Record<string, string> = {
   delete_event: "Delete event",
   list_emails: "Searched inbox",
   read_email: "Read email",
+  find_contact: "Find contact",
   send_email: "Send email",
   get_weather: "Checked weather",
   web_search: "Searched the web",

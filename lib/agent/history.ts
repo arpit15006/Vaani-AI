@@ -19,7 +19,8 @@ export function mergeIncoming(stored: VaaniUIMessage[], incoming: VaaniUIMessage
     if (stored.length + 1 > MAX_CHAT_MESSAGES) throw new HistoryError("This chat is full. Start a new one.")
     const parts = incoming.parts.filter((p) => p.type === "text")
     if (parts.length === 0) throw new HistoryError("Message has no text")
-    return [...stored, { id: incoming.id, role: "user", parts }]
+    // Only one flag is taken from the client's metadata: that the message was spoken.
+    return [...stored, { id: incoming.id, role: "user", parts, ...(incoming.metadata?.voice === true && { metadata: { voice: true } }) }]
   }
 
   const last = stored.at(-1)

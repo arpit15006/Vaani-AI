@@ -142,3 +142,31 @@ describe("GoogleWorkspace gmail", () => {
     expect(() => buildRawEmail({ to: "me", subject: "s", body: "b" })).toThrow(/Resolve "me"/)
   })
 })
+
+describe("GoogleWorkspace contacts", () => {
+  it("reads contacts and Other contacts (paged) via the People API", async () => {
+    const { f, calls } = fakeGoogle({
+      "GET /v1/people/me/connections": (_i, url) =>
+        url.searchParams.get("pageToken")
+          ? { connections: [{ names: [{ displayName: "Rahul Verma" }], emailAddresses: [{ value: "Rahul@Mentors.example" }] }] }
+          : { connections: [{ names: [{ displayName: "Priya Sharma" }], emailAddresses: [{ value: "priya@acme.example" }, { value: "not an email" }] }], nextPageToken: "p2" },
+      "GET /v1/otherContacts": () => ({ otherContacts: [{ emailAddresses: [{ value: "utkarsh.k@example.com" }] }] }),
+    })
+    const contacts = await ws(f).listContacts()
+    expect(contacts).toEqual([
+      { name: "Priya Sharma", email: "priya@acme.example", source: "contacts" },
+      { name: "Rahul Verma", email: "rahul@mentors.example", source: "contacts" },
+      { name: "utkarsh.k", email: "utkarsh.k@example.com", source: "other" },
+    ])
+    expect(calls.find((c) => c.url.pathname.endsWith("/otherContacts"))?.url.searchParams.get("readMask")).toBe("names,emailAddresses")
+  })
+
+  it("returns what it can when a list isn't allowed (contacts scope not granted yet)", async () => {
+    const { f } = fakeGoogle({
+      "GET /v1/people/me/connections": () => new Response("insufficient scope", { status: 403 }),
+      "GET /v1/otherContacts": () => ({ otherContacts: [{ names: [{ displayName: "Utkarsh" }], emailAddresses: [{ value: "u@x.example" }] }] }),
+    })
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    expect(await ws(f).listContacts()).toEqual([{ name: "Utkarsh", email: "u@x.example", source: "other" }])
+  })
+})

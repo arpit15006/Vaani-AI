@@ -1,6 +1,6 @@
 import type { ObjectId } from "mongodb"
 import type { VaaniUIMessage } from "@/lib/agent/types"
-import type { CalendarEvent, DemoState } from "@/lib/workspace/types"
+import type { CalendarEvent, Contact, DemoState } from "@/lib/workspace/types"
 import type { GoogleLink } from "@/lib/google/oauth"
 import type { Schedule } from "@/lib/routines"
 
@@ -224,4 +224,23 @@ export interface McpTokenDoc {
   createdAt: Date
   lastUsedAt?: Date
   expiresAt: Date
+}
+
+/** A cached copy of the user's Google contacts (names and addresses only). Deleted on disconnect. */
+export interface ContactsDoc {
+  _id: string // memory owner, e.g. "google:<sub>"
+  contacts: Contact[]
+  fetchedAt: Date
+  expiresAt: Date
+}
+
+/** A name the recogniser keeps mishearing, learned when the user approved the right person. */
+export interface NameAliasDoc {
+  _id: string // "<owner>:<heard>"
+  owner: string
+  heard: string // lowercase, as transcribed
+  name: string
+  email: string
+  createdAt: Date
+  expiresAt?: Date
 }

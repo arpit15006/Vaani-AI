@@ -53,6 +53,13 @@ export type EventPatch = Partial<Omit<CalendarEvent, "id">>
  * interface, so the same agent runs against the sandboxed demo workspace or a
  * real Google account.
  */
+/** Someone the user can email: from contacts, people they've emailed, the inbox or events. */
+export interface Contact {
+  name: string
+  email: string
+  source: "contacts" | "other" | "inbox" | "sent" | "calendar" | "memory"
+}
+
 export interface Workspace {
   readonly kind: "demo" | "google"
   owner(): { name: string; email: string }
@@ -64,6 +71,8 @@ export interface Workspace {
   listEmails(opts: { query?: string; unreadOnly?: boolean; limit: number }): Promise<Email[]>
   readEmail(id: string): Promise<Email>
   sendEmail(email: { to: string; subject: string; body: string }): Promise<SentEmail>
+  /** People the user can email. Never throws: an empty list when unavailable. */
+  listContacts(): Promise<Contact[]>
 }
 
 export class WorkspaceError extends Error {}

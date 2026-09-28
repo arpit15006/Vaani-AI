@@ -4,6 +4,8 @@ import type { ToolDeps } from "@/lib/agent/tools"
 import type { VaaniUIMessage } from "@/lib/agent/types"
 import { actionOutcomes, recordAction, scheduleEmail } from "@/lib/db/actions"
 import { addMemory, deleteMemory, listMemories, memoryNote, memoryOwner } from "@/lib/db/memories"
+import { cachedContacts, listAliases } from "@/lib/db/people"
+import { buildDirectory, findPeople, type Person } from "@/lib/people/directory"
 import { createRoutine, deleteRoutine, listRoutines } from "@/lib/db/routines"
 import { hitLimit } from "@/lib/db/rate-limit"
 import type { SessionDoc } from "@/lib/db/schema"
@@ -31,6 +33,20 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
   const workspace = buildWorkspace(session, timeZone)
   let version = session.workspaceVersion ?? 0
 
+  // Everyone the user can email. Built at most once per request, and only when needed
+  // (a find_contact call or a spoken message); Google contacts come from a 6-hour cache.
+  let directory: Promise<Person[]> | null = null
+  const people = () =>
+    (directory ??= (async () => {
+      const who = memoryOwner(session)
+      const [contacts, memories, aliases] = await Promise.all([
+        session.google ? cachedContacts(db, who.owner, () => workspace.listContacts()) : workspace.listContacts(),
+        listMemories(db, who.owner),
+        listAliases(db, who.owner),
+      ])
+      return buildDirectory({ contacts, memories: memories.map((m) => m.text), aliases, ownerEmail: workspace.owner().email })
+    })())
+
   const deps: ToolDeps = {
     timeZone,
     // Shared caches: the same question from many visitors costs one upstream call per window.
@@ -53,6 +69,7 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
       return recordAction(db, { sessionId, mode, ...a })
     },
     scheduleEmail: (email) => scheduleEmail(db, { sessionId, mode, email }),
+    people: { find: async (name) => findPeople(await people(), name) },
     memory: {
       add: async (text) => {
         const m = await addMemory(db, memoryOwner(session), text)
@@ -75,6 +92,8 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
     mode,
     workspace,
     deps,
+    /** The user's people directory (contacts, people emailed, memories, learned spellings). */
+    people,
     /** The sandbox version this context last saw or wrote (for optimistic saves). */
     version: () => version,
   }

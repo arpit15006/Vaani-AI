@@ -29,3 +29,20 @@ export function recipientProblem(to: string): string | null {
   if (valid.length > MAX_RECIPIENTS) return `At most ${MAX_RECIPIENTS} recipients per email.`
   return null
 }
+
+/**
+ * "Priya Sharma <priya@acme.example>" -> { name, email }. A bare address gets a
+ * name from its local part ("rahul.verma@x" -> "Rahul Verma"). Null if there's no address.
+ */
+export function parseAddress(value: string): { name: string; email: string } | null {
+  const angle = /^\s*"?([^"<]*?)"?\s*<([^<>]+)>\s*$/.exec(value)
+  const email = (angle?.[2] ?? value).trim().toLowerCase()
+  if (!EMAIL_RE.test(email)) return null
+  const fromLocal = email
+    .split("@")[0]
+    .split(/[._-]+/)
+    .filter((w) => /^[a-z]{2,}$/.test(w))
+    .map((w) => w[0].toUpperCase() + w.slice(1))
+    .join(" ")
+  return { name: (angle?.[1] ?? "").trim() || fromLocal || email, email }
+}

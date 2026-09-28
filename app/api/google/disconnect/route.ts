@@ -1,6 +1,7 @@
 import { getDb } from "@/lib/db/mongo"
 import { touchSession, unlinkGoogle } from "@/lib/db/sessions"
 import { revokeGoogle } from "@/lib/google/oauth"
+import { forgetContacts } from "@/lib/db/people"
 import { isCrossSite, jsonError, readSessionId } from "@/lib/server/http"
 import { sessionPayload } from "@/lib/server/session-payload"
 
@@ -16,6 +17,8 @@ export async function POST(req: Request) {
   if (session.google) {
     await revokeGoogle(sessionId, session.google.refreshToken)
     await unlinkGoogle(db, sessionId)
+    // The cached address book goes with the connection.
+    await forgetContacts(db, `google:${session.google.sub}`)
   }
   return Response.json(await sessionPayload(db, { ...session, google: undefined }))
 }

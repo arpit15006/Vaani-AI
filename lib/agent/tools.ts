@@ -10,6 +10,7 @@ import { gatherPrep } from "./prep"
 import { DAYS, describeSchedule, type Schedule } from "@/lib/routines"
 import { APPROVAL_REQUIRED, unescapeNewlines } from "./describe"
 import { recipientProblem, splitRecipients } from "@/lib/email/recipients"
+import { buildDirectory, findPeople, type PersonMatch } from "@/lib/people/directory"
 
 export interface ToolDeps {
   /** Injected so the route can apply the Tavily budget and tests can fake it. */
@@ -22,6 +23,10 @@ export interface ToolDeps {
   memory?: {
     add: (text: string) => Promise<{ id: string; text: string }>
     remove: (id: string) => Promise<boolean>
+  }
+  /** Everyone the user can email (contacts, people emailed, memories), searched by name or sound. */
+  people?: {
+    find: (name: string) => Promise<PersonMatch[]>
   }
   /** User's timezone, for "now" in slot search. */
   timeZone?: string
@@ -241,6 +246,22 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
         const m = await workspace.readEmail(emailId)
         // Real inboxes are mostly tracking links; compacting keeps us inside Groq's per-request token cap.
         return { email: { ...emailSummary(m), to: m.to, body: untrusted(compactEmailBody(m.body)) } }
+      },
+    }),
+
+    find_contact: tool({
+      description: "Find people's email addresses by name (contacts, people emailed, memories); matches misspelled or misheard names too.",
+      inputSchema: z.object({ name: z.string().min(1).max(100) }),
+      execute: async ({ name }) => {
+        const matches = deps.people
+          ? await deps.people.find(name)
+          : findPeople(buildDirectory({ contacts: await workspace.listContacts(), ownerEmail: workspace.owner().email }), name)
+        if (matches.length === 0) return { matches: [], note: `No one called "${name}" in contacts, sent mail or memories. Ask the user for the address.` }
+        // Names come from other people's address books; keep them short.
+        return {
+          matches: matches.map((m) => ({ name: m.name.slice(0, 80), email: m.email, via: m.via })),
+          next: "Use the top match's address in send_email (or create_event) now, unless several fit equally; the approval card shows the user the name and address to confirm.",
+        }
       },
     }),
 

@@ -4,11 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport, getToolName, isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses } from "ai"
-import { ArrowUp, AudioLines, Bell, BellOff, BellRing, CalendarDays, CloudSun, Globe, Mail, ShieldCheck, X, LayoutPanelLeft, Loader2, MessageSquare, Mic, PanelRightClose, PanelRightOpen, Sparkles, Square } from "lucide-react"
+import { ArrowDown, ArrowUp, AudioLines, Bell, BellOff, BellRing, CalendarDays, CloudSun, Globe, Mail, ShieldCheck, X, LayoutPanelLeft, Loader2, MessageSquare, Mic, PanelRightClose, PanelRightOpen, Sparkles, Square } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ThemeToggle } from "@/components/ui/theme-toggle"
 import { BriefingCard } from "./briefing-card"
 import { VaaniMark, VaaniOrb } from "./brand"
+import { MessageActions } from "./message-actions"
+import { RichText } from "./rich-text"
 import { BatchApproval, ChangesCard, PlanChecklist } from "./plan"
 import { useProposals } from "./proposals-panel"
 import { ToolCall, type ActionOp, type ActionStatus } from "./tool-call"
@@ -20,7 +22,7 @@ import { LiveOverlay, type LiveApproval, type LivePhase } from "./live-overlay"
 import { WorkspacePanel } from "./workspace-panel"
 import type { VaaniUIMessage } from "@/lib/agent/types"
 import { describeApproval, replyLang, takeSentences } from "@/lib/voice/speech"
-import { takeSpeakable } from "@/lib/voice/streaming"
+import { takeSpeakable, vocabularyFrom } from "@/lib/voice/streaming"
 import { describeProposal, isWriteTool } from "@/lib/agent/describe"
 import { TOOL_LABELS } from "@/lib/agent/tool-labels"
 import { isLangCode, LANG_OPTIONS, LANGS, type LangCode } from "@/lib/voice/languages"
@@ -449,8 +451,21 @@ function ChatPane({
     onFinish: () => onTurnEnd(),
   })
 
-  useEffect(() => {
+  // Follow new text only while the reader is at the bottom; scrolling up to read stays put.
+  const atBottom = useRef(true)
+  const [showJump, setShowJump] = useState(false)
+  const onScroll = () => {
+    const el = scrollRef.current
+    if (!el) return
+    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120
+    setShowJump(!atBottom.current)
+  }
+  const jumpToLatest = () => {
+    atBottom.current = true
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" })
+  }
+  useEffect(() => {
+    if (atBottom.current) scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" })
   }, [messages])
 
   const busy = status === "submitted" || status === "streaming"
@@ -489,6 +504,7 @@ function ChatPane({
     const trimmed = text.trim()
     if (!trimmed || busy) return
     clearError()
+    atBottom.current = true
     sendMessage({ text: trimmed })
     setInput("")
   }
@@ -525,15 +541,35 @@ function ChatPane({
       }
       clearError()
       if (busy) await stop()
-      sendMessage({ text })
+      sendMessage({ text, metadata: { voice: true } })
     }
   })
+
+  // Names in play, so the recogniser can pick "Utkarsh" over "Uttarj": people and places in
+  // this conversation, the user's memories and account. Memories load when voice starts.
+  const memoryText = useRef<string[]>([])
+  useEffect(() => {
+    if (!voiceOn) return
+    fetch("/api/memories")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((list: { text: string }[]) => (memoryText.current = list.map((m) => m.text)))
+      .catch(() => {})
+  }, [voiceOn])
+  const vocabularySource = useRef<string[]>([])
+  useEffect(() => {
+    vocabularySource.current = [
+      google?.name ?? workspace?.owner.name ?? "",
+      ...messages.slice(-30).map((m) => m.parts.map((p) => (p.type === "text" ? p.text : "input" in p || "output" in p ? JSON.stringify([p.input, p.output]) : "")).join(" ")),
+    ]
+  })
+  const vocabulary = useCallback(() => vocabularyFrom([...vocabularySource.current, ...memoryText.current]), [])
 
   const listenerOpts = {
     onUserSpeech: speaker.stop, // barge-in: the moment the user talks, Vaani stops
     onTranscript: (text: string) => onTranscript.current(text),
     onError: setVoiceError,
     recentlySpoken: speaker.recentlySpoken,
+    vocabulary,
     language,
   }
   const whisper = useListener(listenerOpts)
@@ -676,7 +712,8 @@ function ChatPane({
           note={voiceError ?? voiceNote ?? (speaker.missingVoice ? `No ${speaker.missingVoice} voice on this device, so those replies are shown but not spoken.` : null)}
         />
       )}
-      <div ref={scrollRef} className="relative flex-1 overflow-y-auto">
+      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div ref={scrollRef} onScroll={onScroll} className="relative flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-7 px-4 py-8 sm:px-6">
           <BriefingCard timeZone={timeZone} lang={language === "hi" ? "hi" : "en"} onListen={listenTo} />
           {messages.length === 0 && (
@@ -727,23 +764,29 @@ function ChatPane({
             // "Undo all" once several changes from one reply went through.
             const undoable = actionIds([message]).filter((id) => ["done", "scheduled", undefined].includes(actions[id]))
             return (
-            <div key={message.id} className={cn("animate-rise flex gap-3", message.role === "user" ? "justify-end" : "justify-start")}>
-              {message.role === "assistant" && <VaaniOrb active={busy && message.id === messages.at(-1)?.id} className="mt-0.5 size-7" />}
+            <div key={message.id} className={cn("group animate-rise flex gap-3", message.role === "user" ? "justify-end" : "justify-start")}>
+              {message.role === "assistant" && <VaaniOrb active={busy && message.id === messages.at(-1)?.id} className="mt-1 size-6" />}
               <div className={cn("flex min-w-0 flex-col gap-2.5", message.role === "user" ? "max-w-[85%] items-end" : "flex-1 items-start")}>
               {message.parts.map((part, i) => {
                 if (part.type === "text" && part.text.trim()) {
+                  if (message.role === "user") {
+                    return (
+                      <div
+                        key={i}
+                        data-role="user"
+                        className="rounded-[22px] bg-muted px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]"
+                      >
+                        {message.metadata?.voice && (
+                          <AudioLines aria-label="Spoken" className="mr-1.5 -mt-0.5 inline size-3.5 text-muted-foreground" />
+                        )}
+                        {part.text}
+                      </div>
+                    )
+                  }
+                  const streamingHere = status === "streaming" && message.id === messages.at(-1)?.id && i === message.parts.findLastIndex((p) => p.type === "text")
                   return (
-                    <div
-                      key={i}
-                      data-role={message.role}
-                      className={cn(
-                        "whitespace-pre-wrap text-[15px] leading-7",
-                        message.role === "user"
-                          ? "rounded-3xl rounded-br-lg bg-foreground px-4 py-2.5 leading-relaxed text-background shadow-sm"
-                          : "max-w-full pt-0.5 text-foreground",
-                      )}
-                    >
-                      {part.text}
+                    <div key={i} data-role="assistant" className="max-w-full pt-0.5 text-[15px] leading-7 text-foreground">
+                      <RichText text={part.text} caret={streamingHere} />
                     </div>
                   )
                 }
@@ -788,23 +831,19 @@ function ChatPane({
                 </button>
               )}
               {message.role === "assistant" && message.metadata?.durationMs !== undefined && (
-                <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                  <span className="rounded-full bg-muted/70 px-2 py-0.5 font-medium">{message.metadata.model?.split("/").pop()}</span>
-                  <span className="tabular-nums">
-                    {(message.metadata.durationMs / 1000).toFixed(1)}s
-                    {message.metadata.inputTokens !== undefined &&
-                      ` · ${((message.metadata.inputTokens ?? 0) + (message.metadata.outputTokens ?? 0)).toLocaleString()} tokens`}
-                  </span>
-                  {message.metadata.trace && (
-                    <button
-                      className="cursor-pointer rounded-full border border-border/70 px-2 py-0.5 font-medium transition-colors hover:border-brand/40 hover:text-foreground"
-                      aria-expanded={openTrace === message.id}
-                      onClick={() => setOpenTrace(openTrace === message.id ? null : message.id)}
-                    >
-                      {openTrace === message.id ? "Hide" : "Why?"}
-                    </button>
-                  )}
-                </p>
+                <MessageActions
+                  text={message.parts.map((p) => (p.type === "text" ? p.text : "")).join("\n\n").trim()}
+                  metadata={message.metadata}
+                  latest={message.id === messages.at(-1)?.id}
+                  traceOpen={openTrace === message.id}
+                  onTrace={message.metadata.trace ? () => setOpenTrace(openTrace === message.id ? null : message.id) : undefined}
+                  speaking={speaker.speaking}
+                  onSpeak={(text) => {
+                    speaker.unlockAudio()
+                    speak(text)
+                  }}
+                  onStopSpeaking={speaker.stop}
+                />
               )}
               {openTrace === message.id && <TraceViewer message={message} />}
               </div>
@@ -813,13 +852,9 @@ function ChatPane({
           })}
 
           {status === "submitted" && (
-            <div className="animate-rise flex items-center gap-3" aria-label="Vaani is thinking">
-              <VaaniOrb active className="size-7" />
-              <span className="flex gap-1">
-                {[0, 150, 300].map((d) => (
-                  <span key={d} className="size-1.5 animate-bounce rounded-full bg-muted-foreground/60 motion-reduce:animate-none" style={{ animationDelay: `${d}ms` }} />
-                ))}
-              </span>
+            <div className="animate-rise flex items-center gap-3" role="status">
+              <VaaniOrb active className="size-6" />
+              <span className="text-shimmer text-sm font-medium">Thinking</span>
             </div>
           )}
 
@@ -829,6 +864,17 @@ function ChatPane({
             </div>
           )}
         </div>
+      </div>
+      {showJump && (
+        <button
+          type="button"
+          onClick={jumpToLatest}
+          aria-label="Jump to the latest message"
+          className="animate-rise absolute bottom-3 left-1/2 flex size-9 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-border/70 bg-background/90 text-muted-foreground shadow-lg shadow-black/5 backdrop-blur transition-colors hover:text-foreground"
+        >
+          <ArrowDown className="size-4" />
+        </button>
+      )}
       </div>
 
       <form
@@ -870,7 +916,7 @@ function ChatPane({
             </button>
           </div>
         )}
-        <div className="flex items-end gap-2 rounded-[28px] border border-border/70 bg-background/80 p-2 shadow-xl shadow-black/5 backdrop-blur-xl transition-[border-color,box-shadow] duration-200 focus-within:border-brand/50 focus-within:ring-4 focus-within:ring-brand/15 dark:shadow-black/30">
+        <div className="flex items-end gap-2 rounded-[28px] border border-border/70 bg-background/80 p-2 shadow-xl shadow-black/5 backdrop-blur-xl transition-[border-color,box-shadow] duration-200 focus-within:border-foreground/25 focus-within:ring-4 focus-within:ring-foreground/[0.05] dark:shadow-black/30">
           <Button
             type="button"
             size="icon"

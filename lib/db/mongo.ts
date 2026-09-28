@@ -1,5 +1,5 @@
 import { MongoClient, type Db, type MongoClientOptions } from "mongodb"
-import type { ActionDoc, ChatDoc, EvalRunDoc, MemoryDoc, BriefDoc, McpTokenDoc, ProposalDoc, PushLogDoc, PushSubDoc, RoutineDoc, TriageDoc, RateLimitDoc, RunDoc, SessionDoc, ToolCacheDoc } from "./schema"
+import type { ActionDoc, ChatDoc, ContactsDoc, EvalRunDoc, MemoryDoc, NameAliasDoc, BriefDoc, McpTokenDoc, ProposalDoc, PushLogDoc, PushSubDoc, RoutineDoc, TriageDoc, RateLimitDoc, RunDoc, SessionDoc, ToolCacheDoc } from "./schema"
 
 // One client per server instance. In dev, HMR re-evaluates modules, so the
 // client lives on globalThis to avoid leaking connections on every edit.
@@ -41,6 +41,8 @@ export function collections(db: Db) {
     triage: db.collection<TriageDoc>("triage"),
     briefs: db.collection<BriefDoc>("briefs"),
     mcpTokens: db.collection<McpTokenDoc>("mcp_tokens"),
+    contacts: db.collection<ContactsDoc>("contacts"),
+    nameAliases: db.collection<NameAliasDoc>("name_aliases"),
   }
 }
 
@@ -73,6 +75,9 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.briefs.createIndex({ sessionId: 1, createdAt: -1 }),
     c.mcpTokens.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.mcpTokens.createIndex({ sessionId: 1 }),
+    c.contacts.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    c.nameAliases.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    c.nameAliases.createIndex({ owner: 1 }),
   ])
 }
 

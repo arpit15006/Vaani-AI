@@ -1,6 +1,7 @@
 import { cookies } from "next/headers"
 import { getDb } from "@/lib/db/mongo"
 import { linkGoogle, touchSession } from "@/lib/db/sessions"
+import { forgetContacts } from "@/lib/db/people"
 import { finishGoogleAuth, OAUTH_COOKIE, redirectUriFor, statesMatch } from "@/lib/google/oauth"
 import { readSessionId } from "@/lib/server/http"
 
@@ -25,6 +26,8 @@ export async function GET(req: Request) {
   try {
     const link = await finishGoogleAuth(code, verifier, redirectUriFor(req))
     await linkGoogle(db, sessionId, link)
+    // New permissions (e.g. contacts just allowed): don't serve an address book cached without them.
+    await forgetContacts(db, `google:${link.sub}`)
     return back("connected")
   } catch (err) {
     console.error("[vaani] google connect failed:", err instanceof Error ? err.message : err)

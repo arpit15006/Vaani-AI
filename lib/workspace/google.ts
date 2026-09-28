@@ -10,11 +10,20 @@ import {
   type EventPatch,
   type NewEvent,
   type SentEmail,
+  type Contact,
   type Workspace,
 } from "./types"
 
 const CAL = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
 const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
+const PEOPLE = "https://people.googleapis.com/v1"
+// Two pages of each list is plenty to find someone by name, and keeps a refresh fast.
+const CONTACT_PAGES = 2
+
+interface GooglePerson {
+  names?: { displayName?: string }[]
+  emailAddresses?: { value?: string }[]
+}
 
 export class GoogleAuthExpiredError extends WorkspaceError {}
 
@@ -274,6 +283,37 @@ export class GoogleWorkspace implements Workspace {
       receivedAt: nowLocal(this.timeZone, new Date(Number(m.internalDate))),
       unread: m.labelIds?.includes("UNREAD") ?? false,
     }
+  }
+
+  /**
+   * Google Contacts plus "Other contacts" (people the user emailed, which Gmail
+   * saves on its own), via the People API. Needs the contacts scopes; without
+   * them (or with the API off in the Cloud project) this returns what it can.
+   */
+  async listContacts(): Promise<Contact[]> {
+    const collect = async (url: string, field: "connections" | "otherContacts", source: Contact["source"]) => {
+      const out: Contact[] = []
+      let token = ""
+      for (let page = 0; page < CONTACT_PAGES; page++) {
+        const res = await this.call<Record<string, unknown> & { nextPageToken?: string }>(`${url}${token ? `&pageToken=${encodeURIComponent(token)}` : ""}`)
+        for (const p of (res[field] as GooglePerson[] | undefined) ?? []) {
+          const name = p.names?.[0]?.displayName?.trim().slice(0, 100) ?? ""
+          for (const e of p.emailAddresses ?? []) {
+            const email = e.value?.trim().toLowerCase()
+            if (email && EMAIL_RE.test(email)) out.push({ name: name || email.split("@")[0], email, source })
+          }
+        }
+        if (!res.nextPageToken) break
+        token = res.nextPageToken
+      }
+      return out
+    }
+    const lists = await Promise.allSettled([
+      collect(`${PEOPLE}/people/me/connections?personFields=names,emailAddresses&pageSize=1000`, "connections", "contacts"),
+      collect(`${PEOPLE}/otherContacts?readMask=names,emailAddresses&pageSize=1000`, "otherContacts", "other"),
+    ])
+    for (const l of lists) if (l.status === "rejected") console.warn("[vaani] contacts unavailable:", l.reason instanceof Error ? l.reason.message : l.reason)
+    return lists.flatMap((l) => (l.status === "fulfilled" ? l.value : []))
   }
 
   async sendEmail(email: { to: string; subject: string; body: string }): Promise<SentEmail> {

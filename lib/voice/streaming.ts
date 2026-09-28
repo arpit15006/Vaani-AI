@@ -24,7 +24,17 @@ export const RECOGNIZER_LANG: Record<LangCode, string> = {
  * pause mid-sentence. Finals are joined until nothing new (final or interim)
  * has been heard for `silenceMs`, then sent as one utterance.
  */
-export function createEndpointer(opts: { silenceMs: number; onUtterance: (text: string) => void; schedule?: (fn: () => void, ms: number) => () => void }) {
+// A phrase that stops on one of these isn't finished ("send it to ... ", "kal ke liye aur ..."),
+// so the endpointer waits longer before sending it.
+const UNFINISHED = /\b(and|or|but|so|to|the|a|an|of|for|with|from|in|on|at|about|my|your|his|her|their|is|are|was|that|this|aur|ya|ki|ka|ke|ko|se|par|mein|toh|matlab|jo|um+|uh+|hmm+|er+)[\s,]*$/i
+
+export function createEndpointer(opts: {
+  silenceMs: number
+  /** Extra wait when the words so far end mid-sentence. */
+  holdMs?: number
+  onUtterance: (text: string) => void
+  schedule?: (fn: () => void, ms: number) => () => void
+}) {
   const schedule =
     opts.schedule ??
     ((fn: () => void, ms: number) => {
@@ -35,7 +45,8 @@ export function createEndpointer(opts: { silenceMs: number; onUtterance: (text: 
   let cancel: (() => void) | null = null
   const arm = () => {
     cancel?.()
-    cancel = schedule(flush, opts.silenceMs)
+    const unfinished = UNFINISHED.test(parts.at(-1) ?? "")
+    cancel = schedule(flush, opts.silenceMs + (unfinished ? (opts.holdMs ?? 0) : 0))
   }
   function flush() {
     cancel?.()
@@ -92,4 +103,42 @@ export function takeSpeakable(buffer: string, final: boolean, first: boolean): {
     rest = ""
   }
   return { chunks, rest }
+}
+
+const COMMON = new Set(
+  "the and you your yes yeah okay ok hey hi hello please thanks thank sure what when where which who why how can could would should will this that there then today tomorrow good great done sent email mail calendar meeting event here sorry also just let got right now let me i'm i've i'll it's don't".split(" "),
+)
+
+/**
+ * Names worth listening for: capitalised words in the conversation, memories
+ * and inbox ("Utkarsh", "Priya", "Chiang Mai"), plus Vaani's own name.
+ */
+export function vocabularyFrom(texts: string[]): string[] {
+  const words = new Set<string>(["vaani"])
+  for (const text of texts)
+    for (const m of text.matchAll(/\b[A-Z][a-zA-Z]{2,}\b/g)) {
+      const w = m[0].toLowerCase()
+      if (!COMMON.has(w)) words.add(w)
+    }
+  return [...words].slice(0, 300)
+}
+
+/**
+ * The recogniser offers a few guesses for each phrase, most confident first.
+ * Prefer the one that contains names already in play, so "send it to Utkarsh"
+ * beats "send it to Uttarj" when Utkarsh is someone Vaani knows. Ties keep the
+ * recogniser's own order.
+ */
+export function pickAlternative(alternatives: string[], vocabulary: Iterable<string>): string {
+  const known = new Set([...vocabulary].map((w) => w.toLowerCase()))
+  let best = alternatives[0] ?? ""
+  let bestScore = -1
+  for (const alt of alternatives) {
+    const score = (alt.toLowerCase().match(/[a-z]+/g) ?? []).filter((w) => known.has(w)).length
+    if (score > bestScore) {
+      best = alt
+      bestScore = score
+    }
+  }
+  return best
 }

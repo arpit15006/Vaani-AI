@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { compactEmailBody, estimateTokens, fitHistory } from "./budget"
+import { compactEmailBody, estimateTokens, fitHistory, historyDigest } from "./budget"
 import type { VaaniUIMessage } from "./types"
 
 const linkedinBody = `Software Engineering Intern - Daita Labs - Bengaluru
@@ -48,5 +48,37 @@ describe("fitHistory", () => {
     expect(estimateTokens(fitted)).toBeLessThanOrEqual(2000)
     expect(fitted[0].role).toBe("user")
     expect(fitted.at(-1)?.id).toBe("last")
+  })
+})
+
+describe("historyDigest", () => {
+  const msg = (role: "user" | "assistant", text: string, tool?: { type: string; input: object }) =>
+    ({
+      id: `${role}_${text.length}`,
+      role,
+      parts: [...(tool ? [{ ...tool, toolCallId: "c", state: "output-available", output: {} }] : []), { type: "text", text }],
+    }) as unknown as VaaniUIMessage
+
+  it("keeps who asked what and what Vaani did, oldest first", () => {
+    const digest = historyDigest([
+      msg("user", "Plan a Thailand trip itinerary and email it to Utkarsh"),
+      msg("assistant", "Sent it.", { type: "tool-send_email", input: { to: "utkarsh.k@example.com", subject: "Thailand Trip Itinerary" } }),
+      msg("user", "Remember his email"),
+      msg("assistant", "Done.", { type: "tool-remember", input: { fact: "Utkarsh's email is utkarsh.k@example.com" } }),
+    ])
+    expect(digest.split("\n")).toEqual([
+      "User: Plan a Thailand trip itinerary and email it to Utkarsh",
+      'Vaani: Sent it. [did: emailed utkarsh.k@example.com "Thailand Trip Itinerary"]',
+      "User: Remember his email",
+      `Vaani: Done. [did: remembered "Utkarsh's email is utkarsh.k@example.com"]`,
+    ])
+  })
+
+  it("keeps the newest lines when it has to cut", () => {
+    const many = Array.from({ length: 40 }, (_, i) => msg("user", `request number ${i} ${"x".repeat(80)}`))
+    const digest = historyDigest(many, 500)
+    expect(digest.length).toBeLessThanOrEqual(500)
+    expect(digest).toContain("request number 39")
+    expect(digest).not.toContain("request number 0 ")
   })
 })

@@ -3,13 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { LangCode } from "@/lib/voice/languages"
 import { isEcho } from "@/lib/voice/speech"
-import { createEndpointer, RECOGNIZER_LANG } from "@/lib/voice/streaming"
+import { createEndpointer, pickAlternative, RECOGNIZER_LANG } from "@/lib/voice/streaming"
 import type { ListenState } from "./use-voice"
 
 // The Web Speech API isn't in TypeScript's DOM lib yet; this is the part we use.
 interface RecognitionResult {
   isFinal: boolean
-  0: { transcript: string }
+  length: number
+  [index: number]: { transcript: string }
 }
 interface RecognitionEvent {
   resultIndex: number
@@ -37,8 +38,12 @@ const Ctor = (): RecognitionCtor | undefined =>
 export const streamingSupported = () => Boolean(Ctor())
 
 // How long after the last word (final or interim) before the utterance is sent. The recogniser
-// already waits for a short pause before finalising, so this can be tight.
-const END_OF_TURN_MS = 500
+// already waits for a short pause before finalising, so this can be tight...
+const END_OF_TURN_MS = 600
+// ...unless the words so far stop mid-sentence ("send it to", "aur"): then give the user time.
+const UNFINISHED_HOLD_MS = 900
+// Guesses per phrase; the one naming people Vaani knows wins.
+const ALTERNATIVES = 5
 // Speech heard by the mic with no words from the recogniser for this long means it isn't working.
 const SILENT_RECOGNIZER_MS = 2500
 
@@ -55,6 +60,8 @@ export function useStreamingListener(opts: {
   /** The recogniser can't be used here (e.g. no network access to it): fall back to Whisper. */
   onUnavailable?: () => void
   recentlySpoken: () => string
+  /** Names in play (people, places, Vaani), used to pick among the recogniser's guesses. */
+  vocabulary?: () => string[]
   language?: LangCode
 }) {
   const [state, setState] = useState<ListenState>("off")
@@ -79,6 +86,7 @@ export function useStreamingListener(opts: {
   useEffect(() => {
     const ep = createEndpointer({
       silenceMs: END_OF_TURN_MS,
+      holdMs: UNFINISHED_HOLD_MS,
       onUtterance: (text) => {
         setInterim("")
         // Without headphones the recogniser can hear Vaani; drop her own words.
@@ -139,16 +147,17 @@ export function useStreamingListener(opts: {
     r.lang = RECOGNIZER_LANG[optsRef.current.language ?? "auto"]
     r.continuous = true
     r.interimResults = true
-    r.maxAlternatives = 1
+    r.maxAlternatives = ALTERNATIVES
     r.onstart = () => setState("listening")
     r.onresult = (e) => {
       let live = ""
       gotWords.current = true
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const res = e.results[i]
-        const text = res[0].transcript
-        if (res.isFinal) endpointer.current?.final(text)
-        else live += text
+        if (res.isFinal) {
+          const guesses = Array.from({ length: res.length }, (_, k) => res[k].transcript)
+          endpointer.current?.final(guesses.length > 1 ? pickAlternative(guesses, optsRef.current.vocabulary?.() ?? []) : res[0].transcript)
+        } else live += res[0].transcript
       }
       setInterim(live.trim())
       if (live.trim()) {

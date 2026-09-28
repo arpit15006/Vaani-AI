@@ -65,6 +65,7 @@ function GooglePanel({
     { label: "Calendar (read and change)", ok: has("calendar.events") },
     { label: "Gmail (read)", ok: has("gmail.readonly") },
     { label: "Gmail (send)", ok: has("gmail.send") },
+    { label: "Contacts (read)", ok: has("contacts.readonly") },
   ]
   return (
     <div className="flex h-full flex-col">
@@ -93,6 +94,11 @@ function GooglePanel({
                 {a.ok ? <CheckCircle2 className="size-4 text-emerald-500" /> : <Circle className="size-4 text-muted-foreground/50" />}
                 {a.label}
                 {!a.ok && <span className="text-xs text-muted-foreground">(not granted)</span>}
+                {!a.ok && a.label.startsWith("Contacts") && (
+                  <a href="/api/google/connect" className="ml-auto text-xs font-medium underline-offset-2 hover:underline">
+                    Allow
+                  </a>
+                )}
               </p>
             ))}
             <p className="flex gap-2 border-t border-border/60 pt-3 text-xs text-muted-foreground">

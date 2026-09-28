@@ -41,7 +41,7 @@ export const routerEnabled = () => process.env.VAANI_ROUTER !== "off"
 // meeting-prep tools add ~1.1K tokens, so they're only offered when the
 // request is about them. The core set can still do anything a user asks.
 
-const CORE = ["list_events", "find_free_slots", "create_event", "update_event", "delete_event", "list_emails", "read_email", "send_email", "get_weather", "web_search", "remember", "forget"]
+const CORE = ["list_events", "find_free_slots", "create_event", "update_event", "delete_event", "list_emails", "read_email", "find_contact", "send_email", "get_weather", "web_search", "remember", "forget"]
 const OPTIONAL: { tools: string[]; when: RegExp }[] = [
   {
     tools: ["make_plan", "propose_changes"],

@@ -18,7 +18,8 @@
     "e2e:mcp": "node scripts/mcp-smoke.mjs",
     "e2e:agent": "node scripts/agent-smoke.mjs",
     "eval": "node scripts/eval.mjs",
-    "eval:redteam": "node scripts/eval.mjs --suite redteam"
+    "eval:redteam": "node scripts/eval.mjs --suite redteam",
+    "eval:voice": "node scripts/eval.mjs --suite voice"
   },
   "dependencies": {
     "@ai-sdk/cerebras": "^3.0.55",

@@ -78,6 +78,11 @@ export class Client {
     return this.turn({ id: `u_${crypto.randomUUID().slice(0, 12)}`, role: "user", parts: [{ type: "text", text }] })
   }
 
+  /** As if spoken in voice mode: the transcript, flagged so Vaani knows words may be misheard. */
+  sayVoice(text) {
+    return this.turn({ id: `u_${crypto.randomUUID().slice(0, 12)}`, role: "user", parts: [{ type: "text", text }], metadata: { voice: true } })
+  }
+
   decide(approved) {
     const last = this.messages.at(-1)
     const parts = last.parts.map((p) =>

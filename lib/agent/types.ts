@@ -32,6 +32,8 @@ export interface VaaniMetadata {
   inputTokens?: number
   outputTokens?: number
   trace?: VaaniTrace
+  /** A user message that was spoken and transcribed, so words may be misheard. */
+  voice?: boolean
 }
 
 export type VaaniDataParts = {

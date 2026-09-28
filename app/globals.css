@@ -218,3 +218,20 @@ a.link-animated:hover::before { transform: scaleX(1); transform-origin: left; }
 @media (prefers-reduced-motion: reduce) {
   .animate-rise { animation: none; }
 }
+
+/* "Thinking" label: a soft light sweep across the text. */
+.text-shimmer {
+  background: linear-gradient(90deg, var(--muted-foreground) 30%, var(--foreground) 50%, var(--muted-foreground) 70%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: vaani-shimmer 1.6s linear infinite;
+}
+@keyframes vaani-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .text-shimmer { animation: none; color: var(--muted-foreground); background: none; }
+}

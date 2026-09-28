@@ -4,7 +4,7 @@ import type { VaaniUIMessage } from "./types"
 // Groq's free tier rejects any single request over ~7K input tokens (Qwen) or
 // 8K (gpt-oss), no matter how the minute's budget looks. Instructions + tool
 // schemas take ~1.4K, so history must fit in what's left.
-export const HISTORY_TOKEN_BUDGET = 4000
+export const HISTORY_TOKEN_BUDGET = 3700
 
 /** Rough token estimate: ~4 characters per token for English/JSON. */
 export const estimateTokens = (value: unknown) => Math.ceil(JSON.stringify(value).length / 4)
@@ -65,4 +65,59 @@ export function fitHistory(messages: VaaniUIMessage[], budget = HISTORY_TOKEN_BU
   // Never start on an assistant message: history should open with the user speaking.
   while (start < currentFrom && compacted[start].role !== "user") start++
   return compacted.slice(start)
+}
+
+const DIGEST_CHARS = 1400
+const oneLine = (s: string, max: number) => {
+  const t = s.replace(/\s+/g, " ").trim()
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t
+}
+
+/** What a change Vaani made earlier was, in a few words. */
+function describeDone(tool: string, input: Record<string, unknown>): string {
+  const q = (v: unknown) => `"${oneLine(String(v ?? ""), 60)}"`
+  switch (tool) {
+    case "send_email":
+      return `emailed ${oneLine(String(input.to ?? ""), 80)} ${q(input.subject)}`
+    case "create_event":
+      return `added ${q(input.title)} ${input.date ?? ""} ${input.startTime ?? ""}`.trim()
+    case "update_event":
+      return `changed event ${q(input.newTitle ?? input.eventId)}`
+    case "delete_event":
+      return "deleted an event"
+    case "remember":
+      return `remembered ${q(input.fact)}`
+    default:
+      return tool.replace(/_/g, " ")
+  }
+}
+
+const DONE_TOOLS = new Set(["send_email", "create_event", "update_event", "delete_event", "remember", "forget", "create_routine", "delete_routine", "propose_changes"])
+
+/**
+ * A short, zero-token digest of the messages that no longer fit in history
+ * (who asked what, what Vaani answered and did), newest kept first, so a long
+ * conversation keeps its thread instead of forgetting how it started.
+ */
+export function historyDigest(messages: VaaniUIMessage[], maxChars = DIGEST_CHARS): string {
+  const lines: string[] = []
+  for (const m of messages) {
+    const text = oneLine(m.parts.map((p) => (p.type === "text" ? p.text : "")).join(" "), 160)
+    if (m.role === "user") {
+      if (text) lines.push(`User: ${text}`)
+      continue
+    }
+    const done = m.parts
+      .filter((p) => isToolUIPart(p) && p.state === "output-available" && DONE_TOOLS.has(p.type.slice(5)))
+      .map((p) => describeDone(p.type.slice(5), ((p as { input?: unknown }).input ?? {}) as Record<string, unknown>))
+    if (text || done.length) lines.push(`Vaani: ${text}${done.length ? ` [did: ${done.join("; ")}]` : ""}`)
+  }
+  const kept: string[] = []
+  let size = 0
+  for (const line of lines.reverse()) {
+    if (size + line.length > maxChars) break
+    kept.unshift(line)
+    size += line.length + 1
+  }
+  return kept.join("\n")
 }

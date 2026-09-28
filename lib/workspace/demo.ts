@@ -1,4 +1,5 @@
 import { addMinutes, datePart, nowLocal } from "@/lib/time"
+import { parseAddress } from "@/lib/email/recipients"
 import {
   WorkspaceError,
   type CalendarEvent,
@@ -8,6 +9,7 @@ import {
   type NewEvent,
   type SentEmail,
   type Workspace,
+  type Contact,
 } from "./types"
 
 function newId(prefix: string): string {
@@ -167,6 +169,24 @@ export class DemoWorkspace implements Workspace {
     const sent = { id: newId("snt"), ...email, sentAt: nowLocal(this.timeZone) }
     this.state.sent.push(sent)
     return sent
+  }
+
+  /** The sandbox has no address book: everyone who wrote, was written to, or is on an event. */
+  async listContacts(): Promise<Contact[]> {
+    const out: Contact[] = []
+    for (const m of this.state.inbox) {
+      const c = parseAddress(m.from)
+      if (c) out.push({ ...c, source: "inbox" })
+    }
+    for (const s of this.state.sent) for (const addr of s.to.split(/[,;]/)) {
+      const c = parseAddress(addr)
+      if (c) out.push({ ...c, source: "sent" })
+    }
+    for (const e of this.state.events) for (const addr of e.attendees ?? []) {
+      const c = parseAddress(addr)
+      if (c) out.push({ ...c, source: "calendar" })
+    }
+    return out
   }
 
   private findEvent(id: string): CalendarEvent {

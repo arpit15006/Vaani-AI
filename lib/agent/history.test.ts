@@ -66,3 +66,12 @@ describe("mergeIncoming", () => {
     expect(() => mergeIncoming([user("u1", "email rahul"), assistant], assistant)).toThrow(HistoryError)
   })
 })
+
+describe("mergeIncoming: spoken messages", () => {
+  it("keeps the voice flag and nothing else from the client's metadata", () => {
+    const spoken = { id: "u_voice", role: "user", parts: [{ type: "text", text: "hi" }], metadata: { voice: true, model: "fake", trace: { steps: [] } } } as unknown as VaaniUIMessage
+    expect(mergeIncoming([], spoken).at(-1)?.metadata).toEqual({ voice: true })
+    const typed = { id: "u_typed", role: "user", parts: [{ type: "text", text: "hi" }], metadata: { model: "fake" } } as unknown as VaaniUIMessage
+    expect(mergeIncoming([], typed).at(-1)?.metadata).toBeUndefined()
+  })
+})
