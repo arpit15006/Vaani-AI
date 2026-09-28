@@ -34,10 +34,10 @@ and never sends or changes anything until you approve it.
 <div align="center">
   <a href="https://vaani-ai-pi.vercel.app/chat">
     <img src="public/site/og-image.png" alt="Watch the Vaani demo" width="820" />
-  </a> https://github.com/user-attachments/assets/c7f1a247-617f-414b-a33d-d7b1d59c39a0
+  </a>
   <p><sub>▶ 2-minute walkthrough: a Hinglish voice request, one-card approval, undo, and the "Why?" trace.</sub></p>
 </div>
-
+https://github.com/user-attachments/assets/c7f1a247-617f-414b-a33d-d7b1d59c39a0
 No signup needed: every visitor gets a private sandboxed calendar and inbox, or can connect a real Google account.
 
 ## Highlights
