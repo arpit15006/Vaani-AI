@@ -22,22 +22,10 @@ and never sends or changes anything until you approve it.
 
 ## Demo
 
-<!--
-  Demo video. With YouTube (unlisted is fine), swap in your video ID in both places:
-    <a href="https://www.youtube.com/watch?v=VIDEO_ID">
-      <img src="https://img.youtube.com/vi/VIDEO_ID/maxresdefault.jpg" alt="Watch the Vaani demo" width="820" />
-    </a>
-  To play it inside this page instead, edit on GitHub, drag in an .mp4 (about 10 MB max
-  on free accounts) and put the link GitHub gives you on its own line here.
--->
-
-<div align="center">
-  <a href="https://vaani-ai-pi.vercel.app/chat">
-    <img src="public/site/og-image.png" alt="Watch the Vaani demo" width="820" />
-  </a>
-  <p><sub>▶ 2-minute walkthrough: a Hinglish voice request, one-card approval, undo, and the "Why?" trace.</sub></p>
-</div>
 https://github.com/user-attachments/assets/c7f1a247-617f-414b-a33d-d7b1d59c39a0
+
+<p align="center"><sub>A Hinglish voice request, one-card approval, undo, and the "Why?" trace · <a href="https://vaani-ai-pi.vercel.app/chat">Try it live</a></sub></p>
+
 No signup needed: every visitor gets a private sandboxed calendar and inbox, or can connect a real Google account.
 
 ## Highlights
