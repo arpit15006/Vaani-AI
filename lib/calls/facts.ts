@@ -21,6 +21,8 @@ export interface FactEvent {
   at: string
   until: string
   location?: string
+  joinUrl?: string
+  url?: string
 }
 
 export interface FactEmail {
@@ -91,7 +93,7 @@ const RANK: Record<Category, number> = { urgent: 0, needs_reply: 1, fyi: 2, news
 export function buildCallFacts(i: FactsInput): CallFacts {
   const date = i.callAt.slice(0, 10)
   const timed = i.events.filter((e) => !isAllDay(e)).sort((a, b) => a.start.localeCompare(b.start))
-  const events: FactEvent[] = timed.map((e) => ({ id: e.id, title: e.title, start: e.start, end: e.end, at: spokenTime(hhmm(e.start)), until: spokenTime(hhmm(e.end)), location: e.location }))
+  const events: FactEvent[] = timed.map((e) => ({ id: e.id, title: e.title, start: e.start, end: e.end, at: spokenTime(hhmm(e.start)), until: spokenTime(hhmm(e.end)), location: e.location, joinUrl: e.joinUrl, url: e.url }))
 
   // Free blocks of an hour or more in a 9-to-7 day, from the call time on.
   const freeBlocks: { from: string; to: string }[] = []

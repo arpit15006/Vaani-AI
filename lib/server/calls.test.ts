@@ -5,7 +5,7 @@ import { MockLanguageModelV4 } from "ai/test"
 import { CLIENT_OPTIONS, collections, ensureIndexes } from "@/lib/db/mongo"
 import { createSession, saveWorkspace } from "@/lib/db/sessions"
 import type { SessionDoc } from "@/lib/db/schema"
-import { briefingForCaller, changesSince, createPairCode, markAnswered, prepareCall, redeemDeviceToken, redeemPairCode, runCallPass, saveCallSettings } from "./calls"
+import { briefingForCaller, changesSince, createPairCode, getCallSettings, markAnswered, nextCallPlan, prepareCall, redeemDeviceToken, redeemPairCode, runCallPass, saveCallSettings, snoozeCall } from "./calls"
 import type { PushPayload, Sender } from "./push"
 
 // Offline: no weather, and triage (a model call per email) is tested elsewhere.
@@ -167,5 +167,90 @@ describe("pairing the iPhone app", () => {
     expect(await redeemPairCode(db, code, "again")).toBeNull() // single use
     expect((await redeemDeviceToken(db, paired!.token))?._id).toBe(session._id)
     expect(await redeemDeviceToken(db, "vdev_" + "x".repeat(43))).toBeNull()
+  })
+})
+
+describe("ringing the iPhone as a real call", () => {
+  it("sends one VoIP push at call time and drops dead tokens", async () => {
+    const { redeemPairCode: redeem, createPairCode: code, saveCallSettings: save, saveVoipToken } = await import("./calls")
+    const s = await setup()
+    await save(db, s.session, { enabled: true, time: "06:00", days: EVERY_DAY, timeZone: TZ, webPush: false, ring: "call" }, ist("05:00"))
+    const pair = async (name: string) => {
+      const { code: c } = await code(db, s.session, ist("05:00"))
+      const paired = await redeem(db, c, name, ist("05:00"))
+      const id = (await import("node:crypto")).createHash("sha256").update(paired!.token).digest("base64url")
+      return id
+    }
+    const live = await pair("iPhone")
+    const dead = await pair("Old iPhone")
+    await saveVoipToken(db, live, "a".repeat(64), "development")
+    await saveVoipToken(db, dead, "b".repeat(64), "development")
+    const pushes: { token: string; payload: Record<string, unknown>; at: Date }[] = []
+    let clock = ist("05:00")
+    const voip = async (d: { token: string }, payload: Record<string, unknown>) => {
+      pushes.push({ token: d.token, payload, at: clock })
+      return d.token.startsWith("b") ? ("gone" as const) : ("ok" as const)
+    }
+    for (let t = ist("05:50").getTime(); t <= ist("06:12").getTime(); t += 60_000) {
+      clock = new Date(t)
+      await runCallPass(db, { voip, send: s.send, now: clock, model: null })
+    }
+    expect(pushes.filter((p) => p.token.startsWith("a")).map((p) => p.at.toISOString())).toEqual([ist("06:00").toISOString()])
+    expect(pushes[0].payload).toEqual({ kind: "vaani-call", id: "2026-09-25", caller: "Vaani" })
+    expect((await collections(db).deviceTokens.findOne({ _id: dead }))?.voipToken).toBeUndefined()
+    expect(s.pushes).toEqual([]) // the browser wasn't chosen
+  })
+
+  it("signs the APNs provider token with ES256", async () => {
+    const { generateKeyPairSync, verify } = await import("node:crypto")
+    const { providerToken } = await import("./apns")
+    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" })
+    const token = providerToken({ keyId: "KEY123", teamId: "TEAM456", privateKey: privateKey.export({ type: "pkcs8", format: "pem" }).toString(), bundleId: "x" }, 1_790_000_000_000)
+    const [h, c, sig] = token.split(".")
+    expect(JSON.parse(Buffer.from(h, "base64url").toString())).toEqual({ alg: "ES256", kid: "KEY123" })
+    expect(JSON.parse(Buffer.from(c, "base64url").toString())).toEqual({ iss: "TEAM456", iat: 1_790_000_000 })
+    expect(verify("sha256", Buffer.from(`${h}.${c}`), { key: publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(sig, "base64url"))).toBe(true)
+  })
+})
+
+describe("snooze", () => {
+  it("prepares a fresh briefing a few minutes before it rings back", async () => {
+    const s = await setup()
+    const snoozed = await snoozeCall(db, s.session, { from: "2026-09-25", minutes: 10, now: ist("06:01") })
+    expect(snoozed).toEqual({ id: "2026-09-25~0611", callAt: "2026-09-25T06:11", at: "6:11 AM" })
+    const _id = `${s.session._id}:2026-09-25~0611`
+    await runCallPass(db, { now: ist("06:02"), model: null })
+    expect(await collections(db).callBriefings.findOne({ _id })).toMatchObject({ status: "preparing", snoozeOf: "2026-09-25" })
+    await runCallPass(db, { now: ist("06:05"), model: null })
+    expect(await collections(db).callBriefings.findOne({ _id })).toMatchObject({ status: "ready", callAt: "2026-09-25T06:11" })
+    const b = await briefingForCaller(db, s.session, { timeZone: TZ, date: "2026-09-25~0611", now: ist("06:11") })
+    expect(b.id).toBe("2026-09-25~0611")
+    expect(b.sections[0].id).toBe("hello")
+    expect(b.followUps.emails.length).toBeGreaterThan(0)
+  })
+
+  it("makes it on the spot if the scheduler never got to it", async () => {
+    const s = await setup()
+    await snoozeCall(db, s.session, { from: "2026-09-25", minutes: 5, now: ist("06:01") })
+    const b = await briefingForCaller(db, s.session, { timeZone: TZ, date: "2026-09-25~0606", now: ist("06:06") })
+    expect(b.sections.length).toBeGreaterThan(2)
+  })
+})
+
+describe("per-day times and smart wake", () => {
+  it("keeps per-day times and drops one-off dates once they pass", async () => {
+    const s = await setup()
+    await saveCallSettings(db, s.session, { enabled: true, time: "06:00", days: EVERY_DAY, timeZone: TZ, perDay: { "6": "08:30" }, overrides: { "2026-09-20": "05:00", "2099-01-01": "05:30" } })
+    const got = await getCallSettings(db, s.session)
+    expect(got.perDay).toEqual({ "6": "08:30" })
+    expect(got.overrides).toEqual({ "2099-01-01": "05:30" })
+  })
+
+  it("suggests an earlier call when the first meeting is too close", async () => {
+    const s = await setup("09:30") // the demo's standup is at 10:00
+    const plan = await nextCallPlan(db, s.session, ist("05:00"))
+    expect(plan).toMatchObject({ callAt: "2026-09-25T09:30", first: { title: "Daily standup", at: "10 AM" }, suggest: "09:00" })
+    await saveCallSettings(db, s.session, { enabled: true, time: "06:00", days: EVERY_DAY, timeZone: TZ })
+    expect((await nextCallPlan(db, s.session, ist("05:00")))?.suggest).toBeNull()
   })
 })

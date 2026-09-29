@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto"
 import { getDb } from "@/lib/db/mongo"
 import { runBackgroundAgent } from "@/lib/server/background"
+import { apnsConfig, createVoipSender } from "@/lib/server/apns"
 import { runCallPass } from "@/lib/server/calls"
 import { jsonError } from "@/lib/server/http"
 import { pushConfigured, runProactivePass, webPushSender } from "@/lib/server/push"
@@ -28,7 +29,8 @@ export async function GET(req: Request) {
   const deadline = Date.now() + 45_000
   const reminders = await runProactivePass(db, webPushSender)
   // Backup for the per-minute /api/cron/calls scheduler.
-  const calls = await runCallPass(db, { send: webPushSender, deadline })
+  const apns = apnsConfig()
+  const calls = await runCallPass(db, { send: webPushSender, voip: apns ? createVoipSender(apns) : undefined, deadline })
   const routines = await runDueRoutines(db, { send: webPushSender, deadline })
   const background = await runBackgroundAgent(db, { send: webPushSender, deadline })
   return Response.json({ reminders, calls, routines, background })

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Vaani's look, carried over from the website: near-black ink, white type,
-/// greys for everything secondary, a faint grid and a soft light at the top.
+/// greys for everything secondary and a soft light at the top.
 /// Colour is rare and means something: green to answer, red to hang up,
 /// amber for "needs attention", and the site's cool blue for live moments.
 nonisolated enum Theme {
@@ -31,31 +31,13 @@ nonisolated enum Theme {
     }
 }
 
-/// The app's backdrop: ink, a 44-point grid that fades out from the top, and a soft light, like the website.
+/// The app's backdrop: near-black ink with a soft light at the top, like the website (no grid).
 struct Backdrop: View {
     var glow: Double = 1
 
     var body: some View {
         ZStack {
             Theme.ink
-            Canvas { context, size in
-                let step: CGFloat = 44
-                var path = Path()
-                var x: CGFloat = 0
-                while x <= size.width {
-                    path.move(to: CGPoint(x: x, y: 0))
-                    path.addLine(to: CGPoint(x: x, y: size.height))
-                    x += step
-                }
-                var y: CGFloat = 0
-                while y <= size.height {
-                    path.move(to: CGPoint(x: 0, y: y))
-                    path.addLine(to: CGPoint(x: size.width, y: y))
-                    y += step
-                }
-                context.stroke(path, with: .color(.white.opacity(0.05)), lineWidth: 0.5)
-            }
-            .mask(RadialGradient(colors: [.black, .black.opacity(0.3), .clear], center: .top, startRadius: 0, endRadius: 520))
             RadialGradient(colors: [.white.opacity(0.10 * glow), .clear], center: UnitPoint(x: 0.5, y: -0.05), startRadius: 0, endRadius: 460)
         }
         .ignoresSafeArea()
@@ -103,7 +85,7 @@ struct Wordmark: View {
     }
 }
 
-/// A quiet card: dark glass on the grid, a hairline edge.
+/// A quiet card: dark glass, a hairline edge.
 struct Card<Content: View>: View {
     var padding: CGFloat = 20
     @ViewBuilder var content: Content

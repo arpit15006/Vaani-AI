@@ -13,6 +13,8 @@ interface Settings {
   days: number[]
   webPush: boolean
   next: string | null
+  /** Whose data the call reads: the connected Google account, or the demo workspace. */
+  mode?: "google" | "demo"
 }
 interface Device {
   id: string
@@ -207,6 +209,12 @@ export function MorningCallPanel() {
           {busy === "pair" ? <Loader2 className="animate-spin" /> : <Smartphone />} Connect iPhone
         </Button>
       </div>
+
+      {settings.mode === "demo" && (
+        <p className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+          Calls now read the demo calendar and inbox. Connect Google (the button at the top) and they use your real day, on this browser and any paired iPhone.
+        </p>
+      )}
 
       {pairing && left > 0 && (
         <div className="animate-rise flex gap-4 rounded-2xl border border-border/60 bg-muted/30 p-3">

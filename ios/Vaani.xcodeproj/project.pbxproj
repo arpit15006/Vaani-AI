@@ -7,55 +7,140 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		010D4B4FDA25C4754534B3E6 /* CallActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 487A73929D30619269A4559E /* CallActivity.swift */; };
+		12972259E0AAA9975398C00D /* WidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8A408E8EEABD5C253B205CB /* WidgetSnapshot.swift */; };
 		163489E517DEC27E70A79CA8 /* Geist.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 24A7247C6EBFD1AB56E4E99F /* Geist.ttf */; };
+		16386BD2756FD4DA82B3C096 /* RingSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 330D79C1C31D87B972646FE3 /* RingSettings.swift */; };
 		16856BB097FA5364A825B251 /* CallIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47DB91907076FFA9B9FD9C82 /* CallIntents.swift */; };
 		179906A660997022678FD948 /* Orbitron.ttf in Resources */ = {isa = PBXBuildFile; fileRef = C907C65B51D4137F14A835DD /* Orbitron.ttf */; };
+		18B9EA41F9385DBA54D58F23 /* Orbitron.ttf in Resources */ = {isa = PBXBuildFile; fileRef = C907C65B51D4137F14A835DD /* Orbitron.ttf */; };
 		1AA91048AB80BA2E5E799726 /* AlarmScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33AF3B4E986E16C2C8DB9FF5 /* AlarmScheduler.swift */; };
 		1C6F8E9F710031875B792A67 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABE2FAD0166C9B7917253EA5 /* Models.swift */; };
+		206DB099A313CA59287DC5E4 /* CallPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5919DFDD4660B0C855F2E08B /* CallPreferences.swift */; };
 		21B9E2AE09961C49118197A9 /* CallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C667359DA3943604A169153 /* CallView.swift */; };
-		25CC04C78E3B8D98D338BEBE /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 330547C84F97DA070DB3AEE6 /* Theme.swift */; };
+		2213B59473DC0792E5783EFA /* SplineRobot.swift in Sources */ = {isa = PBXBuildFile; fileRef = BACB4D70F194C7FEC86018F0 /* SplineRobot.swift */; };
+		27397C7D5B6E50565337BFE8 /* Geist-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = A4B1046630BED6BDBFFC6F37 /* Geist-OFL.txt */; };
+		2773E3A0522187FC8C32AB6E /* WidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8A408E8EEABD5C253B205CB /* WidgetSnapshot.swift */; };
+		2DE023AE7D4011D91FBA9F0C /* vaani-pulse.caf in Resources */ = {isa = PBXBuildFile; fileRef = A6A06D9D674A10BF8789619F /* vaani-pulse.caf */; };
+		33F51F1C0DB49A645F8B4879 /* Orbitron-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = AEC50260E3DD079F91270619 /* Orbitron-OFL.txt */; };
 		372D302089DDFF6843123BDB /* Orb.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8FF8C46BBDDEF278B6D6467 /* Orb.swift */; };
+		42882C8A61DFCEE8EAA096CD /* CallActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 487A73929D30619269A4559E /* CallActivity.swift */; };
 		43995089548D8B372967A8CB /* VoicePickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B5018DDB229898A30EB92A4 /* VoicePickerView.swift */; };
+		4E02A77216C4324E24EB7261 /* IntroView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BC783D801B6DCDBAF16ACEE /* IntroView.swift */; };
 		501705EF1C624E5BE6A5A4DD /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8CEFF8C9A237E0B92F033EB /* HomeView.swift */; };
+		583E43CC59721AF4982BF4B7 /* BriefingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86523B389E5C46A067199583 /* BriefingStore.swift */; };
+		62489C9A6C24401AA5462275 /* Listener.swift in Sources */ = {isa = PBXBuildFile; fileRef = 910E09084C4B05941193621A /* Listener.swift */; };
+		66DB1E1D229FBB7EA5220F55 /* BriefingSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98A25F61B43F680ACE17130D /* BriefingSettings.swift */; };
+		6A5003FA2127F09D273F7F04 /* ScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E44EBF266D1428EBAD46B66C /* ScannerView.swift */; };
 		6A685EEF2DAA21A5238D929D /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9FA4058E7CA0EAFE818BAAE /* AppState.swift */; };
 		6C2115080BF39B87CA873B18 /* VoiceCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9B4A529A8CA6CB55784BE44 /* VoiceCatalog.swift */; };
+		6E18F99C6A31AE5D13D23146 /* RingPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = A97E28157883FEA3FA1D8B0F /* RingPreferences.swift */; };
+		6F1BE864493EE9FA37186901 /* SmartWakeCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65F6175718954C5DDED82293 /* SmartWakeCard.swift */; };
 		7534F204D0F9D2E21A6E7F0D /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E707ED344A18F2E7FE50AA2D /* OnboardingView.swift */; };
+		77F7FB4B4C4CDB8EDF705B83 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6570C174A52F05BACE829A4 /* Theme.swift */; };
 		7B07DDDEDD8770EFF29B406B /* vaani-ring.caf in Resources */ = {isa = PBXBuildFile; fileRef = 14460C3130B448DCC4CB38E1 /* vaani-ring.caf */; };
+		7ECDCB3A70EC9DCE6D347CCF /* Replies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B101E0CC63072400E09FC3D /* Replies.swift */; };
+		8A9D4CAD99C2D2A7802552C6 /* CallLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21BC23C294CA437A2152D86B /* CallLiveActivity.swift */; };
 		8D9D824495D3A39237BC3D76 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B8F53F97A4F7F7A3F1CA1BF8 /* Assets.xcassets */; };
 		8F2A20887DFE24B7AC879679 /* Geist-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = A4B1046630BED6BDBFFC6F37 /* Geist-OFL.txt */; };
+		9544996E8CA3BF6FAB329C51 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24136359FB6032ADFC81E6C9 /* HistoryView.swift */; };
+		99870E6A01FAC40FC50A13E1 /* CallActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52EB5C6FCF8B91B328275B8B /* CallActivityController.swift */; };
 		A55D5EB4327F28628488BB4D /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CE1121D59B688CA808DC22E /* API.swift */; };
 		A78A512D71A2A97986BC5438 /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DDE1078F308555CBD916927 /* Keychain.swift */; };
+		AE0EC584E9C22A1626EF2D49 /* robot.html in Resources */ = {isa = PBXBuildFile; fileRef = D10CE797E79B910722849996 /* robot.html */; };
+		AE50889AEAC83703B9301A1D /* vaani-glass.caf in Resources */ = {isa = PBXBuildFile; fileRef = 47025F742A5EFDF9E94D61B4 /* vaani-glass.caf */; };
+		B0738C0C254158795ADE28A0 /* NextCallWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8A7422A202428959B2DE770 /* NextCallWidget.swift */; };
+		C728687F2698C4F1F4EC218B /* Geist.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 24A7247C6EBFD1AB56E4E99F /* Geist.ttf */; };
+		D4CEF6E4FDE39D87DA574EE6 /* CallManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AB6418339325FB91162C1AE /* CallManager.swift */; };
+		DA40541258C775F0ACE1272A /* vaani-sunrise.caf in Resources */ = {isa = PBXBuildFile; fileRef = BB5F70BDC807264FE50485C7 /* vaani-sunrise.caf */; };
 		DC1D731AE94BEB62ACF6E151 /* Sample.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3697FBAF3AFA4AA4C383FA60 /* Sample.swift */; };
+		DD7A1EDCDCB00BBA2D928140 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6570C174A52F05BACE829A4 /* Theme.swift */; };
+		E3729ABFFF6CD7F29821DB57 /* VaaniWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D23E1D721A380382023A25C2 /* VaaniWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		E4166A5E2AA3FBBF3B603170 /* Orbitron-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = AEC50260E3DD079F91270619 /* Orbitron-OFL.txt */; };
 		EDC61E7D4C5F8CFCE84D3A44 /* VaaniApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A7D3E09D6B163028CCAA84C /* VaaniApp.swift */; };
+		EDDFBAC7E7FC401C43DA3D10 /* CallSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A62F2A01EFCC5C0C478E64E /* CallSession.swift */; };
 		F0E00045C607A143BDC0A554 /* BriefingPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37F06D8EB8DFD2CCC6FDD922 /* BriefingPlayer.swift */; };
+		F6A19CE32960E00A900BBC44 /* VaaniWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B5B81B2BC86B057FBAB02D4 /* VaaniWidgets.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		33BC80478CC30EA4C85EE3B1 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E2634C81733B463937BEF60F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = BD4126113907998ED06BAAB0;
+			remoteInfo = VaaniWidgets;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		1095EC0F0A724CC0280793E6 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				E3729ABFFF6CD7F29821DB57 /* VaaniWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		0B5018DDB229898A30EB92A4 /* VoicePickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoicePickerView.swift; sourceTree = "<group>"; };
+		0B5B81B2BC86B057FBAB02D4 /* VaaniWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaaniWidgets.swift; sourceTree = "<group>"; };
 		0DDE1078F308555CBD916927 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
 		14460C3130B448DCC4CB38E1 /* vaani-ring.caf */ = {isa = PBXFileReference; path = "vaani-ring.caf"; sourceTree = "<group>"; };
+		1AB6418339325FB91162C1AE /* CallManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallManager.swift; sourceTree = "<group>"; };
 		1CE1121D59B688CA808DC22E /* API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
+		21BC23C294CA437A2152D86B /* CallLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallLiveActivity.swift; sourceTree = "<group>"; };
+		23B1DEEDD53CD2BD3F9B2E94 /* VaaniWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = VaaniWidgets.entitlements; sourceTree = "<group>"; };
+		24136359FB6032ADFC81E6C9 /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
 		24A7247C6EBFD1AB56E4E99F /* Geist.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Geist.ttf; sourceTree = "<group>"; };
-		330547C84F97DA070DB3AEE6 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		330D79C1C31D87B972646FE3 /* RingSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RingSettings.swift; sourceTree = "<group>"; };
 		33AF3B4E986E16C2C8DB9FF5 /* AlarmScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlarmScheduler.swift; sourceTree = "<group>"; };
 		3697FBAF3AFA4AA4C383FA60 /* Sample.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sample.swift; sourceTree = "<group>"; };
 		37F06D8EB8DFD2CCC6FDD922 /* BriefingPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BriefingPlayer.swift; sourceTree = "<group>"; };
 		3A7D3E09D6B163028CCAA84C /* VaaniApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaaniApp.swift; sourceTree = "<group>"; };
 		3C667359DA3943604A169153 /* CallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallView.swift; sourceTree = "<group>"; };
+		47025F742A5EFDF9E94D61B4 /* vaani-glass.caf */ = {isa = PBXFileReference; path = "vaani-glass.caf"; sourceTree = "<group>"; };
 		47DB91907076FFA9B9FD9C82 /* CallIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallIntents.swift; sourceTree = "<group>"; };
+		487A73929D30619269A4559E /* CallActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallActivity.swift; sourceTree = "<group>"; };
+		52EB5C6FCF8B91B328275B8B /* CallActivityController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallActivityController.swift; sourceTree = "<group>"; };
+		5919DFDD4660B0C855F2E08B /* CallPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallPreferences.swift; sourceTree = "<group>"; };
+		65F6175718954C5DDED82293 /* SmartWakeCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartWakeCard.swift; sourceTree = "<group>"; };
+		7B101E0CC63072400E09FC3D /* Replies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Replies.swift; sourceTree = "<group>"; };
+		86523B389E5C46A067199583 /* BriefingStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BriefingStore.swift; sourceTree = "<group>"; };
+		910E09084C4B05941193621A /* Listener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Listener.swift; sourceTree = "<group>"; };
+		98A25F61B43F680ACE17130D /* BriefingSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BriefingSettings.swift; sourceTree = "<group>"; };
+		9A62F2A01EFCC5C0C478E64E /* CallSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallSession.swift; sourceTree = "<group>"; };
+		9BC783D801B6DCDBAF16ACEE /* IntroView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntroView.swift; sourceTree = "<group>"; };
 		A1F6F835F6569D1ACABF6C19 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		A4B1046630BED6BDBFFC6F37 /* Geist-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Geist-OFL.txt"; sourceTree = "<group>"; };
+		A6A06D9D674A10BF8789619F /* vaani-pulse.caf */ = {isa = PBXFileReference; path = "vaani-pulse.caf"; sourceTree = "<group>"; };
 		A8CEFF8C9A237E0B92F033EB /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		A97E28157883FEA3FA1D8B0F /* RingPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RingPreferences.swift; sourceTree = "<group>"; };
 		A9FA4058E7CA0EAFE818BAAE /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		ABE2FAD0166C9B7917253EA5 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		AEC50260E3DD079F91270619 /* Orbitron-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Orbitron-OFL.txt"; sourceTree = "<group>"; };
 		B7B646BE3DACA940B8612B80 /* Vaani.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Vaani.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B85D8C4098E92014D3D1BF77 /* Vaani.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Vaani.entitlements; sourceTree = "<group>"; };
+		B8A408E8EEABD5C253B205CB /* WidgetSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSnapshot.swift; sourceTree = "<group>"; };
 		B8F53F97A4F7F7A3F1CA1BF8 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B8FF8C46BBDDEF278B6D6467 /* Orb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Orb.swift; sourceTree = "<group>"; };
 		B9B4A529A8CA6CB55784BE44 /* VoiceCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceCatalog.swift; sourceTree = "<group>"; };
+		BACB4D70F194C7FEC86018F0 /* SplineRobot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplineRobot.swift; sourceTree = "<group>"; };
+		BB5F70BDC807264FE50485C7 /* vaani-sunrise.caf */ = {isa = PBXFileReference; path = "vaani-sunrise.caf"; sourceTree = "<group>"; };
+		C8A7422A202428959B2DE770 /* NextCallWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NextCallWidget.swift; sourceTree = "<group>"; };
 		C907C65B51D4137F14A835DD /* Orbitron.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Orbitron.ttf; sourceTree = "<group>"; };
+		D10CE797E79B910722849996 /* robot.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = robot.html; sourceTree = "<group>"; };
+		D23E1D721A380382023A25C2 /* VaaniWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = VaaniWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		DA4C41185FD007E2A3BC77AA /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		E44EBF266D1428EBAD46B66C /* ScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScannerView.swift; sourceTree = "<group>"; };
+		E6570C174A52F05BACE829A4 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		E707ED344A18F2E7FE50AA2D /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
+		"TEMP_FCB0B53D-0B98-4197-8A0C-AE153D198FC8" /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -63,6 +148,7 @@
 			isa = PBXGroup;
 			children = (
 				37F06D8EB8DFD2CCC6FDD922 /* BriefingPlayer.swift */,
+				910E09084C4B05941193621A /* Listener.swift */,
 				B9B4A529A8CA6CB55784BE44 /* VoiceCatalog.swift */,
 			);
 			path = Voice;
@@ -73,6 +159,8 @@
 			children = (
 				33AF3B4E986E16C2C8DB9FF5 /* AlarmScheduler.swift */,
 				47DB91907076FFA9B9FD9C82 /* CallIntents.swift */,
+				1AB6418339325FB91162C1AE /* CallManager.swift */,
+				A97E28157883FEA3FA1D8B0F /* RingPreferences.swift */,
 			);
 			path = Alarm;
 			sourceTree = "<group>";
@@ -80,11 +168,17 @@
 		2215D0243D23DBA8457B3B1F /* UI */ = {
 			isa = PBXGroup;
 			children = (
+				98A25F61B43F680ACE17130D /* BriefingSettings.swift */,
 				3C667359DA3943604A169153 /* CallView.swift */,
+				24136359FB6032ADFC81E6C9 /* HistoryView.swift */,
 				A8CEFF8C9A237E0B92F033EB /* HomeView.swift */,
+				9BC783D801B6DCDBAF16ACEE /* IntroView.swift */,
 				E707ED344A18F2E7FE50AA2D /* OnboardingView.swift */,
 				B8FF8C46BBDDEF278B6D6467 /* Orb.swift */,
-				330547C84F97DA070DB3AEE6 /* Theme.swift */,
+				330D79C1C31D87B972646FE3 /* RingSettings.swift */,
+				E44EBF266D1428EBAD46B66C /* ScannerView.swift */,
+				65F6175718954C5DDED82293 /* SmartWakeCard.swift */,
+				BACB4D70F194C7FEC86018F0 /* SplineRobot.swift */,
 				0B5018DDB229898A30EB92A4 /* VoicePickerView.swift */,
 			);
 			path = UI;
@@ -104,7 +198,9 @@
 		2D8B3628BB9960C678D30E73 = {
 			isa = PBXGroup;
 			children = (
+				4C9F3806919532031AC0ECAF /* Shared */,
 				2FF09BB9F180121BA974EE02 /* Vaani */,
+				4EECE826A50054E323988CC9 /* VaaniWidgets */,
 				CD7A328AF52F78C61BC7A739 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -113,8 +209,10 @@
 			isa = PBXGroup;
 			children = (
 				A1F6F835F6569D1ACABF6C19 /* Info.plist */,
+				B85D8C4098E92014D3D1BF77 /* Vaani.entitlements */,
 				17C5049B81DEF66C26759F1D /* Alarm */,
 				363CC874B613D6E212D7C61C /* App */,
+				7100AE57E5C2574FD936E163 /* Call */,
 				2C73640C90CAF7A5E55E3A7A /* Core */,
 				4C23D13ADD2409632E08F929 /* Resources */,
 				2215D0243D23DBA8457B3B1F /* UI */,
@@ -136,10 +234,48 @@
 			isa = PBXGroup;
 			children = (
 				B8F53F97A4F7F7A3F1CA1BF8 /* Assets.xcassets */,
+				47025F742A5EFDF9E94D61B4 /* vaani-glass.caf */,
+				A6A06D9D674A10BF8789619F /* vaani-pulse.caf */,
 				14460C3130B448DCC4CB38E1 /* vaani-ring.caf */,
+				BB5F70BDC807264FE50485C7 /* vaani-sunrise.caf */,
 				AD1A982D0003AC97CD916136 /* Fonts */,
+				FCCA9AF8725F9942C57E9F89 /* Spline */,
 			);
 			path = Resources;
+			sourceTree = "<group>";
+		};
+		4C9F3806919532031AC0ECAF /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				487A73929D30619269A4559E /* CallActivity.swift */,
+				E6570C174A52F05BACE829A4 /* Theme.swift */,
+				B8A408E8EEABD5C253B205CB /* WidgetSnapshot.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		4EECE826A50054E323988CC9 /* VaaniWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				21BC23C294CA437A2152D86B /* CallLiveActivity.swift */,
+				DA4C41185FD007E2A3BC77AA /* Info.plist */,
+				C8A7422A202428959B2DE770 /* NextCallWidget.swift */,
+				23B1DEEDD53CD2BD3F9B2E94 /* VaaniWidgets.entitlements */,
+				0B5B81B2BC86B057FBAB02D4 /* VaaniWidgets.swift */,
+			);
+			path = VaaniWidgets;
+			sourceTree = "<group>";
+		};
+		7100AE57E5C2574FD936E163 /* Call */ = {
+			isa = PBXGroup;
+			children = (
+				86523B389E5C46A067199583 /* BriefingStore.swift */,
+				52EB5C6FCF8B91B328275B8B /* CallActivityController.swift */,
+				5919DFDD4660B0C855F2E08B /* CallPreferences.swift */,
+				9A62F2A01EFCC5C0C478E64E /* CallSession.swift */,
+				7B101E0CC63072400E09FC3D /* Replies.swift */,
+			);
+			path = Call;
 			sourceTree = "<group>";
 		};
 		AD1A982D0003AC97CD916136 /* Fonts */ = {
@@ -157,8 +293,25 @@
 			isa = PBXGroup;
 			children = (
 				B7B646BE3DACA940B8612B80 /* Vaani.app */,
+				D23E1D721A380382023A25C2 /* VaaniWidgets.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		FCCA9AF8725F9942C57E9F89 /* Spline */ = {
+			isa = PBXGroup;
+			children = (
+				D10CE797E79B910722849996 /* robot.html */,
+			);
+			path = Spline;
+			sourceTree = "<group>";
+		};
+		"TEMP_4C9F8137-1345-400B-A234-03D0262011A0" /* ios */ = {
+			isa = PBXGroup;
+			children = (
+				"TEMP_FCB0B53D-0B98-4197-8A0C-AE153D198FC8" /* Signing.xcconfig */,
+			);
+			path = ios;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -170,10 +323,12 @@
 			buildPhases = (
 				D113906458B521C6668BEF4D /* Sources */,
 				DB022061FEBC7E16007E8818 /* Resources */,
+				1095EC0F0A724CC0280793E6 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				056A94E17F2F677C133CA425 /* PBXTargetDependency */,
 			);
 			name = Vaani;
 			packageProductDependencies = (
@@ -181,6 +336,24 @@
 			productName = Vaani;
 			productReference = B7B646BE3DACA940B8612B80 /* Vaani.app */;
 			productType = "com.apple.product-type.application";
+		};
+		BD4126113907998ED06BAAB0 /* VaaniWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CE3FF0F586B07FACDF99DF60 /* Build configuration list for PBXNativeTarget "VaaniWidgets" */;
+			buildPhases = (
+				26AF1F717BE22943F84DBEFF /* Sources */,
+				F3F95E8C85143C9ED02805CF /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = VaaniWidgets;
+			packageProductDependencies = (
+			);
+			productName = VaaniWidgets;
+			productReference = D23E1D721A380382023A25C2 /* VaaniWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -192,7 +365,9 @@
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
 					A4A255C162602F921F8FADA5 = {
-						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+					BD4126113907998ED06BAAB0 = {
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -212,6 +387,7 @@
 			projectRoot = "";
 			targets = (
 				A4A255C162602F921F8FADA5 /* Vaani */,
+				BD4126113907998ED06BAAB0 /* VaaniWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -226,13 +402,41 @@
 				163489E517DEC27E70A79CA8 /* Geist.ttf in Resources */,
 				E4166A5E2AA3FBBF3B603170 /* Orbitron-OFL.txt in Resources */,
 				179906A660997022678FD948 /* Orbitron.ttf in Resources */,
+				AE0EC584E9C22A1626EF2D49 /* robot.html in Resources */,
+				AE50889AEAC83703B9301A1D /* vaani-glass.caf in Resources */,
+				2DE023AE7D4011D91FBA9F0C /* vaani-pulse.caf in Resources */,
 				7B07DDDEDD8770EFF29B406B /* vaani-ring.caf in Resources */,
+				DA40541258C775F0ACE1272A /* vaani-sunrise.caf in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F3F95E8C85143C9ED02805CF /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				27397C7D5B6E50565337BFE8 /* Geist-OFL.txt in Resources */,
+				C728687F2698C4F1F4EC218B /* Geist.ttf in Resources */,
+				33F51F1C0DB49A645F8B4879 /* Orbitron-OFL.txt in Resources */,
+				18B9EA41F9385DBA54D58F23 /* Orbitron.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		26AF1F717BE22943F84DBEFF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				42882C8A61DFCEE8EAA096CD /* CallActivity.swift in Sources */,
+				8A9D4CAD99C2D2A7802552C6 /* CallLiveActivity.swift in Sources */,
+				B0738C0C254158795ADE28A0 /* NextCallWidget.swift in Sources */,
+				77F7FB4B4C4CDB8EDF705B83 /* Theme.swift in Sources */,
+				F6A19CE32960E00A900BBC44 /* VaaniWidgets.swift in Sources */,
+				12972259E0AAA9975398C00D /* WidgetSnapshot.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		D113906458B521C6668BEF4D /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -241,29 +445,74 @@
 				1AA91048AB80BA2E5E799726 /* AlarmScheduler.swift in Sources */,
 				6A685EEF2DAA21A5238D929D /* AppState.swift in Sources */,
 				F0E00045C607A143BDC0A554 /* BriefingPlayer.swift in Sources */,
+				66DB1E1D229FBB7EA5220F55 /* BriefingSettings.swift in Sources */,
+				583E43CC59721AF4982BF4B7 /* BriefingStore.swift in Sources */,
+				010D4B4FDA25C4754534B3E6 /* CallActivity.swift in Sources */,
+				99870E6A01FAC40FC50A13E1 /* CallActivityController.swift in Sources */,
 				16856BB097FA5364A825B251 /* CallIntents.swift in Sources */,
+				D4CEF6E4FDE39D87DA574EE6 /* CallManager.swift in Sources */,
+				206DB099A313CA59287DC5E4 /* CallPreferences.swift in Sources */,
+				EDDFBAC7E7FC401C43DA3D10 /* CallSession.swift in Sources */,
 				21B9E2AE09961C49118197A9 /* CallView.swift in Sources */,
+				9544996E8CA3BF6FAB329C51 /* HistoryView.swift in Sources */,
 				501705EF1C624E5BE6A5A4DD /* HomeView.swift in Sources */,
+				4E02A77216C4324E24EB7261 /* IntroView.swift in Sources */,
 				A78A512D71A2A97986BC5438 /* Keychain.swift in Sources */,
+				62489C9A6C24401AA5462275 /* Listener.swift in Sources */,
 				1C6F8E9F710031875B792A67 /* Models.swift in Sources */,
 				7534F204D0F9D2E21A6E7F0D /* OnboardingView.swift in Sources */,
 				372D302089DDFF6843123BDB /* Orb.swift in Sources */,
+				7ECDCB3A70EC9DCE6D347CCF /* Replies.swift in Sources */,
+				6E18F99C6A31AE5D13D23146 /* RingPreferences.swift in Sources */,
+				16386BD2756FD4DA82B3C096 /* RingSettings.swift in Sources */,
 				DC1D731AE94BEB62ACF6E151 /* Sample.swift in Sources */,
-				25CC04C78E3B8D98D338BEBE /* Theme.swift in Sources */,
+				6A5003FA2127F09D273F7F04 /* ScannerView.swift in Sources */,
+				6F1BE864493EE9FA37186901 /* SmartWakeCard.swift in Sources */,
+				2213B59473DC0792E5783EFA /* SplineRobot.swift in Sources */,
+				DD7A1EDCDCB00BBA2D928140 /* Theme.swift in Sources */,
 				EDC61E7D4C5F8CFCE84D3A44 /* VaaniApp.swift in Sources */,
 				6C2115080BF39B87CA873B18 /* VoiceCatalog.swift in Sources */,
 				43995089548D8B372967A8CB /* VoicePickerView.swift in Sources */,
+				2773E3A0522187FC8C32AB6E /* WidgetSnapshot.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		056A94E17F2F677C133CA425 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = BD4126113907998ED06BAAB0 /* VaaniWidgets */;
+			targetProxy = 33BC80478CC30EA4C85EE3B1 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		35560E724B4DE562E1B7D36F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = VaaniWidgets/VaaniWidgets.entitlements;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = VaaniWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.arpit15006.vaani.widgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WIDGET_EXTENSION";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
 		86D00D8B562BFD91C23CB1CD /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Vaani/Vaani.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -283,6 +532,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Vaani/Vaani.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -299,6 +549,7 @@
 		};
 		9B0EF7115618DB06A7AE60C7 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = "TEMP_FCB0B53D-0B98-4197-8A0C-AE153D198FC8" /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -334,7 +585,6 @@
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = "";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -368,6 +618,7 @@
 		};
 		9D2003DDC0883D9A98495BD3 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = "TEMP_FCB0B53D-0B98-4197-8A0C-AE153D198FC8" /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -403,7 +654,6 @@
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = "";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -428,6 +678,25 @@
 			};
 			name = Release;
 		};
+		A8976AC182DBB88A3C2F3913 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = VaaniWidgets/VaaniWidgets.entitlements;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = VaaniWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.arpit15006.vaani.widgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WIDGET_EXTENSION";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -436,6 +705,15 @@
 			buildConfigurations = (
 				9360F368650BB3AD8D23BBE3 /* Debug */,
 				86D00D8B562BFD91C23CB1CD /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		CE3FF0F586B07FACDF99DF60 /* Build configuration list for PBXNativeTarget "VaaniWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				35560E724B4DE562E1B7D36F /* Debug */,
+				A8976AC182DBB88A3C2F3913 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

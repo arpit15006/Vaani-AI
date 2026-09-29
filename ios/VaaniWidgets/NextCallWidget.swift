@@ -1,0 +1,233 @@
+import SwiftUI
+import WidgetKit
+
+/// Home screen and lock screen: when Vaani calls next, and what needs
+/// attention today (once today's briefing is on the phone).
+struct NextCallWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "NextCall", provider: NextCallProvider()) { entry in
+            NextCallView(entry: entry)
+                .containerBackground(for: .widget) { WidgetBackdrop() }
+                .widgetURL(URL(string: "vaani://home"))
+        }
+        .configurationDisplayName("Morning call")
+        .description("When Vaani calls next, and what needs your attention today.")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryInline, .accessoryCircular])
+    }
+}
+
+nonisolated struct NextCallEntry: TimelineEntry {
+    let date: Date
+    let snapshot: WidgetSnapshot
+}
+
+nonisolated struct NextCallProvider: TimelineProvider {
+    func placeholder(in context: Context) -> NextCallEntry {
+        NextCallEntry(date: .now, snapshot: .sample)
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (NextCallEntry) -> Void) {
+        let saved = WidgetSnapshot.load()
+        completion(NextCallEntry(date: .now, snapshot: context.isPreview && !saved.paired ? .sample : saved))
+    }
+
+    /// Now, then again when the call has rung (so "next" moves on) and at midnight (so yesterday's items go).
+    func getTimeline(in context: Context, completion: @escaping (Timeline<NextCallEntry>) -> Void) {
+        let snapshot = WidgetSnapshot.load()
+        var dates = [Date.now]
+        if let next = snapshot.nextCall, next > .now { dates.append(next.addingTimeInterval(60)) }
+        if let midnight = Calendar.current.nextDate(after: .now, matching: DateComponents(hour: 0, minute: 1), matchingPolicy: .nextTime) { dates.append(midnight) }
+        let entries = dates.sorted().map { NextCallEntry(date: $0, snapshot: snapshot) }
+        completion(Timeline(entries: entries, policy: .after(dates.max()!.addingTimeInterval(60))))
+    }
+}
+
+struct NextCallView: View {
+    let entry: NextCallEntry
+    @Environment(\.widgetFamily) private var family
+
+    private var s: WidgetSnapshot { entry.snapshot }
+    /// The call time, if it's still ahead at this entry's moment.
+    private var next: Date? { s.enabled ? s.nextCall.flatMap { $0 > entry.date ? $0 : nil } : nil }
+    private var items: [WidgetSnapshot.Item] { s.hasToday(now: entry.date) ? s.attention : [] }
+
+    var body: some View {
+        switch family {
+        case .systemMedium: medium
+        case .accessoryRectangular: rectangular
+        case .accessoryInline: inline
+        case .accessoryCircular: circular
+        default: small
+        }
+    }
+
+    // MARK: Home screen
+
+    private var small: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                VaaniMark(size: 18)
+                Text(s.enabled ? "Next call" : "Morning call")
+                    .font(Theme.sans(12, .medium))
+                    .foregroundStyle(Theme.secondary)
+            }
+            Spacer(minLength: 6)
+            timeBlock(size: 38)
+            Spacer(minLength: 6)
+            if let first = items.first {
+                HStack(alignment: .top, spacing: 6) {
+                    Circle().fill(Theme.attention).frame(width: 6, height: 6).padding(.top, 5)
+                    Text(first.title)
+                        .font(Theme.sans(12, .medium))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(2)
+                }
+            } else {
+                Text(whenText)
+                    .font(Theme.sans(12))
+                    .foregroundStyle(Theme.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private var medium: some View {
+        HStack(alignment: .top, spacing: 16) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    VaaniMark(size: 18)
+                    Text("Vaani").font(Theme.display(13)).foregroundStyle(Theme.text)
+                }
+                Spacer(minLength: 6)
+                timeBlock(size: 40)
+                Text(whenText)
+                    .font(Theme.sans(12))
+                    .foregroundStyle(Theme.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                Link(destination: URL(string: "vaani://play")!) {
+                    Label("Play now", systemImage: "play.fill")
+                        .font(Theme.sans(12, .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .padding(.horizontal, 12)
+                        .frame(height: 28)
+                        .background(Capsule().fill(Theme.text))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(items.isEmpty ? "TODAY" : "NEEDS ATTENTION")
+                    .font(Theme.sans(10, .semibold))
+                    .tracking(1.2)
+                    .foregroundStyle(Theme.tertiary)
+                if items.isEmpty {
+                    Text(summaryText)
+                        .font(Theme.sans(13))
+                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(4)
+                } else {
+                    ForEach(Array(items.prefix(2).enumerated()), id: \.offset) { _, item in
+                        HStack(alignment: .top, spacing: 7) {
+                            Circle().fill(Theme.attention).frame(width: 6, height: 6).padding(.top, 5)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(item.title).font(Theme.sans(12, .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                                Text(item.detail).font(Theme.sans(11)).foregroundStyle(Theme.secondary).lineLimit(2)
+                            }
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    @ViewBuilder private func timeBlock(size: CGFloat) -> some View {
+        if let next {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(next.formatted(.dateTime.hour(.defaultDigits(amPM: .omitted)).minute()))
+                    .font(.custom("Geist", size: size).weight(.light))
+                    .tracking(-1.5)
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.text)
+                Text(next.formatted(.dateTime.hour(.defaultDigits(amPM: .abbreviated))).filter { $0.isLetter })
+                    .font(Theme.sans(size * 0.34, .medium))
+                    .foregroundStyle(Theme.secondary)
+            }
+            .minimumScaleFactor(0.7)
+            .lineLimit(1)
+        } else {
+            Text(s.paired ? "Off" : "Not paired")
+                .font(.custom("Geist", size: size * 0.8).weight(.light))
+                .foregroundStyle(Theme.tertiary)
+        }
+    }
+
+    private var whenText: String {
+        guard let next else { return s.paired ? "Turn it on in Vaani" : "Open Vaani to pair" }
+        let cal = Calendar.current
+        let day = cal.isDate(next, inSameDayAs: entry.date) ? "Today" : cal.isDate(next, inSameDayAs: entry.date.addingTimeInterval(86_400)) ? "Tomorrow" : next.formatted(.dateTime.weekday(.wide))
+        return "\(day) · \(s.ringStyle == "call" ? "as a call" : "rings on Silent")"
+    }
+
+    /// With today's briefing: "Nothing urgent. 2 meetings, 3 unread." Before it: when it'll be ready.
+    private var summaryText: String {
+        if s.hasToday(now: entry.date), let meetings = s.meetings, let unread = s.unread {
+            return "Nothing urgent. \(meetings == 1 ? "1 meeting" : "\(meetings) meetings"), \(unread) unread."
+        }
+        return next.map { "Your briefing will be ready by \($0.addingTimeInterval(-300).formatted(date: .omitted, time: .shortened))." } ?? "Nothing scheduled."
+    }
+
+    // MARK: Lock screen
+
+    private var rectangular: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 4) {
+                Image(systemName: "phone.fill").font(.system(size: 11, weight: .semibold))
+                Text(next.map { "Vaani · \($0.formatted(date: .omitted, time: .shortened))" } ?? "Vaani")
+                    .font(.system(size: 14, weight: .semibold))
+            }
+            .widgetAccentable()
+            if let first = items.first {
+                Text(first.title).font(.system(size: 13)).lineLimit(2)
+            } else {
+                Text(whenText).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var inline: some View {
+        Label(next.map { "Vaani \($0.formatted(date: .omitted, time: .shortened))" } ?? "Vaani off", systemImage: "phone.fill")
+    }
+
+    private var circular: some View {
+        ZStack {
+            AccessoryWidgetBackground()
+            VStack(spacing: 0) {
+                Image(systemName: "phone.fill").font(.system(size: 11, weight: .semibold)).widgetAccentable()
+                Text(next.map { $0.formatted(.dateTime.hour(.defaultDigits(amPM: .omitted)).minute()) } ?? "Off")
+                    .font(.system(size: 14, weight: .semibold))
+                    .minimumScaleFactor(0.6)
+            }
+        }
+    }
+}
+
+/// The app's backdrop, for widgets: ink with a soft light at the top.
+struct WidgetBackdrop: View {
+    var body: some View {
+        ZStack {
+            Theme.ink
+            RadialGradient(colors: [.white.opacity(0.12), .clear], center: UnitPoint(x: 0.5, y: -0.1), startRadius: 0, endRadius: 220)
+        }
+    }
+}
+
+#Preview(as: .systemMedium) {
+    NextCallWidget()
+} timeline: {
+    NextCallEntry(date: .now, snapshot: .sample)
+}

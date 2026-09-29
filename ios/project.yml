@@ -13,14 +13,16 @@ settings:
     MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
-    # Pick your Personal Team in Xcode (Signing & Capabilities); it's saved in xcuserdata, not here.
-    DEVELOPMENT_TEAM: ""
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
 targets:
   Vaani:
     type: application
     platform: iOS
     sources:
       - path: Vaani
+      - path: Shared
     info:
       path: Vaani/Info.plist
       properties:
@@ -32,15 +34,30 @@ targets:
         UIUserInterfaceStyle: Dark
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIAppFonts: [Geist.ttf, Orbitron.ttf]
-        UIBackgroundModes: [audio]
+        UIBackgroundModes: [audio, voip, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.arpit15006.vaani.prefetch]
+        NSSupportsLiveActivities: true
         NSAlarmKitUsageDescription: Vaani rings you at the time you choose with your morning briefing, even on Silent.
         NSCameraUsageDescription: Scan the pairing code shown in Vaani on the web.
+        NSMicrophoneUsageDescription: So you can answer Vaani on the call ("call me back in ten minutes", "reply to Priya"). She only listens right after she asks you something, and nothing is recorded.
+        NSSpeechRecognitionUsageDescription: Vaani understands your answers on the call on your iPhone. Nothing you say is recorded or stored.
+        NSUserActivityTypes: [INStartCallIntent]
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         CFBundleURLTypes:
           - CFBundleURLName: com.arpit15006.vaani
             CFBundleURLSchemes: [vaani]
+    # The App Group lets the widget read the next call (free accounts get one group).
+    # Call mode (a real call via VoIP push) needs an active Apple Developer membership:
+    # once it's active, uncomment `aps-environment` below and run `xcodegen generate`.
+    entitlements:
+      path: Vaani/Vaani.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.arpit15006.vaani]
+        # aps-environment: development
+    dependencies:
+      - target: VaaniWidgets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.arpit15006.vaani
@@ -49,3 +66,31 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         ENABLE_PREVIEWS: YES
         GENERATE_INFOPLIST_FILE: NO
+  VaaniWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: VaaniWidgets
+      - path: Shared
+      - path: Vaani/Resources/Fonts
+        buildPhase: resources
+    info:
+      path: VaaniWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Vaani
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIAppFonts: [Geist.ttf, Orbitron.ttf]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: VaaniWidgets/VaaniWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.arpit15006.vaani]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.arpit15006.vaani.widgets
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WIDGET_EXTENSION
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES

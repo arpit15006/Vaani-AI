@@ -3,8 +3,8 @@ import { MockLanguageModelV4 } from "ai/test"
 import { seedDemoState } from "@/lib/workspace/demo"
 import type { CalendarEvent } from "@/lib/workspace/types"
 import { buildCallFacts, relatedTo, type FactsInput } from "./facts"
-import { callNear, nextCall, spokenTime } from "./schedule"
-import { checkScript, templateScript, writeScript } from "./script"
+import { callNear, nextCall, spokenTime, timeOn, validOverrides, validPerDay } from "./schedule"
+import { addDepth, checkScript, templateScript, writeScript } from "./script"
 
 const TZ = "Asia/Kolkata"
 const NOW = new Date("2026-09-25T00:00:00Z") // Friday 05:30 in India
@@ -152,5 +152,50 @@ describe("writeScript", () => {
   it("never throws when the model does", async () => {
     expect((await writeScript(modelReturning([new Error("503 overloaded")]).model, f)).by).toBe("template")
     expect((await writeScript(null, f)).by).toBe("template")
+  })
+})
+
+describe("per-day times and one-off dates", () => {
+  const t = { time: "06:00", days: [1, 2, 3, 4, 5, 6], perDay: { "6": "08:30" }, overrides: { "2026-09-27": "07:15", "2026-09-29": "05:30" } }
+
+  it("uses the day's own time, a one-off date, or nothing", () => {
+    expect(timeOn(t, "2026-09-25")).toBe("06:00") // Friday
+    expect(timeOn(t, "2026-09-26")).toBe("08:30") // Saturday
+    expect(timeOn(t, "2026-09-27")).toBe("07:15") // Sunday is off, but the one-off rings
+    expect(timeOn(t, "2026-10-04")).toBeNull() // an ordinary Sunday
+    expect(timeOn(t, "2026-09-29")).toBe("05:30")
+  })
+
+  it("prepares and rings at the per-day time", () => {
+    expect(callNear(t, "2026-09-26T06:00")).toBeNull()
+    expect(callNear(t, "2026-09-26T08:20")).toMatchObject({ callAt: "2026-09-26T08:30", minutesToCall: 10 })
+    expect(nextCall(t, "2026-09-26T07:00")).toBe("2026-09-26T08:30")
+    expect(nextCall(t, "2026-09-26T09:00")).toBe("2026-09-27T07:15")
+  })
+
+  it("validates what the phone sends", () => {
+    expect(validPerDay({ "6": "08:30", "1": "06:00" }, "06:00")).toEqual({ "6": "08:30" })
+    expect(validPerDay({ "7": "08:30" }, "06:00")).toBeNull()
+    expect(validPerDay({ "1": "8:30" }, "06:00")).toBeNull()
+    expect(validOverrides({ "2026-09-24": "05:00", "2026-09-26": "05:30" }, "2026-09-25")).toEqual({ "2026-09-26": "05:30" })
+    expect(validOverrides({ tomorrow: "05:30" }, "2026-09-25")).toBeNull()
+  })
+})
+
+describe("quick and detailed versions", () => {
+  it("builds a short line and a fuller account from the facts alone", () => {
+    const f = facts()
+    const sections = addDepth(templateScript(f), f)
+    const byId = Object.fromEntries(sections.map((s) => [s.id, s]))
+    expect(byId.today.quick).toMatch(/^(One meeting|\d+ meetings) today, the first at /)
+    expect(byId.today.more).toContain("Here's the full day.")
+    expect(byId.inbox.quick).toMatch(/unread email/)
+    expect(byId.inbox.more).toContain("Priya")
+    expect(byId.inbox.more).not.toMatch(/phishing|verify your account/i)
+    expect(byId.weather.quick).toBe("Light rain, 20 to 28 degrees, so take an umbrella.")
+    expect(byId.hello.quick).toBeUndefined()
+    // Everything the quick and detailed versions add passes the same checker as the script.
+    const withMore = sections.map((s) => ({ ...s, text: [s.text, s.more].filter(Boolean).join(" ") }))
+    expect(checkScript(withMore, f).filter((p) => !/words in total|too long/.test(p))).toEqual([])
   })
 })

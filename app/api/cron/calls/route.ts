@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto"
 import { getDb } from "@/lib/db/mongo"
 import { runCallPass } from "@/lib/server/calls"
+import { apnsConfig, createVoipSender } from "@/lib/server/apns"
 import { jsonError } from "@/lib/server/http"
 import { pushConfigured, webPushSender } from "@/lib/server/push"
 
@@ -22,6 +23,7 @@ function authorized(req: Request): boolean {
 export async function GET(req: Request) {
   if (!authorized(req)) return jsonError(401, "Unauthorized.")
   const db = await getDb()
-  const stats = await runCallPass(db, { send: pushConfigured() ? webPushSender : undefined, deadline: Date.now() + 50_000 })
+  const apns = apnsConfig()
+  const stats = await runCallPass(db, { send: pushConfigured() ? webPushSender : undefined, voip: apns ? createVoipSender(apns) : undefined, deadline: Date.now() + 50_000 })
   return Response.json(stats)
 }

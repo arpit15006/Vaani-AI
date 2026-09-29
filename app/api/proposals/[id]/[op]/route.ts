@@ -3,12 +3,12 @@ import { collections } from "@/lib/db/mongo"
 import { drainScheduledEmails } from "@/lib/server/actions"
 import { jsonError } from "@/lib/server/http"
 import { approveProposal, ProposalError, publicProposal, rejectProposal } from "@/lib/server/proposals"
-import { requireSession } from "@/lib/server/require-session"
+import { requireCaller } from "@/lib/server/caller"
 
 /** POST /api/proposals/:id/approve {edits?} | reject */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string; op: string }> }) {
   const { id, op } = await ctx.params
-  const auth = await requireSession(req)
+  const auth = await requireCaller(req)
   if (auth instanceof Response) return auth
   const { db, session } = auth
   try {

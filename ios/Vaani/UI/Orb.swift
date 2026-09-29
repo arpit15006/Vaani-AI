@@ -2,13 +2,16 @@ import SwiftUI
 
 /// Vaani's voice orb: the website's graphite pearl, alive. It breathes when
 /// idle, sends out rings while calling, and swells with each word she speaks
-/// (driven by the speech engine's word timing, not a fake loop).
+/// (driven by the speech engine's word timing, not a fake loop). While she
+/// listens, rings draw inward and it swells with your voice.
 struct Orb: View {
-    enum Mode: Equatable { case idle, ringing, connecting, speaking, paused }
+    enum Mode: Equatable { case idle, ringing, connecting, speaking, paused, listening, thinking }
 
     var mode: Mode
     /// When the last word started, and roughly how long it is (for how big the pulse is).
     var lastWord: (at: Date, weight: Double)? = nil
+    /// Microphone level, 0...1, while listening.
+    var level: Double = 0
     var size: CGFloat = 220
 
     var body: some View {
@@ -19,13 +22,23 @@ struct Orb: View {
             let scale = 1 + breathe + energy * 0.07
 
             ZStack {
-                if mode == .ringing || mode == .connecting {
+                if mode == .ringing || mode == .connecting || mode == .thinking {
                     ForEach(0..<3, id: \.self) { i in
-                        let phase = (t / (mode == .ringing ? 1.8 : 2.6) + Double(i) / 3).truncatingRemainder(dividingBy: 1)
+                        let phase = (t / (mode == .ringing ? 1.8 : mode == .thinking ? 1.4 : 2.6) + Double(i) / 3).truncatingRemainder(dividingBy: 1)
                         Circle()
-                            .strokeBorder(Color.white.opacity(0.35 * (1 - phase)), lineWidth: 1.2)
+                            .strokeBorder((mode == .thinking ? Theme.live : Color.white).opacity(0.35 * (1 - phase)), lineWidth: 1.2)
                             .frame(width: size, height: size)
                             .scaleEffect(1 + phase * 0.95)
+                    }
+                }
+                if mode == .listening {
+                    // Rings drawing in: she's taking in what you say.
+                    ForEach(0..<3, id: \.self) { i in
+                        let phase = (t / 1.6 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
+                        Circle()
+                            .strokeBorder(Theme.answer.opacity(0.5 * phase), lineWidth: 1.4)
+                            .frame(width: size, height: size)
+                            .scaleEffect(1.9 - phase * 0.85)
                     }
                 }
 
@@ -73,9 +86,10 @@ struct Orb: View {
         .accessibilityHidden(true)
     }
 
-    private var haloColor: Color { mode == .speaking ? Theme.live : .white }
+    private var haloColor: Color { mode == .speaking ? Theme.live : mode == .listening ? Theme.answer : .white }
 
     private func energyNow(_ now: Date) -> Double {
+        if mode == .listening { return min(1, level * 1.3) }
         guard mode == .speaking, let word = lastWord else { return 0 }
         let since = now.timeIntervalSince(word.at)
         return max(0, min(1, word.weight)) * exp(-since / 0.22)

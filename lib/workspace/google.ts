@@ -35,6 +35,8 @@ interface GoogleEvent {
   start: { dateTime?: string; date?: string }
   end: { dateTime?: string; date?: string }
   attendees?: { email: string }[]
+  hangoutLink?: string
+  htmlLink?: string
 }
 
 interface GmailPart {
@@ -193,6 +195,8 @@ export class GoogleWorkspace implements Workspace {
       end: local(e.end),
       ...(e.location && { location: e.location }),
       ...(e.attendees?.length && { attendees: e.attendees.map((a) => a.email) }),
+      ...(e.hangoutLink?.startsWith("https://") && { joinUrl: e.hangoutLink }),
+      ...(e.htmlLink?.startsWith("https://") && { url: e.htmlLink }),
     }
   }
 

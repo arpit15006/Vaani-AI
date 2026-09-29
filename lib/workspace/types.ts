@@ -12,6 +12,10 @@ export const calendarEventSchema = z.object({
   end: localDateTime,
   location: z.string().max(200).optional(),
   attendees: z.array(z.string().max(200)).max(20).optional(),
+  /** Video call link (Google Meet), when the event has one. */
+  joinUrl: z.string().max(300).optional(),
+  /** The event in Google Calendar. */
+  url: z.string().max(500).optional(),
 })
 
 export const emailSchema = z.object({

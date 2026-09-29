@@ -3,6 +3,7 @@ import SwiftUI
 /// Every English voice on the phone, best first, with a preview.
 struct VoicePickerView: View {
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("vaani.voice") private var chosenID: String?
     @State private var chosen = VoiceCatalog.current?.id
     @State private var player = BriefingPlayer()
     private let voices = VoiceCatalog.english
@@ -37,7 +38,7 @@ struct VoicePickerView: View {
     private func row(_ v: VoiceOption) -> some View {
         Button {
             chosen = v.id
-            VoiceCatalog.chosenID = v.id
+            chosenID = v.id
             player.preview(v)
         } label: {
             HStack {

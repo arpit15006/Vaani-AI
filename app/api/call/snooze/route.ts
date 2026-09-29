@@ -1,0 +1,13 @@
+import { snoozeCall } from "@/lib/server/calls"
+import { requireCaller } from "@/lib/server/caller"
+import { jsonError } from "@/lib/server/http"
+
+/** POST /api/call/snooze {from, minutes}: call back later with a fresh briefing. The phone rings itself. */
+export async function POST(req: Request) {
+  const ctx = await requireCaller(req)
+  if (ctx instanceof Response) return ctx
+  const body = (await req.json().catch(() => null)) as { from?: unknown; minutes?: unknown } | null
+  const minutes = Number(body?.minutes)
+  if (!Number.isFinite(minutes) || minutes < 1 || minutes > 960) return jsonError(400, "Call back within 16 hours.")
+  return Response.json(await snoozeCall(ctx.db, ctx.session, { from: typeof body?.from === "string" ? body.from : "today", minutes }))
+}

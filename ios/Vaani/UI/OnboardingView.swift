@@ -103,14 +103,10 @@ struct OnboardingView: View {
         }
         .sensoryFeedback(.error, trigger: shake)
         .sensoryFeedback(.success, trigger: success)
-        .sheet(isPresented: $scanning) {
-            QRScanner { payload in
+        .fullScreenCover(isPresented: $scanning) {
+            ScannerView { payload in
                 scanning = false
-                guard let url = URL(string: payload), url.scheme == "vaani" else {
-                    error = "That isn't a Vaani code. Open Vaani on the web and tap Connect iPhone."
-                    shake += 1
-                    return
-                }
+                guard let url = URL(string: payload) else { return }
                 Task {
                     busy = true
                     if let message = await app.handle(url) {
@@ -121,9 +117,9 @@ struct OnboardingView: View {
                     }
                     busy = false
                 }
+            } onCancel: {
+                scanning = false
             }
-            .ignoresSafeArea()
-            .presentationDetents([.large])
         }
         .alert("Server", isPresented: $editingServer) {
             TextField("https://vaani-ai-pi.vercel.app", text: $serverText)
@@ -136,6 +132,8 @@ struct OnboardingView: View {
         }
         .onAppear {
             withAnimation(.smooth(duration: 1.1).delay(0.1)) { appeared = true }
+            // Sample mode (screenshots): "-screen scan" opens the scanner.
+            if app.demo, UserDefaults.standard.string(forKey: "screen") == "scan" { scanning = true }
         }
     }
 
@@ -247,41 +245,6 @@ struct Shake: ViewModifier {
                 SpringKeyframe(-8, duration: 0.07)
                 SpringKeyframe(5, duration: 0.07)
                 SpringKeyframe(0, duration: 0.1)
-            }
-        }
-    }
-}
-
-/// The camera, looking for the pairing QR code (VisionKit).
-struct QRScanner: UIViewControllerRepresentable {
-    var onCode: (String) -> Void
-
-    func makeUIViewController(context: Context) -> DataScannerViewController {
-        let vc = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])], qualityLevel: .balanced, isHighlightingEnabled: true)
-        vc.delegate = context.coordinator
-        try? vc.startScanning()
-        return vc
-    }
-
-    func updateUIViewController(_ vc: DataScannerViewController, context: Context) {}
-
-    func makeCoordinator() -> Coordinator { Coordinator(onCode: onCode) }
-
-    final class Coordinator: NSObject, DataScannerViewControllerDelegate {
-        let onCode: (String) -> Void
-        private var done = false
-
-        init(onCode: @escaping (String) -> Void) { self.onCode = onCode }
-
-        func dataScanner(_ scanner: DataScannerViewController, didAdd items: [RecognizedItem], allItems: [RecognizedItem]) {
-            guard !done else { return }
-            for case .barcode(let code) in items {
-                if let payload = code.payloadStringValue {
-                    done = true
-                    scanner.stopScanning()
-                    onCode(payload)
-                    return
-                }
             }
         }
     }

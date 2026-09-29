@@ -25,7 +25,8 @@ nonisolated enum VoiceCatalog {
 
     static var english: [VoiceOption] {
         AVSpeechSynthesisVoice.speechVoices()
-            .filter { $0.language.hasPrefix("en") && !$0.voiceTraits.contains(.isNoveltyVoice) && !$0.voiceTraits.contains(.isPersonalVoice) }
+            // Not the novelty or old "Eloquence" voices (Grandpa, Eddy, Flo...): they sound robotic for a briefing.
+            .filter { $0.language.hasPrefix("en") && !$0.voiceTraits.contains(.isNoveltyVoice) && !$0.voiceTraits.contains(.isPersonalVoice) && !$0.identifier.contains("eloquence") }
             .map { voice in
                 let quality = switch voice.quality {
                 case .premium: 3

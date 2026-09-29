@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; touch-action: none; -webkit-user-select: none; user-select: none; }
+  canvas { width: 100%; height: 100%; display: block; outline: none; opacity: 0; transition: opacity 0.9s ease; }
+  canvas.ready { opacity: 1; }
+</style>
+</head>
+<body>
+<canvas id="robot"></canvas>
+<script type="module">
+  // Vaani's robot from the website, drawn with Spline's web runtime (loaded from the CDN, like the site).
+  const post = (m) => { try { window.webkit.messageHandlers.spline.postMessage(m) } catch { console.log(m) } }
+  try {
+    const { Application } = await import("https://cdn.jsdelivr.net/npm/@splinetool/runtime@1.12.96/build/runtime.js")
+    const canvas = document.getElementById("robot")
+    const app = new Application(canvas)
+    await app.load("https://prod.spline.design/kZDDjO5HuC9GJUM2/scene.splinecode")
+    app.setBackgroundColor("transparent")
+    const zoom = Number(new URLSearchParams(location.search).get("zoom") || "1")
+    if (zoom !== 1) app.setZoom(zoom)
+    // The robot follows the pointer, as on the website. The app drives it with the phone's tilt:
+    // vaaniLook(x, y), each from -1 to 1.
+    window.vaaniLook = (x, y) => {
+      const e = { clientX: innerWidth * (0.5 + x / 2), clientY: innerHeight * (0.42 + y / 2.4), bubbles: true, pointerType: "mouse" }
+      for (const t of [canvas, document, window]) t.dispatchEvent(new PointerEvent("pointermove", e))
+    }
+    canvas.classList.add("ready")
+    post("ready")
+  } catch (err) {
+    post("error:" + (err && err.message ? err.message : String(err)))
+  }
+</script>
+</body>
+</html>

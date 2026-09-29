@@ -138,7 +138,7 @@ export interface PushLogDoc {
   expiresAt: Date
 }
 
-export type ProposalSource = "mcp" | "routine" | "triage"
+export type ProposalSource = "mcp" | "routine" | "triage" | "call"
 export type ProposalStatus = "pending" | "running" | "approved" | "rejected" | "failed"
 
 /**
@@ -258,6 +258,12 @@ export interface CallSettingsDoc {
   city?: string | null
   /** Ring this browser with a push notification. The iPhone app rings itself with AlarmKit. */
   webPush: boolean
+  /** How the iPhone rings: an alarm (AlarmKit, rings on Silent) or a real call (CallKit via VoIP push). */
+  ring?: "alarm" | "call"
+  /** A different "HH:mm" on some days, keyed by day (0 = Sunday); the rest use `time`. */
+  perDay?: Record<string, string>
+  /** One-off times for single dates ("call me earlier tomorrow"), "YYYY-MM-DD" -> "HH:mm". */
+  overrides?: Record<string, string>
   updatedAt: Date
   expiresAt: Date
 }
@@ -269,6 +275,16 @@ export interface CallSection {
   title: string
   /** What Vaani says, in plain spoken English. */
   text: string
+  /** The same in a sentence or two, for the quick version (built by code from the facts). */
+  quick?: string
+  /** What the detailed version adds after `text` (built by code from the facts). */
+  more?: string
+}
+
+/** Things to do after the call: open an email, draft a reply, join a meeting. */
+export interface CallFollowUps {
+  emails: { id: string; from: string; subject: string; category: string; url?: string }[]
+  events: { id: string; title: string; at: string; start: string; joinUrl?: string; url?: string }[]
 }
 
 /** Something that needs the user's attention today, for the cards on the call screen. */
@@ -293,12 +309,17 @@ export interface CallBriefingDoc {
   sections: CallSection[]
   attention: AttentionItem[]
   stats: { events: number; unread: number; urgent: number; waiting: number }
+  followUps?: CallFollowUps
+  /** Set on a snoozed call's briefing: the call it came from. */
+  snoozeOf?: string
   /** Today's events when it was prepared, to tell the user what changed since. */
   eventsSeen: { id: string; title: string; start: string }[]
   /** "model" when an LLM wrote the script and it passed the checks, "template" otherwise. */
   by: "model" | "template"
   preparedAt?: Date
   rungAt?: Date
+  /** When the iPhone was rung as a call (VoIP push). */
+  callRungAt?: Date
   answeredAt?: Date
   missedAt?: Date
   createdAt: Date
@@ -311,6 +332,10 @@ export interface DeviceTokenDoc {
   sessionId: string
   name: string
   prefix: string
+  /** PushKit VoIP token, for ringing the phone as a real call. */
+  voipToken?: string
+  /** Which APNs environment the token belongs to (Xcode builds are "development"). */
+  voipEnv?: "development" | "production"
   createdAt: Date
   lastUsedAt?: Date
   expiresAt: Date

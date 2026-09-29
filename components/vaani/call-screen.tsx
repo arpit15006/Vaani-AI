@@ -273,10 +273,6 @@ export function CallScreen() {
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-[#050505] text-[#fafafa]">
       <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(900px_420px_at_50%_-10%,rgba(255,255,255,0.09),transparent_70%)]" />
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 h-[60vh] [mask-image:radial-gradient(ellipse_70%_60%_at_50%_0%,#000_30%,transparent_80%)] bg-[linear-gradient(rgba(255,255,255,0.05)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.05)_1px,transparent_1px)] bg-[size:44px_44px]"
-      />
 
       <main className="relative mx-auto flex w-full max-w-md flex-1 flex-col items-center px-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         <p className={cn("text-sm font-medium", phase === "live" ? "text-sky-400" : "text-neutral-400")}>

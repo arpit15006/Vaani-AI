@@ -12,18 +12,19 @@ nonisolated struct VaaniCallMetadata: AlarmMetadata {
 nonisolated enum CallRequest {
     private static let key = "vaani.callRequest"
 
-    static func post(test: Bool) {
-        UserDefaults.standard.set(["at": Date().timeIntervalSince1970, "test": test], forKey: key)
+    static func post(test: Bool, callKit: Bool = false, callID: String? = nil) {
+        UserDefaults.standard.set(["at": Date().timeIntervalSince1970, "test": test, "callKit": callKit, "callID": callID ?? ""], forKey: key)
         NotificationCenter.default.post(name: .vaaniCallRequested, object: nil)
     }
 
     /// The pending request if it's fresh (a minute), consumed.
-    static func take() -> (test: Bool, at: Date)? {
+    static func take() -> (test: Bool, callKit: Bool, callID: String?, at: Date)? {
         guard let raw = UserDefaults.standard.dictionary(forKey: key), let at = raw["at"] as? Double else { return nil }
         UserDefaults.standard.removeObject(forKey: key)
         let date = Date(timeIntervalSince1970: at)
         guard Date().timeIntervalSince(date) < 60 else { return nil }
-        return (raw["test"] as? Bool ?? false, date)
+        let callID = (raw["callID"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return (raw["test"] as? Bool ?? false, raw["callKit"] as? Bool ?? false, callID, date)
     }
 }
 
@@ -39,20 +40,24 @@ struct AnswerCallIntent: LiveActivityIntent {
 
     @Parameter(title: "Alarm") var alarmID: String
     @Parameter(title: "Test") var test: Bool
+    /// Which call: a date for a one-off, a snooze's id, or empty for today's.
+    @Parameter(title: "Call") var callID: String
 
     init() {
         alarmID = ""
         test = false
+        callID = ""
     }
 
-    init(alarmID: UUID, test: Bool) {
+    init(alarmID: UUID, test: Bool, callID: String = "") {
         self.alarmID = alarmID.uuidString
         self.test = test
+        self.callID = callID
     }
 
     func perform() async throws -> some IntentResult {
         if let id = UUID(uuidString: alarmID) { try? AlarmManager.shared.stop(id: id) }
-        CallRequest.post(test: test)
+        CallRequest.post(test: test, callID: callID)
         return .result()
     }
 }
