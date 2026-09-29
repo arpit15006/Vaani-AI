@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest"
 import { convertToModelMessages, readUIMessageStream, simulateReadableStream, type UIMessageChunk } from "ai"
 import { MockLanguageModelV4 } from "ai/test"
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider"
-import { claimsUnperformedAction, plannedChanges, repairToolInputs, runVaani, voiceNote } from "./run"
+import { claimsUnperformedAction, plannedChanges, QUICK_MODEL, repairToolInputs, runVaani, voiceNote } from "./run"
+import { quickAnswer } from "@/lib/offline/answer"
 import type { VaaniUIMessage } from "./types"
 import { DemoWorkspace, seedDemoState } from "@/lib/workspace/demo"
 import type { DemoState } from "@/lib/workspace/types"
@@ -648,5 +649,68 @@ describe("find_contact", () => {
     })
     const part = toolPart(assistant, "find_contact") as { output?: { matches: { name: string; email: string }[] } } | undefined
     expect(part?.output?.matches[0]).toMatchObject({ name: "Rahul Verma", email: "rahul@mentors.example" })
+  })
+})
+
+describe("offline answers when every model is rate limited", () => {
+  async function rateLimited(text: string, quickAnswers = true) {
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        throw new Error("Rate limit reached for model openai/gpt-oss-120b: tokens per minute")
+      },
+    })
+    const stream = await runVaani({
+      messages: [user(text)],
+      workspace: new DemoWorkspace(seedDemoState(TZ, NOW), TZ),
+      timeZone: TZ,
+      model,
+      modelId: "mock",
+      toolDeps: { now: () => NOW },
+      quickAnswers,
+    })
+    const chunks: UIMessageChunk[] = []
+    const reader = stream.getReader()
+    for (let r = await reader.read(); !r.done; r = await reader.read()) chunks.push(r.value as UIMessageChunk)
+    let assistant: VaaniUIMessage | undefined
+    for await (const m of readUIMessageStream<VaaniUIMessage>({ stream: simulateReadableStream({ chunks }) })) assistant = m
+    return { assistant: assistant!, chunks }
+  }
+
+  it("answers a calendar question from the workspace, with the look-up as a tool card", async () => {
+    const { assistant, chunks } = await rateLimited("What's on my calendar tomorrow?")
+    expect(chunks.some((c) => c.type === "error")).toBe(false)
+    expect(assistant.parts.filter((p) => p.type === "text").map((p) => p.text).join("")).toContain("Dinner with Ananya from 19:30 to 21:00")
+    expect(toolPart(assistant, "list_events")).toMatchObject({ state: "output-available", input: { fromDate: "2026-09-26", toDate: "2026-09-26" } })
+    expect(assistant.metadata).toMatchObject({ model: QUICK_MODEL, trace: { steps: [], quick: { intent: "calendar_day", why: "rate-limited" } } })
+    // The next turn replays it to a model as an ordinary tool call and result.
+    const replay = await convertToModelMessages([user("What's on my calendar tomorrow?"), assistant])
+    expect(replay.map((m) => m.role)).toEqual(["user", "assistant", "tool", "assistant"])
+  })
+
+  it("still reports the limit for anything it can't answer offline", async () => {
+    const { chunks } = await rateLimited("Schedule a call with Rahul tomorrow at 5")
+    expect(chunks.find((c) => c.type === "error")).toMatchObject({ errorText: expect.stringMatching(/free-tier limit/) })
+  })
+
+  it("is off unless asked for", async () => {
+    const { chunks } = await rateLimited("What's on my calendar tomorrow?", false)
+    expect(chunks.some((c) => c.type === "error")).toBe(true)
+  })
+
+  it("answers without calling the model when given an answer up front", async () => {
+    let called = false
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        called = true
+        throw new Error("should not be called")
+      },
+    })
+    const quick = await quickAnswer({ text: "any new emails?", workspace: new DemoWorkspace(seedDemoState(TZ, NOW), TZ), timeZone: TZ, now: NOW })
+    const stream = await runVaani({ messages: [user("any new emails?")], workspace: new DemoWorkspace(seedDemoState(TZ, NOW), TZ), timeZone: TZ, model, modelId: "mock", quick: quick! })
+    const chunks: UIMessageChunk[] = []
+    const reader = stream.getReader()
+    for (let r = await reader.read(); !r.done; r = await reader.read()) chunks.push(r.value as UIMessageChunk)
+    expect(called).toBe(false)
+    expect(chunks.at(-1)).toMatchObject({ type: "finish", messageMetadata: { model: QUICK_MODEL, trace: { quick: { why: "daily-budget" } } } })
   })
 })

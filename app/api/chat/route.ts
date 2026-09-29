@@ -19,6 +19,7 @@ import { agentContext, annotateReversals, contextNotes } from "@/lib/server/agen
 import { drainScheduledEmails } from "@/lib/server/actions"
 import { after } from "next/server"
 import { modeOf } from "@/lib/server/session-payload"
+import { quickAnswer } from "@/lib/offline/answer"
 
 export const maxDuration = 60
 
@@ -75,7 +76,6 @@ export async function POST(req: Request) {
   const [perIp, perSession, global] = limits
   if (!perIp.ok) return jsonError(429, "You're sending messages too fast. Take a breath and try again.", { "Retry-After": String(perIp.retryAfterS) })
   if (!perSession.ok) return jsonError(429, "You've reached today's demo limit. Come back tomorrow!")
-  if (!global.ok) return jsonError(429, "Vaani has used up today's free AI budget. Please come back tomorrow.")
 
   const mode = modeOf(session)
   const google = session.google
@@ -97,6 +97,15 @@ export async function POST(req: Request) {
     if (err instanceof HistoryError) return jsonError(409, err.message)
     console.error("[vaani] rejected message:", err instanceof Error ? err.message.slice(0, 500) : err)
     return jsonError(400, "Invalid message.")
+  }
+
+  // Today's model budget is spent: simple look-ups are still answered offline, without a model.
+  let quick
+  if (!global.ok) {
+    const last = messages.at(-1)
+    const text = last?.role === "user" ? last.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ") : ""
+    quick = text ? await quickAnswer({ text, workspace, timeZone }).catch(() => null) : null
+    if (!quick) return jsonError(429, "Vaani has used up today's free AI budget. Please come back tomorrow.")
   }
 
   // Zero-token router: simple look-ups go to the small model, everything else to the big one.
@@ -127,6 +136,8 @@ export async function POST(req: Request) {
     toolDeps,
     contextNotes: notes,
     people: directory ? { names: directoryNames(directory), aliases: directoryAliases(directory) } : undefined,
+    quickAnswers: true,
+    quick: quick ?? undefined,
     onEnd: async (end) => {
       // Approved an email to the person a misheard name pointed at: learn that spelling.
       if (spoken && directory) await learnSpellings(db, session, spoken, directory, end.messages).catch(() => 0)

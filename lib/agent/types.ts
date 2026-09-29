@@ -23,6 +23,8 @@ export interface VaaniTrace {
   route?: { route: "light" | "heavy"; reason: string }
   /** How many tool schemas were sent to the model, of how many exist. */
   tools?: { offered: number; total: number }
+  /** Answered by the offline intent model instead of an LLM, and why. */
+  quick?: { intent: string; confidence: number; why: "rate-limited" | "daily-budget" }
 }
 
 export interface VaaniMetadata {

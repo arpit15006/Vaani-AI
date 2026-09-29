@@ -19,7 +19,9 @@
     "e2e:agent": "node scripts/agent-smoke.mjs",
     "eval": "node scripts/eval.mjs",
     "eval:redteam": "node scripts/eval.mjs --suite redteam",
-    "eval:voice": "node scripts/eval.mjs --suite voice"
+    "eval:voice": "node scripts/eval.mjs --suite voice",
+    "data:intents": "node scripts/import-datasets.mjs",
+    "train:intent": "node --no-warnings scripts/train-intent.mjs"
   },
   "dependencies": {
     "@ai-sdk/cerebras": "^3.0.55",

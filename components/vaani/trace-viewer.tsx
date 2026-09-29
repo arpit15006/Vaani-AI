@@ -1,7 +1,7 @@
 "use client"
 
 import { getToolName, isToolUIPart } from "ai"
-import { ArrowRight, ChevronRight, Cpu, PauseCircle, Wrench } from "lucide-react"
+import { ArrowRight, ChevronRight, Cpu, PauseCircle, Sparkles, Wrench } from "lucide-react"
 import { TOOL_LABELS } from "@/lib/agent/tool-labels"
 import type { VaaniUIMessage } from "@/lib/agent/types"
 
@@ -22,7 +22,7 @@ function Json({ value, max = 700 }: { value: unknown; max?: number }) {
  */
 export function TraceViewer({ message }: { message: VaaniUIMessage }) {
   const trace = message.metadata?.trace
-  if (!trace || trace.steps.length === 0) return <p className="text-xs text-muted-foreground">No trace recorded for this reply.</p>
+  if (!trace || (trace.steps.length === 0 && !trace.quick)) return <p className="text-xs text-muted-foreground">No trace recorded for this reply.</p>
 
   const toolParts = new Map(message.parts.filter(isToolUIPart).map((p) => [p.toolCallId, p]))
   const totalIn = trace.steps.reduce((s, x) => s + (x.inputTokens ?? 0), 0)
@@ -38,7 +38,20 @@ export function TraceViewer({ message }: { message: VaaniUIMessage }) {
         {message.metadata?.durationMs !== undefined && <span>{(message.metadata.durationMs / 1000).toFixed(1)}s last request</span>}
       </div>
 
-      {trace.route && (
+      {trace.quick && (
+        <p className="flex items-start gap-1.5">
+          <Sparkles className="mt-px size-3.5 shrink-0 text-muted-foreground" />
+          <span>
+            Answered by Vaani&apos;s offline intent model, no LLM:{" "}
+            <span className="font-medium text-foreground">{trace.quick.intent.replace("_", " ")}</span> ({Math.round(trace.quick.confidence * 100)}% sure).{" "}
+            <span className="text-muted-foreground">
+              {trace.quick.why === "rate-limited" ? "Every model was rate limited." : "Today's model budget is used up."} The reply is built from your data by code.
+            </span>
+          </span>
+        </p>
+      )}
+
+      {trace.route && !trace.quick && (
         <p className="text-muted-foreground">
           Router: <span className="font-medium text-foreground">{trace.route.route === "light" ? "small, fast model" : "large model"}</span> ({trace.route.reason})
           {trace.tools && `, offered ${trace.tools.offered} of ${trace.tools.total} tools`}

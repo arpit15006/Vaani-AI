@@ -26,6 +26,7 @@ import { splitRecipients } from "@/lib/email/recipients"
 import { misheardNames } from "@/lib/voice/names"
 import { vocabularyFrom } from "@/lib/voice/streaming"
 import { addMinutes, minutesBetween } from "@/lib/time"
+import { quickAnswer, type QuickAnswer } from "@/lib/offline/answer"
 
 /** Demo workspaces can snapshot their state for the client; real accounts can't. */
 type RunWorkspace = Workspace & { snapshot?: () => DemoState }
@@ -185,6 +186,8 @@ export interface RunEnd {
 }
 
 const RATE_LIMITED = "Vaani is at her free-tier limit right now. Please try again in a minute."
+/** Shown as the "model" for replies the offline intent model gave. */
+export const QUICK_MODEL = "vaani/offline-intent"
 const TOO_LARGE = "That conversation got too long for Vaani's free tier. Start a new chat (reset) and ask again."
 const GENERIC = "Something went wrong on my side. Please try again."
 
@@ -231,6 +234,10 @@ export async function runVaani(opts: {
   route?: VaaniTrace["route"]
   /** Names the user's people go by, and learned mishearings, for spoken messages. */
   people?: { names: string[]; aliases: Record<string, string> }
+  /** When every model is rate limited, answer simple read-only questions offline instead of failing. */
+  quickAnswers?: boolean
+  /** An offline answer to give without calling any model (the day's model budget is spent). */
+  quick?: QuickAnswer
   onEnd?: (end: RunEnd) => Promise<void> | void
 }) {
   const { workspace, timeZone } = opts
@@ -309,6 +316,37 @@ export async function runVaani(opts: {
       }
     },
     execute: async ({ writer }) => {
+      const lastText = last?.role === "user" ? last.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ").trim() : ""
+      let quick: QuickAnswer | null = null
+      // An offline answer looks like any other: the look-up as a tool card, then the reply.
+      const writeQuick = (q: QuickAnswer, why: NonNullable<VaaniTrace["quick"]>["why"]) => {
+        quick = q
+        if (q.tool) {
+          const toolCallId = `quick_${Date.now().toString(36)}`
+          writer.write({ type: "tool-input-available", toolCallId, toolName: q.tool.name, input: q.tool.input })
+          writer.write({ type: "tool-output-available", toolCallId, output: q.tool.output })
+          writer.write({ type: "start-step" })
+        }
+        const id = "vaani-quick"
+        writer.write({ type: "text-start", id })
+        writer.write({ type: "text-delta", id, delta: q.text })
+        writer.write({ type: "text-end", id })
+        metadata = {
+          ...metadata,
+          model: QUICK_MODEL,
+          durationMs: Date.now() - startedAt,
+          trace: { ...trace, steps: [], fallbacks: [...trace.fallbacks, ...(opts.hops?.() ?? [])], quick: { intent: q.intent, confidence: Math.round(q.confidence * 1000) / 1000, why } },
+        }
+      }
+      if (opts.quick) {
+        writer.write({ type: "start", messageMetadata: metadata })
+        writer.write({ type: "start-step" })
+        writeQuick(opts.quick, "daily-budget")
+        writer.write({ type: "finish-step" })
+        writer.write({ type: "finish", finishReason: "stop", messageMetadata: metadata })
+        return
+      }
+
       const result = streamText({
         model: opts.model,
         instructions: INSTRUCTIONS,
@@ -410,8 +448,19 @@ export async function runVaani(opts: {
       const reader = ui.getReader()
       // Every text part passes through the leak guard (short hold-back, instruction fingerprints).
       const guards = new Map<string, ReturnType<typeof leakGuard>>()
+      let spoke = false
       for (let r = await reader.read(); !r.done; r = await reader.read()) {
         const chunk = r.value
+        // Every model is rate limited and nothing was said yet: a simple look-up can still be answered offline.
+        if (chunk.type === "error" && chunk.errorText === RATE_LIMITED && opts.quickAnswers && !spoke && lastText) {
+          const q = await quickAnswer({ text: lastText, workspace, timeZone, now: opts.toolDeps?.now?.() }).catch(() => null)
+          if (q) {
+            failed = false
+            writeQuick(q, "rate-limited")
+            continue
+          }
+        }
+        if (chunk.type === "text-delta" || chunk.type.startsWith("tool-")) spoke = true
         if (chunk.type === "text-start") guards.set(chunk.id, leakGuard())
         if (chunk.type === "text-delta") {
           const guard = guards.get(chunk.id)
@@ -458,8 +507,9 @@ export async function runVaani(opts: {
           outputTokens: usage.outputTokens,
         }
       } catch {
-        // The model call failed; the error was already streamed via onError.
-        metadata = { ...metadata, durationMs: Date.now() - startedAt }
+        // The model call failed; the error was already streamed via onError (or answered offline).
+        if (quick) finishReason = "stop"
+        else metadata = { ...metadata, durationMs: Date.now() - startedAt }
       }
       writer.write({ type: "finish", finishReason, messageMetadata: metadata })
     },

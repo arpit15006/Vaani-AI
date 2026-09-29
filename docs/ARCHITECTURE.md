@@ -20,7 +20,7 @@ flowchart LR
 
 **Staying inside free tiers.**
 
-Every provider's free tier has its own per-minute and per-day budget. Vaani stretches them in four ways:
+Every provider's free tier has its own per-minute and per-day budget. Vaani stretches them in five ways:
 
 - **Fallback chain:** `groq/gpt-oss-120b`, then `groq/gpt-oss-20b`, then `groq/qwen3.8-27b`, then `google/gemini-flash-lite`. A 429 (or a 413 per-request cap) hops straight to the next one instead of waiting.
   - Providers join the chain only when their key is set.
@@ -33,6 +33,15 @@ Every provider's free tier has its own per-minute and per-day budget. Vaani stre
   - Measured: a calendar turn went from 3.8K to 3.0K tokens.
 - **Cache-friendly prompt:** instructions are byte-identical across requests, and the time, user and workspace go at the end, so providers with prefix caching can reuse them.
 - **Shared tool cache:** weather (30 min) and search (1 h) results live in MongoDB with a TTL, so repeat questions cost no upstream call or Tavily credit.
+- **Offline answers when every model is busy:** when every model is rate limited or the day's budget is spent, Vaani still answers simple read-only questions in English and Hinglish, with no LLM:
+  - your own data: a day's calendar, the next meeting, free time, unread email;
+  - everyday questions: the time and date, weather for a named city (Open-Meteo), maths (including spoken numbers), unit conversions, "who/what is X" (Wikipedia) and word meanings (Wiktionary);
+  - greetings, thanks and "what can you do".
+  - **How it decides** (`lib/offline/core.ts`, shared by the app and the trainer so reported numbers are what ships). Maths and units are parsers: the whole question must parse. A small classifier (multinomial logistic regression over words, word pairs and character trigrams, trained in plain JS by `npm run train:intent`, a 680 KB JSON file) handles the rest, and answers only when it is at least 80% sure, every word was seen in training, the intent's own evidence words are present, no other domain's words veto it, and the router sees no write. Look-ups come last and refuse anything personal, live ("today", "latest", "score") or relational ("the capital of France", "the PM of India" goes stale).
+  - **Live sources, strict matching.** Weather needs a named city that geocodes exactly, with a population of at least 100K (so "Hurricane ka mausam" isn't the weather in Hurricane, Utah). Wikipedia answers only from the exact page: a redirect must be a spelling of the same name, and disambiguation pages, pages about a first name, and people in the user's own contacts are refused. The reply says "From Wikipedia" and the tool card links the page.
+  - **Training data:** 14.8K examples from hand-written templates plus two public datasets, [CLINC150](https://github.com/clinc/oos-eval) and Google's Roman-script [Hinglish-TOP](https://github.com/google-research-datasets/Hinglish-TOP-Dataset) (its 567 human-written Hinglish weather questions among them), with labels mapped onto Vaani's intents by `scripts/import-datasets.mjs` (sources in [DATA_SOURCES.md](DATA_SOURCES.md)).
+  - **Results on 11.6K test requests never trained on:** 0 wrong answers on the hand-written set, CLINC150 in-scope and out-of-scope, and Hinglish-TOP. It answers 84% of the hand-written answerable questions and 56% of CLINC's; most Hinglish-TOP weather questions name no city, so only 19% are answerable. The 32 CLINC questions that went to Wikipedia were checked live: 5 got answers, all correct; the rest were refused. The evidence and veto rules were refined on errors these test sets exposed, so the numbers are somewhat optimistic.
+  - The reply is built by code and shows the same tool card as a model's reply would, so the next turn replays it to the model as an ordinary tool call. The "Why?" panel says it was answered offline, and why.
 
 **One agent loop, not a prompt chain.** Each message runs a single tool-calling loop (max 6 steps), usually one or two model calls. Tokens, tool calls and sandbox updates stream to the browser as they happen.
 

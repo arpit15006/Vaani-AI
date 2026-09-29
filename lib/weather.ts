@@ -13,6 +13,8 @@ const WMO: Record<number, string> = {
 
 export interface WeatherReport {
   location: string
+  /** From the geocoder, when known: lets callers tell a city from a same-named hamlet. */
+  population?: number
   current: { temperatureC: number; feelsLikeC: number; humidity: number; windKmh: number; conditions: string }
   daily: { date: string; minC: number; maxC: number; rainChance: number | null; conditions: string }[]
 }
@@ -42,6 +44,7 @@ export async function getWeather(city: string, days = 3, fetchImpl: typeof fetch
   const describe = (code: number) => WMO[code] ?? "unknown conditions"
   return {
     location: [place.name, place.admin1, place.country].filter(Boolean).join(", "),
+    population: typeof place.population === "number" ? place.population : undefined,
     current: {
       temperatureC: Math.round(data.current.temperature_2m),
       feelsLikeC: Math.round(data.current.apparent_temperature),

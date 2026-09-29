@@ -91,7 +91,7 @@ function untrusted(text: string): string {
   return `<untrusted_content>\n${text}\n</untrusted_content>`
 }
 
-function emailSummary(m: Email) {
+export function emailSummary(m: Email) {
   return {
     id: m.id,
     header: untrusted(`From: ${m.from} | Subject: ${m.subject}`),

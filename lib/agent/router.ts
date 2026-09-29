@@ -9,12 +9,15 @@ export type Route = "light" | "heavy"
 
 // Anything that writes, plans, or acts on someone else's words.
 const HEAVY =
-  /\b(schedule (a|an|me|my|it|this|that|the|call|meeting|time)|scheduling|book|create|add|set ?up|move|reschedul\w*|postpone|cancel\w*|delete|remove|send|reply|respond|draft|write|forward|remind\w*|remember|forget|routine|every|daily|weekly|plan|organi[sz]e|invite|read|summari[sz]e|open|do what|rakh\w*|bhej\w*|hata\w*|badal\w*|kar do|kar de|likh\w*|yaad|jawab|mat)\b/i
+  /\b(schedule (a|an|me|my|it|this|that|the|call|meeting|time)|scheduling|book|create|add|set ?up|move|reschedul\w*|postpone|cancel\w*|delete|remove|erase|wipe|send|reply|respond|draft|write|forward|remind\w*|remember|forget|routine|every|daily|weekly|plan|organi[sz]e|invite|read|summari[sz]e|open|do what|rakh\w*|bhej\w*|hata\w*|badal\w*|kar do|kar de|likh\w*|yaad|jawab|mat|ko (?:mail|e-?mail|message|msg|call|reply|invite)\w*)\b/i
 // Simple look-ups the small model handles well.
 const LIGHT =
   /\b(what'?s|what is|what do i have|show|list|any|how many|when am i free|free (slot|time)|am i free|weather|rain|temperature|forecast|news|latest|score|price|who is|calendar|schedule for|kya hai|kab|kitne|batao|mausam|khabar)\b/i
 // Indic scripts: the big model is noticeably better at them.
 const INDIC = /[ऀ-෿]/
+
+/** A request that writes, plans or acts on content: never a candidate for a canned answer. */
+export const changesSomething = (text: string) => HEAVY.test(text)
 
 export function routeTurn(messages: VaaniUIMessage[]): { route: Route; reason: string } {
   const last = messages.at(-1)
