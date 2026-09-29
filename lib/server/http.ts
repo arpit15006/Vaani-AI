@@ -27,6 +27,11 @@ export function safeTimeZone(tz: unknown): string {
   return typeof tz === "string" && tz.length <= 64 && isValidTimeZone(tz) ? tz : "UTC"
 }
 
+/** The time zone if it's a real IANA zone, else null (for settings, where "UTC" would be a silent wrong answer). */
+export function isValidTimeZoneOrNull(tz: unknown): string | null {
+  return typeof tz === "string" && tz.length <= 64 && isValidTimeZone(tz) ? tz : null
+}
+
 export async function readSessionId(): Promise<string | undefined> {
   return (await cookies()).get(SESSION_COOKIE)?.value
 }

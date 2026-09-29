@@ -1,11 +1,12 @@
 "use client"
 
 import { useEffect, useState, type ReactNode } from "react"
-import { Brain, ChevronDown, Inbox, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
+import { Brain, ChevronDown, Inbox, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
 import { ConnectPanel } from "./connect-panel"
 import { MemoryPanel } from "./memory-panel"
 import { RoutinesPanel } from "./routines-panel"
 import { TriagePanel, type useTriage } from "./triage-panel"
+import { MorningCallPanel } from "./morning-call-panel"
 import { ProposalsPanel, type useProposals } from "./proposals-panel"
 import type { DemoState } from "@/lib/workspace/types"
 import { cn } from "@/lib/utils"
@@ -109,6 +110,9 @@ export function AgentPanel({
 }) {
   return (
     <div className="space-y-5">
+      <CollapsibleSection id="morning-call" icon={PhoneCall} title="Morning call" hint="Vaani calls you with your briefing at the time you choose, on your iPhone or this browser.">
+        <MorningCallPanel />
+      </CollapsibleSection>
       <CollapsibleSection
         id="approvals"
         icon={ShieldCheck}

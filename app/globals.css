@@ -256,3 +256,12 @@ a.link-animated:hover::before { transform: scaleX(1); transform-origin: left; }
 @media (prefers-reduced-motion: reduce) {
   .google-ring { animation: none; }
 }
+
+/* The call screen's ringing rings. */
+@keyframes vaani-ring {
+  from { transform: scale(0.85); opacity: 0.8; }
+  to { transform: scale(1.7); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [class*="vaani-ring"] { animation: none !important; }
+}

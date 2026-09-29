@@ -1,0 +1,92 @@
+import SwiftUI
+
+/// Vaani's voice orb: the website's graphite pearl, alive. It breathes when
+/// idle, sends out rings while calling, and swells with each word she speaks
+/// (driven by the speech engine's word timing, not a fake loop).
+struct Orb: View {
+    enum Mode: Equatable { case idle, ringing, connecting, speaking, paused }
+
+    var mode: Mode
+    /// When the last word started, and roughly how long it is (for how big the pulse is).
+    var lastWord: (at: Date, weight: Double)? = nil
+    var size: CGFloat = 220
+
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let energy = energyNow(timeline.date)
+            let breathe = mode == .paused ? 0 : 0.018 * sin(t * 1.7)
+            let scale = 1 + breathe + energy * 0.07
+
+            ZStack {
+                if mode == .ringing || mode == .connecting {
+                    ForEach(0..<3, id: \.self) { i in
+                        let phase = (t / (mode == .ringing ? 1.8 : 2.6) + Double(i) / 3).truncatingRemainder(dividingBy: 1)
+                        Circle()
+                            .strokeBorder(Color.white.opacity(0.35 * (1 - phase)), lineWidth: 1.2)
+                            .frame(width: size, height: size)
+                            .scaleEffect(1 + phase * 0.95)
+                    }
+                }
+
+                // Halo: white at rest, a breath of the site's blue while she talks.
+                Circle()
+                    .fill(RadialGradient(colors: [haloColor.opacity(0.28 + energy * 0.35), .clear], center: .center, startRadius: size * 0.2, endRadius: size * 0.95))
+                    .frame(width: size * 2, height: size * 2)
+                    .blur(radius: 12)
+
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            stops: [
+                                .init(color: Color(white: 0.98), location: 0),
+                                .init(color: Color(white: 0.64), location: 0.42),
+                                .init(color: Color(white: 0.15), location: 0.78),
+                                .init(color: Color(white: 0.04), location: 1),
+                            ],
+                            center: UnitPoint(x: 0.3 + 0.03 * sin(t * 0.6), y: 0.3 + 0.03 * cos(t * 0.5)),
+                            startRadius: 0,
+                            endRadius: size * 0.78
+                        )
+                    )
+                    .overlay(
+                        // A slow sheen that turns while she speaks.
+                        Circle()
+                            .fill(AngularGradient(colors: [.clear, .white.opacity(0.10 + energy * 0.15), .clear, .clear], center: .center, angle: .radians(t * 0.8)))
+                            .blendMode(.plusLighter)
+                            .opacity(mode == .speaking ? 1 : 0.35)
+                    )
+                    .overlay(
+                        Ellipse()
+                            .fill(.white.opacity(0.55))
+                            .frame(width: size * 0.22, height: size * 0.12)
+                            .blur(radius: size * 0.04)
+                            .offset(x: -size * 0.17, y: -size * 0.24)
+                    )
+                    .overlay(Circle().strokeBorder(.white.opacity(0.12), lineWidth: 0.8))
+                    .shadow(color: .black.opacity(0.6), radius: 30, y: 18)
+                    .frame(width: size, height: size)
+                    .scaleEffect(scale)
+            }
+            .frame(width: size * 1.9, height: size * 1.9)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var haloColor: Color { mode == .speaking ? Theme.live : .white }
+
+    private func energyNow(_ now: Date) -> Double {
+        guard mode == .speaking, let word = lastWord else { return 0 }
+        let since = now.timeIntervalSince(word.at)
+        return max(0, min(1, word.weight)) * exp(-since / 0.22)
+    }
+}
+
+#Preview {
+    VStack(spacing: 40) {
+        Orb(mode: .ringing, size: 140)
+        Orb(mode: .speaking, lastWord: (Date(), 0.8), size: 140)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(Backdrop())
+}

@@ -108,6 +108,29 @@ Every provider's free tier has its own per-minute and per-day budget. Vaani stre
 - **Outgoing email:** a designed HTML email (the user's name "via Vaani", logo embedded by Content-ID, plain-text alternative). The MIME builder validates every recipient and rejects anything that tries to inject headers (`Bcc:`).
 - **Restricted scope:** `gmail.readonly` is restricted, so the unverified app works for up to 100 test users. The public demo stays on the sandbox.
 
+## Morning call
+
+Vaani calls you at the time you choose with a spoken briefing: what needs attention first, your day, your inbox and the weather. It rings on the iPhone app (`ios/`, SwiftUI + AlarmKit) and, optionally, the browser (Web Push). The server prepares; the devices ring and speak.
+
+**Timeline** (for a 6:00 call; `lib/calls/schedule.ts`, `lib/server/calls.ts`):
+
+| When | What |
+|---|---|
+| 05:45 → 05:55 | Prepare, retried every minute until done: fresh triage of new mail, today's calendar, weather, waiting approvals, then the script. Claimed with a lease in MongoDB, so overlapping schedulers never duplicate work and a crashed worker's lease is taken over. |
+| 06:00 | The iPhone's AlarmKit alarm rings (on Silent, through Focus). The browser gets an incoming-call notification (Answer/Decline, long vibration) if you chose it. Each ring is claimed exactly once. |
+| 06:03 | One "missed call" nudge in the browser if nobody answered. |
+| On answer | The prepared briefing is served, plus one sentence for anything that changed on the calendar since it was prepared. |
+
+**Facts first, then words** (`lib/calls/facts.ts`, `lib/calls/script.ts`). Code works out everything the call may say: meetings and free blocks, clashes, back-to-back runs, emails tied to today's meetings (same person or the subject names the meeting), and a ranked "needs attention" list. A model (Groq only for real Gmail) turns the facts into spoken English. A checker then verifies every time, number and proper name against the facts, rejects lists, links and claims of having done something, and gives the model one retry with the problems spelled out. After that, a template with no model at all takes over, so the call always happens and never says something the facts don't support.
+
+**Scheduling.** A free cron-job.org job calls `/api/cron/calls` every minute (GitHub Actions' 15-minute tick is the backup). Calls just after midnight are prepared the evening before. A minute-by-minute simulated morning in the tests checks exactly one preparation, ring and nudge, overlapping schedulers, a late scheduler and a takeover.
+
+**Pairing the iPhone.** The web shows a QR code and a six-digit code (ten minutes, single use, rate-limited per IP). The app trades it for its own `vdev_` token, stored hashed on the server and in the phone's Keychain, revocable from the web. The Google login never leaves the server.
+
+**On the iPhone.** AlarmKit rings with Vaani's own ringtone; Answer runs an App Intent that opens straight into the call. The briefing is spoken with the best English voice on the phone (Premium first) through `AVSpeechSynthesizer`, sentence by sentence with word timings for captions and for the orb's pulse, chapters to jump between, lock-screen controls, and Siri ("Brief me with Vaani"). The app reads its own provisioning profile to warn before a free Apple account's 7-day signature runs out.
+
+**In the browser.** The call screen loads the site's Kokoro HD voice while it rings, drives the orb from the real audio level (Web Audio analyser) and falls back to the device voice if HD isn't ready in three seconds.
+
 ## Security model
 
 Vaani reads untrusted text (other people's emails) and can take real actions (sending email). That combination is the classic prompt-injection risk, so defences are layered:

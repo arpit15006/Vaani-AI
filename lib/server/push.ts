@@ -15,6 +15,8 @@ export interface PushPayload {
   body: string
   url?: string
   tag?: string
+  /** "call": shown as an incoming call (Answer/Decline, long vibration, stays until handled). */
+  kind?: "call"
 }
 
 export type Sender = (subscription: PushSubDoc["subscription"], payload: PushPayload) => Promise<"ok" | "gone">

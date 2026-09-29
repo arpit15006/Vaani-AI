@@ -1,0 +1,51 @@
+name: Vaani
+options:
+  bundleIdPrefix: com.arpit15006
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    # Pick your Personal Team in Xcode (Signing & Capabilities); it's saved in xcuserdata, not here.
+    DEVELOPMENT_TEAM: ""
+targets:
+  Vaani:
+    type: application
+    platform: iOS
+    sources:
+      - path: Vaani
+    info:
+      path: Vaani/Info.plist
+      properties:
+        CFBundleDisplayName: Vaani
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIUserInterfaceStyle: Dark
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIAppFonts: [Geist.ttf, Orbitron.ttf]
+        UIBackgroundModes: [audio]
+        NSAlarmKitUsageDescription: Vaani rings you at the time you choose with your morning briefing, even on Silent.
+        NSCameraUsageDescription: Scan the pairing code shown in Vaani on the web.
+        ITSAppUsesNonExemptEncryption: false
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        CFBundleURLTypes:
+          - CFBundleURLName: com.arpit15006.vaani
+            CFBundleURLSchemes: [vaani]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.arpit15006.vaani
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1"
+        ENABLE_PREVIEWS: YES
+        GENERATE_INFOPLIST_FILE: NO

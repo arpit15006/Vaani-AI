@@ -244,3 +244,82 @@ export interface NameAliasDoc {
   createdAt: Date
   expiresAt?: Date
 }
+
+/** The morning call: when Vaani rings, per session. _id is the session id. */
+export interface CallSettingsDoc {
+  _id: string
+  enabled: boolean
+  /** Local "HH:mm" in `timeZone`. */
+  time: string
+  /** Days it rings, 0 = Sunday. */
+  days: number[]
+  timeZone: string
+  /** City for the weather line on real accounts (the demo uses Bengaluru). */
+  city?: string | null
+  /** Ring this browser with a push notification. The iPhone app rings itself with AlarmKit. */
+  webPush: boolean
+  updatedAt: Date
+  expiresAt: Date
+}
+
+export type CallSectionId = "hello" | "attention" | "today" | "inbox" | "weather" | "close"
+
+export interface CallSection {
+  id: CallSectionId
+  title: string
+  /** What Vaani says, in plain spoken English. */
+  text: string
+}
+
+/** Something that needs the user's attention today, for the cards on the call screen. */
+export interface AttentionItem {
+  kind: "urgent" | "meeting_email" | "clash" | "soon" | "back_to_back" | "approval" | "phishing"
+  title: string
+  detail: string
+}
+
+/** A prepared morning call; _id is "<sessionId>:<YYYY-MM-DD>" (or "<sessionId>:test"). */
+export interface CallBriefingDoc {
+  _id: string
+  sessionId: string
+  /** Local date the call is for. */
+  date: string
+  /** Local "YYYY-MM-DDTHH:mm" it rings at. */
+  callAt: string
+  timeZone: string
+  status: "preparing" | "ready"
+  /** While preparing: when another worker may take over (the first one died). */
+  leaseUntil?: Date
+  sections: CallSection[]
+  attention: AttentionItem[]
+  stats: { events: number; unread: number; urgent: number; waiting: number }
+  /** Today's events when it was prepared, to tell the user what changed since. */
+  eventsSeen: { id: string; title: string; start: string }[]
+  /** "model" when an LLM wrote the script and it passed the checks, "template" otherwise. */
+  by: "model" | "template"
+  preparedAt?: Date
+  rungAt?: Date
+  answeredAt?: Date
+  missedAt?: Date
+  createdAt: Date
+  expiresAt: Date
+}
+
+/** A paired phone (the iPhone app); _id is the sha256 of its token. */
+export interface DeviceTokenDoc {
+  _id: string
+  sessionId: string
+  name: string
+  prefix: string
+  createdAt: Date
+  lastUsedAt?: Date
+  expiresAt: Date
+}
+
+/** A short-lived code shown on the web to pair a phone; _id is the sha256 of the code. */
+export interface PairCodeDoc {
+  _id: string
+  sessionId: string
+  createdAt: Date
+  expiresAt: Date
+}

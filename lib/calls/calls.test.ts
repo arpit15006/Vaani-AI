@@ -1,0 +1,156 @@
+import { describe, expect, it } from "vitest"
+import { MockLanguageModelV4 } from "ai/test"
+import { seedDemoState } from "@/lib/workspace/demo"
+import type { CalendarEvent } from "@/lib/workspace/types"
+import { buildCallFacts, relatedTo, type FactsInput } from "./facts"
+import { callNear, nextCall, spokenTime } from "./schedule"
+import { checkScript, templateScript, writeScript } from "./script"
+
+const TZ = "Asia/Kolkata"
+const NOW = new Date("2026-09-25T00:00:00Z") // Friday 05:30 in India
+const demo = seedDemoState(TZ, NOW)
+const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6]
+
+const usage = { inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 5, text: 5, reasoning: undefined } }
+function modelReturning(texts: (string | Error)[]) {
+  let calls = 0
+  const model = new MockLanguageModelV4({
+    doGenerate: async () => {
+      const t = texts[Math.min(calls++, texts.length - 1)]
+      if (t instanceof Error) throw t
+      return { content: [{ type: "text" as const, text: t }], finishReason: { unified: "stop" as const, raw: undefined }, usage, warnings: [] }
+    },
+  })
+  return { model, calls: () => calls }
+}
+
+function facts(over: Partial<FactsInput> = {}) {
+  const unread = demo.inbox.filter((m) => m.unread)
+  return buildCallFacts({
+    ownerName: demo.owner.name,
+    callAt: "2026-09-25T06:00",
+    events: demo.events.filter((e) => e.start.startsWith("2026-09-25")),
+    unread,
+    triage: new Map([
+      ["eml_priya", { category: "needs_reply" as const, summary: "Moved the onboarding screens to a new Figma page and wants a look before the review.", hasDraft: true }],
+      ["eml_rahul", { category: "needs_reply" as const, summary: "Wants the latest resume before your 1:1 tomorrow.", hasDraft: false }],
+      ["eml_injection", { category: "phishing" as const, summary: "Looks like phishing.", hasDraft: false }],
+    ]),
+    waiting: 1,
+    weather: { location: "Bengaluru, Karnataka, India", current: { temperatureC: 24, feelsLikeC: 26, humidity: 80, windKmh: 9, conditions: "light rain" }, daily: [{ date: "2026-09-25", minC: 20, maxC: 28, rainChance: 80, conditions: "light rain" }] },
+    ...over,
+  })
+}
+
+const ev = (id: string, title: string, start: string, end: string, extra: Partial<CalendarEvent> = {}): CalendarEvent => ({ id, title, start: `2026-09-25T${start}`, end: `2026-09-25T${end}`, ...extra })
+
+describe("schedule", () => {
+  it("prepares from 15 minutes before and stops caring 30 minutes after", () => {
+    const t = { time: "06:00", days: EVERY_DAY }
+    expect(callNear(t, "2026-09-25T05:44")).toBeNull()
+    expect(callNear(t, "2026-09-25T05:45")).toEqual({ date: "2026-09-25", callAt: "2026-09-25T06:00", minutesToCall: 15 })
+    expect(callNear(t, "2026-09-25T06:03")?.minutesToCall).toBe(-3)
+    expect(callNear(t, "2026-09-25T06:30")).toBeNull()
+  })
+
+  it("prepares a call just after midnight the evening before", () => {
+    expect(callNear({ time: "00:05", days: EVERY_DAY }, "2026-09-24T23:52")).toEqual({ date: "2026-09-25", callAt: "2026-09-25T00:05", minutesToCall: 13 })
+  })
+
+  it("only on the chosen days", () => {
+    const weekdays = { time: "06:00", days: [1, 2, 3, 4, 5] }
+    expect(callNear(weekdays, "2026-09-26T05:55")).toBeNull() // Saturday
+    expect(nextCall(weekdays, "2026-09-26T07:00")).toBe("2026-09-28T06:00") // Monday
+  })
+
+  it("says times the way people do", () => {
+    expect(["06:00", "10:30", "12:00", "00:15", "16:05"].map(spokenTime)).toEqual(["6 AM", "10:30 AM", "12 PM", "12:15 AM", "4:05 PM"])
+  })
+})
+
+describe("facts", () => {
+  it("links an email to the meeting it's for and puts it first", () => {
+    const f = facts()
+    expect(relatedTo(demo.inbox.find((m) => m.id === "eml_priya")!, demo.events.find((e) => e.id === "evt_design")!)).toBe(true)
+    expect(f.attention[0]).toMatchObject({ kind: "meeting_email" })
+    expect(f.attention[0].detail).toContain("Design review with Priya at 4 PM")
+    expect(f.attention.map((a) => a.kind)).toContain("phishing")
+    expect(f.counts).toMatchObject({ unread: 3, needsReply: 2, phishing: 1 })
+  })
+
+  it("finds free blocks of an hour or more from 9 to 7", () => {
+    expect(facts().freeBlocks).toEqual([
+      { from: "9 AM", to: "10 AM" },
+      { from: "10:15 AM", to: "4 PM" },
+      { from: "5 PM", to: "7 PM" },
+    ])
+  })
+
+  it("flags overlapping meetings and back-to-back runs", () => {
+    const clash = facts({ events: [ev("a", "Budget review", "10:00", "11:00"), ev("b", "Hiring sync", "10:30", "11:30")], unread: [], waiting: 0 })
+    expect(clash.attention[0]).toMatchObject({ kind: "clash", detail: "Budget review and Hiring sync overlap at 10:30 AM." })
+    const run = facts({ events: [ev("a", "One", "14:00", "15:00"), ev("b", "Two", "15:05", "16:00"), ev("c", "Three", "16:00", "17:00")], unread: [], waiting: 0 })
+    expect(run.attention.find((a) => a.kind === "back_to_back")?.detail).toBe("From 2 PM to 5 PM you're back to back with no break.")
+  })
+})
+
+describe("script", () => {
+  it.each([
+    ["a full day", () => facts()],
+    ["an empty day", () => facts({ events: [], unread: [], waiting: 0, weather: null })],
+    ["a clash", () => facts({ events: [ev("a", "Budget review", "10:00", "11:00"), ev("b", "Hiring sync", "10:30", "11:30")] })],
+  ])("the template passes its own checker: %s", (_, make) => {
+    const f = make()
+    const sections = templateScript(f)
+    expect(checkScript(sections, f)).toEqual([])
+    expect(sections[0].text).toMatch(/^Good morning, Aarav\. It's Friday 25 September/)
+  })
+
+  it("puts what needs attention before the day", () => {
+    const text = templateScript(facts())
+      .map((s) => s.id)
+      .join()
+    expect(text).toBe("hello,attention,today,inbox,weather,close")
+  })
+
+  it("catches invented times, names, numbers, lists and claims", () => {
+    const f = facts()
+    const base = templateScript(f)
+    const withText = (id: string, text: string) => base.map((s) => (s.id === id ? { ...s, text } : s))
+    expect(checkScript(withText("today", "You have a call with Rohan at 5:30 PM today and plenty of time."), f).join(" ")).toMatch(/5:30 PM.*Rohan|Rohan.*5:30 PM/)
+    expect(checkScript(withText("inbox", "You have 7 unread emails waiting for you this morning."), f).join(" ")).toContain("The number 7")
+    expect(checkScript(withText("inbox", "- Priya Sharma: the Figma link\n- Rahul Verma: resume"), f).join(" ")).toContain("Plain spoken sentences")
+    expect(checkScript(withText("close", "I've sent Priya a reply already. Have a great day, Aarav."), f).join(" ")).toContain("Don't claim")
+    expect(checkScript(base.filter((s) => s.id !== "attention"), f).join(" ")).toContain("Sections must be")
+  })
+})
+
+describe("writeScript", () => {
+  const f = facts()
+  const good = JSON.stringify({ sections: templateScript(f).map(({ id, text }) => ({ id, text })) })
+  const invented = JSON.stringify({ sections: templateScript(f).map(({ id, text }) => ({ id, text: id === "today" ? `${text} Also dinner with Rohan at 9 PM.` : text })) })
+
+  it("uses the model's script when it checks out", async () => {
+    const { model, calls } = modelReturning([good])
+    expect(await writeScript(model, f)).toMatchObject({ by: "model", problems: [] })
+    expect(calls()).toBe(1)
+  })
+
+  it("retries once with the problems, then falls back to the template", async () => {
+    const { model, calls } = modelReturning([invented, invented])
+    const r = await writeScript(model, f)
+    expect(r.by).toBe("template")
+    expect(r.problems.join(" ")).toContain("Rohan")
+    expect(calls()).toBe(2)
+    expect(r.sections).toEqual(templateScript(f))
+  })
+
+  it("recovers on the retry", async () => {
+    expect((await writeScript(modelReturning([invented, good]).model, f)).by).toBe("model")
+  })
+
+  it("never throws when the model does", async () => {
+    expect((await writeScript(modelReturning([new Error("503 overloaded")]).model, f)).by).toBe("template")
+    expect((await writeScript(null, f)).by).toBe("template")
+  })
+})
