@@ -3,11 +3,11 @@
 import { useEffect, useState } from "react"
 import { CheckCircle2, Circle, KeyRound, LogOut, MapPin, RotateCcw, ShieldCheck, Users } from "lucide-react"
 import { AgentPanel, CollapsibleSection } from "./agent-panel"
+import { GoogleConnectCard } from "./google-connect"
 import { Initials } from "./brand"
 import type { useProposals } from "./proposals-panel"
 import { CategoryChip, useTriage } from "./triage-panel"
 import { Button } from "@/components/ui/button"
-import { buttonVariants } from "@/components/ui/button-variants"
 import type { GoogleAccount } from "./chat"
 import { cn } from "@/lib/utils"
 import type { DemoState } from "@/lib/workspace/types"
@@ -178,6 +178,12 @@ export function WorkspacePanel({
         </Button>
       </div>
 
+      {googleAvailable && (
+        <div className="px-4 pb-3">
+          <GoogleConnectCard />
+        </div>
+      )}
+
       <div className="px-4" role="tablist" aria-label="Workspace">
         <div className="grid grid-cols-4 gap-1 rounded-full border border-border/60 bg-muted/60 p-1">
           {tabs.map((t) => (
@@ -201,18 +207,6 @@ export function WorkspacePanel({
           ))}
         </div>
       </div>
-
-      {googleAvailable && (
-        <div className="px-4 pt-3">
-          {/* A plain link: the OAuth flow is a full-page redirect to Google. */}
-          <a
-            href="/api/google/connect"
-            className={cn(buttonVariants({ variant: "outline", size: "sm" }), "w-full rounded-full border-border/70 bg-background/60")}
-          >
-            Use my Google account instead
-          </a>
-        </div>
-      )}
 
       <div className="flex-1 space-y-5 overflow-y-auto p-4">
         {tab === "agent" && <AgentPanel proposals={proposals} triage={triage} memoryVersion={memoryVersion} onWorkspace={onWorkspace} />}

@@ -235,3 +235,24 @@ a.link-animated:hover::before { transform: scaleX(1); transform-origin: left; }
 @media (prefers-reduced-motion: reduce) {
   .text-shimmer { animation: none; color: var(--muted-foreground); background: none; }
 }
+
+/* "Connect Google": a thin border in Google's colours, slowly turning. The one
+   splash of colour in the monochrome app, so the way to your own account is
+   easy to find. Children paint the inside. */
+@property --vaani-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+.google-ring {
+  padding: 1px;
+  background: conic-gradient(from var(--vaani-angle), #4285f4, #34a853, #fbbc05, #ea4335, #4285f4);
+  box-shadow: 0 6px 24px -10px color-mix(in oklch, #4285f4 45%, transparent);
+  animation: vaani-turn 6s linear infinite;
+}
+@keyframes vaani-turn {
+  to { --vaani-angle: 360deg; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .google-ring { animation: none; }
+}

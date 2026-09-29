@@ -7,6 +7,7 @@ import { DefaultChatTransport, getToolName, isToolUIPart, lastAssistantMessageIs
 import { ArrowDown, ArrowUp, AudioLines, Bell, BellOff, BellRing, CalendarDays, CloudSun, Globe, Mail, ShieldCheck, X, LayoutPanelLeft, Loader2, MessageSquare, Mic, PanelRightClose, PanelRightOpen, Sparkles, Square } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ThemeToggle } from "@/components/ui/theme-toggle"
+import { GoogleConnectPill } from "./google-connect"
 import { BriefingCard } from "./briefing-card"
 import { VaaniMark, VaaniOrb } from "./brand"
 import { MessageActions } from "./message-actions"
@@ -210,6 +211,7 @@ export function VaaniChat() {
           </span>
         </Link>
         <div className="flex min-w-0 items-center gap-1.5">
+          {session && !session.google && session.googleAvailable && <GoogleConnectPill />}
           <select
             value={language}
             onChange={(e) => isLangCode(e.target.value) && chooseLanguage(e.target.value)}
