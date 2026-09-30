@@ -117,7 +117,62 @@ struct VaaniAPI: Sendable {
     }
 
     /// The call was picked up, or turned down (`declined`: no missed-call nudge for it).
-    /// A sentence in the realistic voice (ElevenLabs, through the server). Throws when it can't be used right now.
+    /// One turn of the live conversation on the call: her answer, streamed as it forms.
+    func agent(_ text: String, history: [AgentTurn], callID: String?, pending: PendingConfirm?) -> AsyncThrowingStream<AgentEvent, any Error> {
+        struct Pending: Encodable { let ids: [String]; let summary: String }
+        struct Body: Encodable { let text: String; let history: [AgentTurn]; let id: String?; let timeZone: String; let pending: Pending? }
+        struct Line: Decodable { let type: String; let text: String?; let label: String?; let ids: [String]?; let summary: String?; let warning: String? }
+        let body = Body(text: text, history: history, id: callID, timeZone: TimeZone.current.identifier, pending: pending.map { Pending(ids: $0.ids, summary: $0.summary) })
+        var req = URLRequest(url: server.appending(path: "api/call/agent"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 30
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        req.httpBody = try? JSONEncoder().encode(body)
+        let request = req
+        let paired = token != nil
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let (bytes, response) = try await Self.session.bytes(for: request)
+                    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                    guard status == 200 else {
+                        var data = Data()
+                        for try await byte in bytes { data.append(byte) }
+                        if status == 401, paired { throw Failure.notPaired }
+                        throw Failure.server((try? Self.decoder.decode(ServerError.self, from: data))?.error ?? "Something went wrong (\(status)).")
+                    }
+                    for try await raw in bytes.lines {
+                        guard let line = try? Self.decoder.decode(Line.self, from: Data(raw.utf8)) else { continue }
+                        switch line.type {
+                        case "say": if let t = line.text { continuation.yield(.say(t)) }
+                        case "working": if let l = line.label { continuation.yield(.working(l)) }
+                        case "confirm": continuation.yield(.confirm(PendingConfirm(ids: line.ids ?? [], summary: line.summary ?? "", warning: line.warning)))
+                        case "done": continuation.yield(.done)
+                        default: break
+                        }
+                    }
+                    continuation.finish()
+                } catch is CancellationError {
+                    continuation.finish()
+                } catch let failure as Failure {
+                    continuation.finish(throwing: failure)
+                } catch {
+                    continuation.finish(throwing: (error as? URLError)?.code == .cancelled ? CancellationError() : Failure.offline)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// The spoken yes or no to changes she read back. Returns what she says next.
+    func confirm(_ pending: PendingConfirm, approve: Bool) async throws -> ConfirmResult {
+        struct Confirm: Encodable { let ids: [String]; let approve: Bool }
+        struct Body: Encodable { let confirm: Confirm }
+        return try await request("POST", "api/call/agent", body: Body(confirm: Confirm(ids: pending.ids, approve: approve)), timeout: 30)
+    }
+
+        /// A sentence in the realistic voice (ElevenLabs, through the server). Throws when it can't be used right now.
     func tts(_ text: String, voice: String?, purpose: String) async throws -> CloudClip {
         struct Body: Encodable { let text: String; let voice: String?; let purpose: String }
         struct Out: Decodable { let audio: String; let words: [CloudClip.Word] }

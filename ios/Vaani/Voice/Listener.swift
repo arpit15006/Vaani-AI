@@ -121,18 +121,18 @@ final class Listener {
     }
 
     // Built outside the main actor: the audio and speech callbacks run on their own threads.
-    private nonisolated static func tap(_ feed: SpeechFeed) -> AVAudioNodeTapBlock {
+    nonisolated static func tap(_ feed: SpeechFeed) -> AVAudioNodeTapBlock {
         { buffer, _ in feed.append(buffer) }
     }
 
-    private nonisolated static func handler(_ feed: SpeechFeed) -> (SFSpeechRecognitionResult?, (any Error)?) -> Void {
+    nonisolated static func handler(_ feed: SpeechFeed) -> (SFSpeechRecognitionResult?, (any Error)?) -> Void {
         { result, error in feed.update(result, error) }
     }
 }
 
 /// The audio going in and the words coming out, shared between the audio
 /// thread, the recognizer and the main actor (read by polling, under a lock).
-private nonisolated final class SpeechFeed: @unchecked Sendable {
+nonisolated final class SpeechFeed: @unchecked Sendable {
     let request = SFSpeechAudioBufferRecognitionRequest()
     private let lock = NSLock()
     private var text = ""

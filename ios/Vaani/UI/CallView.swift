@@ -32,7 +32,7 @@ struct CallView: View {
                 Backdrop(glow: live ? 1.4 : 1)
                 VStack(spacing: 0) {
                     top
-                    Orb(mode: orbMode, lastWord: player?.lastWord, level: session?.listener.level ?? 0, size: orb)
+                    Orb(mode: orbMode, lastWord: player?.lastWord, level: session?.micLevel ?? 0, size: orb)
                         .frame(height: orb * 1.55)
                         .padding(.top, h * 0.015)
                     middle
@@ -136,7 +136,7 @@ struct CallView: View {
         switch stage {
         case .connecting: return "Connecting…"
         case .listening: return session?.canListen == true ? "Listening…" : "Your turn"
-        case .thinking: return "Working on it…"
+        case .thinking: return session?.workingLabel.map { $0.hasSuffix(".") ? String($0.dropLast()) + "…" : $0 + "…" } ?? "Working on it…"
         case .talking:
             guard let player else { return "" }
             if player.state == .paused { return "Paused" }
@@ -170,7 +170,7 @@ struct CallView: View {
                     }
                 }
             case .listening(let question):
-                QuestionView(question: question, heard: session?.listener.transcript ?? "", canListen: session?.canListen ?? false, ends: session?.questionEnds, snoozeMinutes: CallPreferences.snoozeMinutes, names: briefing?.followUps?.emails.first?.from) { reply in
+                QuestionView(question: question, heard: session?.heardNow ?? "", live: session?.live != nil, canListen: session?.canListen ?? false, ends: session?.questionEnds, snoozeMinutes: CallPreferences.snoozeMinutes, names: briefing?.followUps?.emails.first?.from) { reply in
                     session?.choose(reply)
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
@@ -219,6 +219,10 @@ struct CallView: View {
             switch stage {
             case .talking, .listening, .thinking:
                 VStack(spacing: 18) {
+                    if let change = session?.pendingConfirm {
+                        ConfirmCard(change: change) { yes in session?.answerConfirm(yes) }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                     // Chapters only while the briefing is read: not over a question or her own lines.
                     let canSkip = session?.canSkip == true
                     if let player, !player.sections.isEmpty {
@@ -232,7 +236,8 @@ struct CallView: View {
                         RoundControl(symbol: "forward.end.fill") { player?.nextSection() }
                             .disabled(!canSkip)
                             .opacity(canSkip ? 1 : 0.4)
-                        if session?.canListen == true, CallPreferences.talkBack {
+                        // Live conversation: no button needed, just talk.
+                        if session?.canListen == true, CallPreferences.talkBack, session?.live == nil {
                             let canAsk = session?.canInterrupt == true
                             RoundControl(symbol: "mic.fill", tint: Theme.answer) { session?.interrupt() }
                                 .disabled(!canAsk)
@@ -397,6 +402,8 @@ private struct SaidBubble: View {
 private struct QuestionView: View {
     let question: CallSession.Question
     let heard: String
+    /// The live conversation: always listening, ask anything.
+    var live = false
     let canListen: Bool
     let ends: Date?
     let snoozeMinutes: Int
@@ -475,7 +482,7 @@ private struct QuestionView: View {
         case .goodTime: "Is this a good time for your briefing?"
         case .when: "When should I call you back?"
         case .length: "Quick, the usual, or all the details?"
-        case .anything: "Anything you'd like me to do?"
+        case .anything: live ? "I'm listening" : "Anything you'd like me to do?"
         }
     }
 
@@ -484,7 +491,10 @@ private struct QuestionView: View {
         case .goodTime: "Say “yes”, or “not now”"
         case .when: "Say “in 20 minutes” or “at 7:30”"
         case .length: "Say “quick”, or “quick, skip the weather”"
-        case .anything: names.map { "Try “Reply to \($0.split(separator: " ").first ?? "") that I'll send it by noon”" } ?? "Try “Move my 10 AM to 11”"
+        case .anything:
+            live
+                ? "Ask anything, have me do it, or say “bye”"
+                : names.map { "Try “Reply to \($0.split(separator: " ").first ?? "") that I'll send it by noon”" } ?? "Try “Move my 10 AM to 11”"
         }
     }
 
@@ -502,6 +512,44 @@ private struct QuestionView: View {
         case .anything:
             return [("That's all", "that's all", true)]
         }
+    }
+}
+
+/// A change she read back: say yes or no, or tap.
+private struct ConfirmCard: View {
+    let change: PendingConfirm
+    let answer: (Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "checkmark.shield.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Theme.live)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(Theme.live.opacity(0.14)))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(change.summary).font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text).lineLimit(3)
+                    if let warning = change.warning {
+                        Label(warning, systemImage: "exclamationmark.triangle.fill").font(Theme.sans(12)).foregroundStyle(Theme.attention).lineLimit(2)
+                    }
+                    Text("Say “yes” or “no”").font(Theme.sans(12)).foregroundStyle(Theme.tertiary)
+                }
+            }
+            HStack(spacing: 8) {
+                Button { answer(false) } label: {
+                    Text("No").font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text).frame(maxWidth: .infinity, minHeight: 44).background(Capsule().fill(Theme.raised))
+                }
+                .pressable()
+                Button { answer(true) } label: {
+                    Text("Yes, do it").font(Theme.sans(15, .semibold)).foregroundStyle(Theme.ink).frame(maxWidth: .infinity, minHeight: 44).background(Capsule().fill(Theme.text))
+                }
+                .pressable()
+            }
+        }
+        .padding(14)
+        .glassEffect(.regular.tint(Theme.live.opacity(0.08)), in: .rect(cornerRadius: 22))
+        .sensoryFeedback(.warning, trigger: change)
     }
 }
 

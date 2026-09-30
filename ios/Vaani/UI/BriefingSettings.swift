@@ -93,7 +93,7 @@ struct BriefingCard: View {
                         .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                     ToggleRow(title: "Ask how much I want to hear", detail: "Then: “Quick, the usual, or all the details?”", isOn: $askLength)
-                    ToggleRow(title: "Take requests at the end", detail: "“Reply to Priya that I'll send it by noon.” It's drafted for your OK, never sent on its own.", isOn: $talkBack)
+                    ToggleRow(title: "Live conversation", detail: "Talk any time, even over her. Ask anything, or have her do it: “reply to Priya that I'll send it by noon”. She reads every change back and only makes it when you say yes.", isOn: $talkBack)
 
                     if (askSnooze || askLength || talkBack) && !canListen {
                         HStack(spacing: 12) {

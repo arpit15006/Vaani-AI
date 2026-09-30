@@ -239,6 +239,12 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
+    /// You started talking over her own line: it stops mid-word, and whoever waits for it carries on.
+    func cutAside() {
+        guard aside != nil else { return }
+        finishAside()
+    }
+
     /// Her line is over (or can't go on): whoever waits for it carries on.
     private func finishAside() {
         asideSynth.stopSpeaking(at: .immediate)

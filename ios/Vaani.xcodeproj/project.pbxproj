@@ -39,6 +39,7 @@
 		6F1BE864493EE9FA37186901 /* SmartWakeCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65F6175718954C5DDED82293 /* SmartWakeCard.swift */; };
 		7534F204D0F9D2E21A6E7F0D /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E707ED344A18F2E7FE50AA2D /* OnboardingView.swift */; };
 		77F7FB4B4C4CDB8EDF705B83 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6570C174A52F05BACE829A4 /* Theme.swift */; };
+		79D0FF347C7CC487AD30CC01 /* LiveListener.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7233B83A0ED227FF14B69947 /* LiveListener.swift */; };
 		7B07DDDEDD8770EFF29B406B /* vaani-ring.caf in Resources */ = {isa = PBXBuildFile; fileRef = 14460C3130B448DCC4CB38E1 /* vaani-ring.caf */; };
 		7ECDCB3A70EC9DCE6D347CCF /* Replies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B101E0CC63072400E09FC3D /* Replies.swift */; };
 		8A9D4CAD99C2D2A7802552C6 /* CallLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21BC23C294CA437A2152D86B /* CallLiveActivity.swift */; };
@@ -111,6 +112,7 @@
 		52EB5C6FCF8B91B328275B8B /* CallActivityController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallActivityController.swift; sourceTree = "<group>"; };
 		5919DFDD4660B0C855F2E08B /* CallPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallPreferences.swift; sourceTree = "<group>"; };
 		65F6175718954C5DDED82293 /* SmartWakeCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartWakeCard.swift; sourceTree = "<group>"; };
+		7233B83A0ED227FF14B69947 /* LiveListener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveListener.swift; sourceTree = "<group>"; };
 		7B101E0CC63072400E09FC3D /* Replies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Replies.swift; sourceTree = "<group>"; };
 		86523B389E5C46A067199583 /* BriefingStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BriefingStore.swift; sourceTree = "<group>"; };
 		8C8DFF19D5C529147EE13FE0 /* CloudSynthesizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSynthesizer.swift; sourceTree = "<group>"; };
@@ -142,7 +144,7 @@
 		E44EBF266D1428EBAD46B66C /* ScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScannerView.swift; sourceTree = "<group>"; };
 		E6570C174A52F05BACE829A4 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		E707ED344A18F2E7FE50AA2D /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
-		"TEMP_71AB1E1C-90A6-4BDD-9F5A-B3A04C7AA37D" /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		"TEMP_E1BC1DAF-DF9D-41A6-9979-4063A605A36D" /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -152,6 +154,7 @@
 				37F06D8EB8DFD2CCC6FDD922 /* BriefingPlayer.swift */,
 				8C8DFF19D5C529147EE13FE0 /* CloudSynthesizer.swift */,
 				910E09084C4B05941193621A /* Listener.swift */,
+				7233B83A0ED227FF14B69947 /* LiveListener.swift */,
 				B9B4A529A8CA6CB55784BE44 /* VoiceCatalog.swift */,
 			);
 			path = Voice;
@@ -309,10 +312,10 @@
 			path = Spline;
 			sourceTree = "<group>";
 		};
-		"TEMP_41302128-9EB9-44E0-8B91-35B024204F69" /* ios */ = {
+		"TEMP_3C90D5B6-53E4-4885-A535-6A40F30A1574" /* ios */ = {
 			isa = PBXGroup;
 			children = (
-				"TEMP_71AB1E1C-90A6-4BDD-9F5A-B3A04C7AA37D" /* Signing.xcconfig */,
+				"TEMP_E1BC1DAF-DF9D-41A6-9979-4063A605A36D" /* Signing.xcconfig */,
 			);
 			path = ios;
 			sourceTree = "<group>";
@@ -463,6 +466,7 @@
 				4E02A77216C4324E24EB7261 /* IntroView.swift in Sources */,
 				A78A512D71A2A97986BC5438 /* Keychain.swift in Sources */,
 				62489C9A6C24401AA5462275 /* Listener.swift in Sources */,
+				79D0FF347C7CC487AD30CC01 /* LiveListener.swift in Sources */,
 				1C6F8E9F710031875B792A67 /* Models.swift in Sources */,
 				7534F204D0F9D2E21A6E7F0D /* OnboardingView.swift in Sources */,
 				372D302089DDFF6843123BDB /* Orb.swift in Sources */,
@@ -553,7 +557,7 @@
 		};
 		9B0EF7115618DB06A7AE60C7 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_71AB1E1C-90A6-4BDD-9F5A-B3A04C7AA37D" /* Signing.xcconfig */;
+			baseConfigurationReference = "TEMP_E1BC1DAF-DF9D-41A6-9979-4063A605A36D" /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -622,7 +626,7 @@
 		};
 		9D2003DDC0883D9A98495BD3 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_71AB1E1C-90A6-4BDD-9F5A-B3A04C7AA37D" /* Signing.xcconfig */;
+			baseConfigurationReference = "TEMP_E1BC1DAF-DF9D-41A6-9979-4063A605A36D" /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;

@@ -10,8 +10,10 @@ import SwiftUI
 /// 2. "The quick version, the usual, or all the details?"
 ///    ("Quick, and skip the weather" works too.)
 /// 3. The briefing, at that length, with the sections you chose.
-/// 4. "Anything you'd like me to do?" Reply to someone, move a meeting:
-///    each becomes a draft you approve after the call.
+/// 4. A live conversation: talk any time, even over her. Ask anything, or
+///    have her do it ("move standup to 11", "reply to Priya"): she answers as
+///    the answer forms, reads every change back, and makes it when you say yes.
+///    Cutting in during the briefing, she answers, then carries on reading.
 /// 5. The sign-off.
 ///
 /// Every question can be answered by voice or with a tap, and has a default if
@@ -74,6 +76,37 @@ final class CallSession {
     /// The microphone or the recognizer failed on this call: questions take taps instead.
     private var micUnavailable = false
     private let activity = CallActivityController()
+
+    // MARK: Live conversation state
+
+    /// Listening the whole time (talk any time, even over her). Nil when the live conversation is off.
+    private(set) var live: LiveListener?
+    /// Changes she read back, waiting for your yes.
+    private(set) var pendingConfirm: PendingConfirm?
+    /// "Checking your calendar." while a look-up runs.
+    private(set) var workingLabel: String?
+    /// The conversation so far, for the server (it keeps the thread: "and the one after that?").
+    private var history: [AgentTurn] = []
+    private var lastReply = ""
+    private var utteranceWaiter: CheckedContinuation<String?, Never>?
+    private var waiterToken = 0
+    /// Something you said while nobody was waiting for it (you talked over her answer).
+    private var queuedUtterance: String?
+    /// Her answer, a sentence at a time, spoken in order.
+    private var speechQueue: [String] = []
+    private var speaker: Task<Void, Never>?
+    /// Bumped when you talk over her: the rest of the answer she was giving is dropped.
+    private var turn = 0
+    /// What she said in the last few seconds, to tell her voice (from the speaker) from yours.
+    private var herLines: [(text: String, at: Date)] = []
+    /// The briefing is paused because you started talking.
+    private var readingHeld = false
+    private var pausedBeforeYouSpoke = false
+    private var handlingInterruption = false
+    private var lastHeardAt = Date.distantPast
+    /// This turn's answer so far, and whether she already said "one moment" for it.
+    private var answering = ""
+    private var announced = false
     #if DEBUG
     private static var scripted: [String]?
     #endif
@@ -88,13 +121,20 @@ final class CallSession {
         self.callKit = callKit
         self.api = api
         self.demo = demo
-        player.onLine = { [weak self] in self?.updateActivity() }
+        player.onLine = { [weak self] in
+            self?.updateActivity()
+            self?.noteHerLine()
+        }
     }
 
     var isReady: Bool { briefing != nil }
     var canListen: Bool { Listener.isAuthorized && !micUnavailable }
     /// The mic button: only while she reads the briefing, never over a question or one of her lines.
-    var canInterrupt: Bool { canListen && reading && !interrupting && stage == .talking && pending == nil && (api != nil || demo) && !ended }
+    var canInterrupt: Bool { live == nil && canListen && reading && !interrupting && stage == .talking && pending == nil && (api != nil || demo) && !ended }
+    /// What you're saying right now, live.
+    var heardNow: String { live?.transcript ?? listener.transcript }
+    /// Your voice's level, for the orb.
+    var micLevel: Double { live?.level ?? listener.level }
     /// Chapters and skipping: only while the briefing is being read.
     var canSkip: Bool { reading && !interrupting && stage == .talking && !ended }
     var isSnoozeCallback: Bool { callID?.contains("~") == true }
@@ -211,6 +251,13 @@ final class CallSession {
             only = answer.only
         }
 
+        // From here on it's a live conversation: talk any time, even over her.
+        if CallPreferences.talkBack, canListen, api != nil || demo, !ended {
+            // The question's microphone closes first: only one can listen at a time.
+            await listener.idle()
+            startLive()
+        }
+
         // 4. The briefing.
         let body = CallPreferences.body(of: b, skipping: skip, only: only).map { Briefing.Section(id: $0.id, title: $0.title, text: $0.text(for: length)) }
         if !ended, !body.isEmpty {
@@ -221,13 +268,16 @@ final class CallSession {
             updateActivity()
             reading = true
             await player.play()
+            // Something you asked over the last sentence finishes first.
+            while (interrupting || handlingInterruption || readingHeld), !ended { try? await Task.sleep(for: .milliseconds(100)) }
             reading = false
-            // A question asked over the last sentence finishes first.
-            while interrupting, !ended { try? await Task.sleep(for: .milliseconds(100)) }
         }
 
-        // 5. Anything to do?
-        if CallPreferences.talkBack, canListen, api != nil || demo {
+        // 5. The conversation.
+        if live != nil, !ended {
+            await speak(body.isEmpty ? "Anything I can do for you, or anything you'd like to know?" : "That's your briefing. Anything I can do, or anything you'd like to know?")
+            await openConversation()
+        } else if CallPreferences.talkBack, canListen, api != nil || demo {
             var prompt = "Anything you'd like me to do? I can reply to someone, or move a meeting."
             for _ in 0..<4 where !ended {
                 await player.say(prompt)
@@ -238,10 +288,13 @@ final class CallSession {
             }
         }
 
-        // 6. The sign-off.
-        if let close = b.sections.first(where: { $0.id == "close" }), !ended {
+        // 6. The sign-off. After a conversation, just the goodbye (not "that's your briefing" again).
+        let waiting = drafts.filter { $0.status == "pending" }.count
+        let drafted = waiting == 0 ? "" : " \(waiting == 1 ? "One change is" : "\(waiting) changes are") waiting for your OK on screen."
+        if live != nil, !ended {
+            await speak(signOff + drafted)
+        } else if let close = b.sections.first(where: { $0.id == "close" }), !ended {
             sectionsHeard.append(close.id)
-            let drafted = drafts.isEmpty ? "" : " Your \(drafts.count == 1 ? "draft is" : "drafts are") on screen for your OK."
             await player.say(close.text + drafted)
         }
         end()
@@ -305,8 +358,22 @@ final class CallSession {
     /// A button instead of a spoken answer.
     func choose(_ reply: String) {
         said = nil
+        if let waiter = utteranceWaiter {
+            utteranceWaiter = nil
+            waiter.resume(returning: reply)
+            return
+        }
+        if live != nil, pending == nil {
+            queuedUtterance = reply
+            return
+        }
         listener.cancel()
         resolve(reply)
+    }
+
+    /// The Yes / No buttons under a change she read back.
+    func answerConfirm(_ yes: Bool) {
+        choose(yes ? "yes" : "no")
     }
 
     /// Answers the question on screen; `token` (from a timer or the microphone) must be that question's.
@@ -385,6 +452,320 @@ final class CallSession {
         }
     }
 
+    // MARK: The live conversation
+
+    private func startLive() {
+        let l = LiveListener()
+        l.hints = hintWords(for: .anything)
+        l.echo = { [weak self] in self?.herVoice ?? "" }
+        l.onEvent = { [weak self] event in self?.liveEvent(event) }
+        if l.start() { live = l }
+    }
+
+    /// What she's saying now and said in the last few seconds (her voice reaching the microphone).
+    private var herVoice: String {
+        let recent = herLines.filter { Date().timeIntervalSince($0.at) < 6 }.map(\.text)
+        return (recent + [player.caption]).joined(separator: " ")
+    }
+
+    private func noteHerLine() {
+        let line = player.caption
+        guard !line.isEmpty else { return }
+        herLines = (herLines.filter { Date().timeIntervalSince($0.at) < 8 } + [(line, Date())]).suffix(4)
+    }
+
+    private func liveEvent(_ event: LiveListener.Event) {
+        guard !ended else { return }
+        switch event {
+        case .speechStarted:
+            lastHeardAt = .now
+            if reading, !readingHeld, player.aside == nil {
+                // You started talking over the briefing: she stops to listen.
+                readingHeld = true
+                pausedBeforeYouSpoke = player.state == .paused
+                player.pause()
+                player.holding = true
+                setStage(.listening(.anything))
+                // Only noise (no words came): she carries on after a moment.
+                let since = lastHeardAt
+                Task {
+                    try? await Task.sleep(for: .seconds(4))
+                    if readingHeld, !handlingInterruption, lastHeardAt == since, live?.transcript.isEmpty != false { resumeReading() }
+                }
+            } else if player.aside != nil {
+                // You talked over her own line (an answer, a question): she stops mid-word, and the rest of that answer is dropped.
+                speechQueue.removeAll()
+                turn += 1
+                player.cutAside()
+                setStage(.listening(.anything))
+            }
+        case .utterance(let text):
+            lastHeardAt = .now
+            said = text
+            if let waiter = utteranceWaiter {
+                utteranceWaiter = nil
+                waiter.resume(returning: text)
+            } else if reading, !handlingInterruption {
+                Task { await handleInterruption(text) }
+            } else {
+                // You spoke again while she was still working out an answer: that answer is stale now.
+                if stage == .thinking {
+                    turn += 1
+                    speechQueue.removeAll()
+                }
+                queuedUtterance = text
+            }
+        }
+    }
+
+    /// You cut in during the briefing: handle it, then carry on reading.
+    private func handleInterruption(_ text: String) async {
+        handlingInterruption = true
+        defer { handlingInterruption = false }
+        if !readingHeld {
+            readingHeld = true
+            pausedBeforeYouSpoke = player.state == .paused
+            player.pause()
+            player.holding = true
+        }
+        if let command = Replies.command(text) {
+            resumeReading(command)
+            return
+        }
+        if Replies.isGoodbye(text) {
+            await speak("Okay. Talk soon.")
+            end()
+            return
+        }
+        await agentTurn(text)
+        guard !ended else { return }
+        await speak("Back to your briefing.")
+        resumeReading()
+    }
+
+    private func resumeReading(_ how: Replies.Command? = nil) {
+        guard readingHeld, !ended else { return }
+        readingHeld = false
+        player.holding = false
+        setStage(.talking)
+        switch how {
+        case .next: player.nextSection()
+        case .previous: player.jump(toSection: max(0, player.currentSection - 1))
+        case .repeatThat: player.jump(toSection: player.currentSection)
+        case .pause: break // stays paused; the play button carries on
+        case .slower:
+            player.setRate(max(0.8, player.rate - 0.15))
+            if !pausedBeforeYouSpoke { player.resume() }
+        case .faster:
+            player.setRate(min(1.4, player.rate + 0.15))
+            if !pausedBeforeYouSpoke { player.resume() }
+        case .resume, nil:
+            if !pausedBeforeYouSpoke { player.resume() }
+        }
+    }
+
+    /// After the briefing: ask anything until you say bye, or go quiet.
+    private func openConversation() async {
+        var quiet = 0
+        while !ended {
+            guard let text = await nextUtterance(timeout: quiet == 0 ? 12 : 9) else {
+                quiet += 1
+                if quiet == 1 {
+                    await speak("I'm still here if you need anything. Or just say bye.")
+                    continue
+                }
+                await speak("Okay, I'll let you go.")
+                return
+            }
+            quiet = 0
+            // "No", "that's all", "bye": the end. "No wait, what's on tomorrow?" isn't.
+            if Replies.isGoodbye(text) || (Replies.isDone(text) && text.split(separator: " ").count <= 3) { return }
+            if let command = Replies.command(text) {
+                switch command {
+                case .repeatThat: await speak(lastReply.isEmpty ? "I haven't said anything yet. What would you like to know?" : lastReply)
+                case .slower: player.rate = max(0.8, player.rate - 0.15); await speak("Okay, slower.")
+                case .faster: player.rate = min(1.4, player.rate + 0.15); await speak("Okay, faster.")
+                default: await speak("Sure. What would you like?")
+                }
+                continue
+            }
+            await agentTurn(text)
+        }
+    }
+
+    /// Waits for the next thing you say (or a tap). Nil after `timeout` of silence (longer while you're mid-sentence).
+    private func nextUtterance(timeout: Double) async -> String? {
+        if let queued = queuedUtterance {
+            queuedUtterance = nil
+            return queued
+        }
+        guard !ended else { return nil }
+        setStage(.listening(.anything))
+        updateActivity()
+        waiterToken += 1
+        let token = waiterToken
+        return await withCheckedContinuation { c in
+            utteranceWaiter?.resume(returning: nil)
+            utteranceWaiter = c
+            Task {
+                try? await Task.sleep(for: .seconds(timeout))
+                // Still talking: give them time to finish.
+                for _ in 0..<10 where live?.transcript.isEmpty == false { try? await Task.sleep(for: .seconds(1)) }
+                guard token == self.waiterToken, let waiter = self.utteranceWaiter else { return }
+                self.utteranceWaiter = nil
+                waiter.resume(returning: nil)
+            }
+        }
+    }
+
+    /// One request, and whatever follows from it: a spoken yes or no to a change she read back,
+    /// or something else instead (then the change is withdrawn and that's answered).
+    private func agentTurn(_ first: String) async {
+        var next: String? = first
+        while let text = next, !ended {
+            next = nil
+            if let p = pendingConfirm, let yes = Replies.confirmation(text) {
+                await confirm(p, yes)
+                return
+            }
+            await ask(agent: text)
+            guard pendingConfirm != nil, !ended else { return }
+            // Waiting on a yes. Silence leaves it in your drafts to approve later.
+            next = await nextUtterance(timeout: 10)
+            if next == nil, pendingConfirm != nil {
+                pendingConfirm = nil
+                await speak("I'll leave that for now. It's waiting for your OK on the call screen and in Vaani.")
+            }
+        }
+    }
+
+    /// Asks the live agent and speaks the answer as it streams in.
+    private func ask(agent text: String) async {
+        said = text
+        workingLabel = nil
+        setStage(.thinking)
+        updateActivity()
+        if demo {
+            await speak("On your real call I'd do that right now, and read any change back before making it.")
+            return
+        }
+        guard let api else { return }
+        let myTurn = turn + 1
+        turn = myTurn
+        let pending = pendingConfirm
+        pendingConfirm = nil
+        history.append(AgentTurn(role: "user", text: text))
+        var reply = ""
+        answering = ""
+        announced = false
+        // Silence for more than a moment feels broken on a call: a short "one moment".
+        let filler = Task {
+            try? await Task.sleep(for: .seconds(1.4))
+            if self.turn == myTurn, self.answering.isEmpty, !self.announced, !self.ended {
+                self.announced = true
+                self.enqueue(["One moment.", "Let me check.", "Sure, one sec."].randomElement()!)
+            }
+        }
+        do {
+            for try await event in api.agent(text, history: Array(history.dropLast().suffix(12)), callID: briefing?.id, pending: pending) {
+                guard turn == myTurn, !ended else { break }
+                switch event {
+                case .say(let line):
+                    reply += "\(line) "
+                    answering = reply
+                    enqueue(line)
+                case .working(let label):
+                    workingLabel = label
+                    if reply.isEmpty, !announced {
+                        announced = true
+                        enqueue(label)
+                    }
+                case .confirm(let p):
+                    pendingConfirm = p
+                    for id in p.ids where !drafts.contains(where: { $0.id == id }) {
+                        drafts.append(Proposal(id: id, tool: "change", summary: p.summary, warning: p.warning, status: "pending", draft: nil))
+                    }
+                case .done:
+                    break
+                }
+            }
+        } catch is CancellationError {
+        } catch VaaniAPI.Failure.offline {
+            if turn == myTurn { enqueue("I lost the connection for a second. Could you say that again?") }
+        } catch {
+            if turn == myTurn { enqueue(error.localizedDescription.count < 140 ? error.localizedDescription : "Sorry, I couldn't do that one.") }
+        }
+        filler.cancel()
+        workingLabel = nil
+        await speechIdle()
+        let answer = reply.trimmingCharacters(in: .whitespaces)
+        if !answer.isEmpty {
+            lastReply = answer
+            history.append(AgentTurn(role: "assistant", text: answer))
+            exchanges.append(.init(said: text, reply: answer))
+        }
+        if ended { saveDrafts() }
+    }
+
+    /// Your yes (or no) to changes she read back.
+    private func confirm(_ p: PendingConfirm, _ yes: Bool) async {
+        pendingConfirm = nil
+        history.append(AgentTurn(role: "user", text: yes ? "Yes, go ahead." : "No, don't."))
+        if demo {
+            await speak(yes ? "Done." : "Okay, I won't.")
+            return
+        }
+        guard let api else { return }
+        setStage(.thinking)
+        workingLabel = yes ? "On it" : nil
+        do {
+            let r = try await api.confirm(p, approve: yes)
+            for proposal in r.proposals {
+                if let i = drafts.firstIndex(where: { $0.id == proposal.id }) { drafts[i] = proposal } else { drafts.append(proposal) }
+            }
+            workingLabel = nil
+            history.append(AgentTurn(role: "assistant", text: r.say))
+            lastReply = r.say
+            exchanges.append(.init(said: yes ? "Yes" : "No", reply: r.say))
+            await speak(r.say)
+        } catch {
+            workingLabel = nil
+            await speak("I couldn't reach Vaani to do that. It's waiting for your OK on the call screen.")
+        }
+        saveDrafts()
+    }
+
+    /// Says it after whatever she's already saying.
+    private func speak(_ line: String) async {
+        enqueue(line)
+        await speechIdle()
+    }
+
+    private func enqueue(_ line: String) {
+        guard !ended, !line.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        speechQueue.append(line)
+        guard speaker == nil else { return }
+        speaker = Task {
+            while !speechQueue.isEmpty, !ended {
+                let next = speechQueue.removeFirst()
+                setStage(.talking)
+                await player.say(next)
+            }
+            speaker = nil
+        }
+    }
+
+    private func speechIdle() async {
+        while let task = speaker { await task.value }
+    }
+
+    /// "Have a great day, Arpit." (or afternoon / evening, by the clock).
+    private var signOff: String {
+        let h = Calendar.current.component(.hour, from: .now)
+        let wish = h < 12 ? "Have a great day" : h < 17 ? "Have a good afternoon" : "Have a good evening"
+        return firstName.isEmpty ? "\(wish)." : "\(wish), \(firstName)."
+    }
+
     /// "Good morning, Arpit. It's Wednesday, 30 September."
     private var greeting: String {
         let h = Calendar.current.component(.hour, from: .now)
@@ -426,6 +807,13 @@ final class CallSession {
         guard !ended else { return }
         listener.cancel()
         resolve(nil)
+        live?.stop()
+        speechQueue.removeAll()
+        turn += 1
+        if let waiter = utteranceWaiter {
+            utteranceWaiter = nil
+            waiter.resume(returning: nil)
+        }
         ended = true
         reading = false
         endedAfter = startedAt.map { Date().timeIntervalSince($0) } ?? 0

@@ -177,4 +177,49 @@ nonisolated enum Replies {
         return !asks && has(t, ["no", "nope", "nothing", "that s all", "thats all", "that s it", "thats it", "bye", "goodbye", "no thanks", "no thank you", "i m good", "im good", "all good", "done", "nah", "not now", "thank you", "thanks"])
             && t.split(separator: " ").count <= 6
     }
+
+    // MARK: The live conversation
+
+    private static let yesWords: Set<String> = ["yes", "yeah", "yep", "yup", "sure", "ok", "okay", "go", "ahead", "do", "it", "send", "confirm", "confirmed", "please", "haan", "ha", "correct", "right", "perfect", "absolutely", "definitely", "of", "course", "sounds", "good", "great", "that's", "thats", "fine", "alright", "all", "move", "book", "cancel", "delete", "s", "thanks", "thank", "you"]
+    private static let yesCore: Set<String> = ["yes", "yeah", "yep", "yup", "sure", "ok", "okay", "go", "send", "confirm", "confirmed", "haan", "ha", "correct", "right", "perfect", "absolutely", "definitely", "course", "good", "fine", "alright", "do"]
+    // Apostrophes are gone by now: "don't" arrives as "don t".
+    private static let noWords: Set<String> = ["no", "nope", "nah", "don", "t", "dont", "do", "not", "cancel", "stop", "wait", "never", "mind", "nahi", "leave", "it", "forget", "hold", "on", "skip", "that", "please", "thanks", "thank", "you"]
+    private static let noCore: Set<String> = ["no", "nope", "nah", "don", "dont", "not", "cancel", "stop", "wait", "never", "nahi", "leave", "forget", "hold", "skip"]
+
+    /// A plain yes or no to "Shall I go ahead?"; nil when it's anything more ("yes, but make it 12").
+    static func confirmation(_ text: String?) -> Bool? {
+        guard let text else { return nil }
+        let t = words(text).split(separator: " ").map(String.init)
+        guard !t.isEmpty, t.count <= 6, !text.contains(where: \.isNumber) else { return nil }
+        let set = Set(t)
+        // "Yes, cancel it" is a yes (to cancelling); a no has no yes-word in it.
+        if !set.isDisjoint(with: noCore), set.isSubset(of: noWords.union(["i", "said"])), set.isDisjoint(with: ["yes", "yeah", "yep", "sure", "haan"]) { return false }
+        if !set.isDisjoint(with: yesCore), set.isSubset(of: yesWords.union(["i", "said"])), !set.contains("not"), !set.contains("don"), !set.contains("dont") { return true }
+        return nil
+    }
+
+    /// "Bye", "that's all", "hang up": the end of the conversation.
+    static func isGoodbye(_ text: String?) -> Bool {
+        guard let text else { return false }
+        let t = words(text)
+        return has(t, ["bye", "goodbye", "good bye", "hang up", "end the call", "end call", "that s all", "thats all", "that s it", "thats it", "i m done", "im done", "talk later", "talk to you later", "see you", "nothing else", "no thanks", "no thank you", "that will be all"])
+            && t.split(separator: " ").count <= 8
+    }
+
+    enum Command: Equatable { case repeatThat, next, previous, pause, resume, slower, faster }
+
+    /// Things said to the call itself, handled on the phone: "repeat that", "skip", "slower".
+    static func command(_ text: String?) -> Command? {
+        guard let text else { return nil }
+        let t = words(text)
+        guard t.split(separator: " ").count <= 5 else { return nil }
+        if has(t, ["repeat that", "say that again", "repeat", "come again", "pardon", "what did you say", "sorry what"]) { return .repeatThat }
+        if has(t, ["skip", "next", "skip this", "skip that", "next one", "move on"]) { return .next }
+        if has(t, ["go back", "previous", "back", "last one"]) { return .previous }
+        if has(t, ["pause", "hold on", "one sec", "one second", "wait a second", "just a sec"]) { return .pause }
+        if has(t, ["continue", "go on", "carry on", "resume", "keep going", "never mind", "nevermind", "nothing", "sorry go on"]) { return .resume }
+        if has(t, ["slower", "slow down", "speak slower"]) { return .slower }
+        if has(t, ["faster", "speed up", "speak faster", "quicker"]) { return .faster }
+        return nil
+    }
 }

@@ -259,3 +259,30 @@ nonisolated struct RealisticStatus: Decodable, Sendable {
     var credits: Credits? = nil
     let attribution: String
 }
+
+/// One turn of the live conversation on the call, as the server keeps the thread.
+nonisolated struct AgentTurn: Codable, Sendable {
+    let role: String
+    let text: String
+}
+
+/// Changes she read back and is waiting on a yes for.
+nonisolated struct PendingConfirm: Equatable, Sendable {
+    let ids: [String]
+    let summary: String
+    let warning: String?
+}
+
+nonisolated enum AgentEvent: Sendable {
+    /// A sentence to say now.
+    case say(String)
+    /// A look-up started ("Checking your calendar.").
+    case working(String)
+    case confirm(PendingConfirm)
+    case done
+}
+
+nonisolated struct ConfirmResult: Decodable, Sendable {
+    let say: String
+    let proposals: [Proposal]
+}
