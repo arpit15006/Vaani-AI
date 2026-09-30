@@ -74,6 +74,7 @@ export function LiveOverlay({
   onInterrupt,
   onEnd,
   hd,
+  realistic,
   note,
 }: {
   phase: LivePhase
@@ -87,6 +88,8 @@ export function LiveOverlay({
   onInterrupt: () => void
   onEnd: () => void
   hd: { label: string; active: boolean; busy: boolean; toggle: () => void }
+  /** The realistic voice picker, when this account may use it. */
+  realistic?: React.ReactNode
   note?: string | null
 }) {
   return (
@@ -141,6 +144,7 @@ export function LiveOverlay({
           >
             <Sparkles className="size-3.5" /> {hd.label}
           </button>
+          {realistic}
           <button onClick={onEnd} aria-label="End conversation" className="flex size-14 items-center justify-center rounded-full bg-red-600 text-white shadow-lg hover:bg-red-700">
             <PhoneOff className="size-6" />
           </button>

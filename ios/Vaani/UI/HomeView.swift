@@ -416,12 +416,20 @@ struct HomeView: View {
     private var voice: some View {
         let _ = (voiceID, voicesSeen) // re-read when either changes
         let current = VoiceCatalog.current
+        let realistic = VoiceCatalog.realisticName
         return Card {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
                     Eyebrow(text: "Voice")
                     Spacer()
-                    if let current {
+                    if realistic != nil {
+                        Label("Realistic", systemImage: "waveform")
+                            .font(Theme.sans(11, .semibold))
+                            .foregroundStyle(Theme.ink)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Theme.live))
+                    } else if let current {
                         Text(current.qualityLabel)
                             .font(Theme.sans(11, .semibold))
                             .foregroundStyle(current.quality == 3 ? Theme.ink : Theme.text)
@@ -435,10 +443,10 @@ struct HomeView: View {
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(current?.name ?? "System voice")
+                            Text(realistic ?? current?.name ?? "System voice")
                                 .font(Theme.sans(20, .semibold))
                                 .foregroundStyle(Theme.text)
-                            Text(current.map { "English · \($0.region)" } ?? "English")
+                            Text(realistic != nil ? "Voice by ElevenLabs · falls back to \(current?.name ?? "the iPhone voice")" : current.map { "English · \($0.region)" } ?? "English")
                                 .font(Theme.sans(14))
                                 .foregroundStyle(Theme.secondary)
                         }
@@ -449,7 +457,7 @@ struct HomeView: View {
                 }
                 .pressable()
                 SpeedPicker()
-                if !VoiceCatalog.hasPremium {
+                if !VoiceCatalog.hasPremium && realistic == nil {
                     Text("For the most natural voice, download a Premium one: Settings › Accessibility › Spoken Content › Voices › English.")
                         .font(Theme.sans(13))
                         .foregroundStyle(Theme.tertiary)

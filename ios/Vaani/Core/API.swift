@@ -117,7 +117,21 @@ struct VaaniAPI: Sendable {
     }
 
     /// The call was picked up, or turned down (`declined`: no missed-call nudge for it).
-    /// Unpairs this phone on the server too, so it stops getting calls for that account.
+    /// A sentence in the realistic voice (ElevenLabs, through the server). Throws when it can't be used right now.
+    func tts(_ text: String, voice: String?, purpose: String) async throws -> CloudClip {
+        struct Body: Encodable { let text: String; let voice: String?; let purpose: String }
+        struct Out: Decodable { let audio: String; let words: [CloudClip.Word] }
+        let out: Out = try await request("POST", "api/tts", body: Body(text: text, voice: voice, purpose: purpose), timeout: 12)
+        guard let data = Data(base64Encoded: out.audio) else { throw Failure.server("The realistic voice sent something unreadable.") }
+        return CloudClip(audio: data, words: out.words)
+    }
+
+    /// Whether the realistic voice is available to this account, its voices, and the credits left.
+    func ttsStatus() async throws -> RealisticStatus {
+        try await request("GET", "api/tts", timeout: 12)
+    }
+
+        /// Unpairs this phone on the server too, so it stops getting calls for that account.
     func revokeSelf() async {
         struct Ok: Decodable {}
         _ = try? await request("DELETE", "api/device/me", timeout: 8) as Ok

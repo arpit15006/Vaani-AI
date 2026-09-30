@@ -232,3 +232,30 @@ nonisolated struct PairResult: Codable, Sendable {
 nonisolated struct ServerError: Codable, Sendable {
     let error: String
 }
+
+/// The realistic voice (ElevenLabs): whether this account can use it, and with which voices.
+nonisolated struct RealisticStatus: Decodable, Sendable {
+    struct Voice: Decodable, Identifiable, Hashable, Sendable {
+        let id: String
+        let name: String
+        let style: String
+        let gender: String
+        let accent: String
+        let preview: String?
+    }
+
+    struct Credits: Decodable, Sendable {
+        let used: Int
+        let limit: Int
+        let resetsAt: String?
+        let tier: String
+    }
+
+    let available: Bool
+    var forCalls: Bool? = nil
+    let reason: String?
+    let voices: [Voice]
+    let defaultVoice: String
+    var credits: Credits? = nil
+    let attribution: String
+}

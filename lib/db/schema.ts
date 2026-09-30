@@ -1,4 +1,4 @@
-import type { ObjectId } from "mongodb"
+import type { Binary, ObjectId } from "mongodb"
 import type { VaaniUIMessage } from "@/lib/agent/types"
 import type { CalendarEvent, Contact, DemoState } from "@/lib/workspace/types"
 import type { GoogleLink } from "@/lib/google/oauth"
@@ -357,6 +357,20 @@ export interface DeviceTokenDoc {
 export interface PairCodeDoc {
   _id: string
   sessionId: string
+  createdAt: Date
+  expiresAt: Date
+}
+
+/** A sentence of ElevenLabs speech, kept so the same words never cost credits twice. _id is a hash of voice, model and text. */
+export interface TtsAudioDoc {
+  _id: string
+  voice: string
+  model: string
+  /** MP3, 64 kbps. */
+  mp3: Binary
+  words: { t: number; i: number; n: number }[]
+  duration: number
+  chars: number
   createdAt: Date
   expiresAt: Date
 }

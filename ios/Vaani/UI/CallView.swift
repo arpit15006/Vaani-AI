@@ -114,8 +114,8 @@ struct CallView: View {
                 Label("Saved on your iPhone", systemImage: "arrow.down.circle.fill")
                     .font(Theme.sans(11, .semibold))
                     .foregroundStyle(Theme.tertiary)
-            } else if stage == .talking, let voice = VoiceCatalog.current {
-                Text("\(voice.name) · \(voice.qualityLabel)")
+            } else if stage == .talking, let voice = voiceLabel {
+                Text(voice)
                     .font(Theme.sans(11, .semibold))
                     .foregroundStyle(Theme.tertiary)
                     .padding(.top, 2)
@@ -125,7 +125,13 @@ struct CallView: View {
         .animation(.smooth, value: stage)
     }
 
-    private var statusLine: String {
+    /// "Sarah · Voice by ElevenLabs" in the realistic voice (the credit its free plan asks for), else the device voice.
+    private var voiceLabel: String? {
+        if player?.realistic == true, let name = VoiceCatalog.realisticName { return "\(name) · Voice by ElevenLabs" }
+        return VoiceCatalog.current.map { "\($0.name) · \($0.qualityLabel)" }
+    }
+
+        private var statusLine: String {
         if ringing { return "Incoming call" }
         switch stage {
         case .connecting: return "Connecting…"

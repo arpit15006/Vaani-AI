@@ -157,6 +157,10 @@ final class CallSession {
         startedAt = .now
         setStage(.talking)
         CallControl.current = self
+        // The realistic voice, if chosen: it falls back to the device voice by itself (no credits, no network).
+        if let voice = VoiceCatalog.realisticID, let api, !demo {
+            player.cloud = { text in try await api.tts(text, voice: voice, purpose: "call") }
+        }
         player.prepare(inCall: callKit, listening: canListen)
         activity.start(message: test ? "Test call" : RingPreferences.message)
         if !demo, replay == nil, let api { Task { await api.markAnswered(b.id) } }

@@ -48,10 +48,37 @@ nonisolated enum VoiceCatalog {
         set { UserDefaults.standard.set(newValue, forKey: key) }
     }
 
-    /// The chosen voice if it's still installed, else the best available.
+    /// The chosen device voice if it's still installed, else the best available. With a realistic
+    /// voice chosen, this is the one it falls back to.
     static var current: VoiceOption? {
         let all = english
-        return all.first { $0.id == chosenID } ?? all.first
+        let device = UserDefaults.standard.string(forKey: deviceKey)
+        return all.first { $0.id == chosenID } ?? all.first { $0.id == device } ?? all.first
+    }
+
+    // MARK: The realistic voice (ElevenLabs)
+
+    private static let realisticPrefix = "eleven:"
+    private static let deviceKey = "vaani.deviceVoice"
+    private static let realisticNameKey = "vaani.realisticName"
+
+    /// The ElevenLabs voice chosen, if any.
+    static var realisticID: String? {
+        chosenID.flatMap { $0.hasPrefix(realisticPrefix) ? String($0.dropFirst(realisticPrefix.count)) : nil }
+    }
+
+    static var realisticName: String? { realisticID == nil ? nil : UserDefaults.standard.string(forKey: realisticNameKey) }
+
+    static func chooseRealistic(id: String, name: String) {
+        if let device = chosenID, !device.hasPrefix(realisticPrefix) { UserDefaults.standard.set(device, forKey: deviceKey) }
+        UserDefaults.standard.set(name, forKey: realisticNameKey)
+        chosenID = realisticPrefix + id
+    }
+
+    /// What the voice card and call screen show: "Sarah · Realistic" or "Rishi · Premium".
+    static var label: (name: String, quality: String)? {
+        if let name = realisticName { return (name, "Realistic") }
+        return current.map { ($0.name, $0.qualityLabel) }
     }
 
     static var hasPremium: Bool { english.contains { $0.quality == 3 } }

@@ -20,6 +20,7 @@ import { useReminders } from "./use-reminders"
 import { useListener, useSpeaker } from "./use-voice"
 import { streamingSupported, useStreamingListener } from "./use-streaming-listener"
 import { LiveOverlay, type LiveApproval, type LivePhase } from "./live-overlay"
+import { RealisticVoicePicker } from "./realistic-voice-picker"
 import { WorkspacePanel } from "./workspace-panel"
 import type { VaaniUIMessage } from "@/lib/agent/types"
 import { describeApproval, replyLang, takeSentences } from "@/lib/voice/speech"
@@ -744,6 +745,7 @@ function ChatPane({
               void speaker.hd.set(speaker.hd.status === "off" || speaker.hd.status === "error")
             },
           }}
+          realistic={<RealisticVoicePicker status={speaker.realistic.status} voice={speaker.realistic.voice} note={speaker.realistic.note} onChange={speaker.realistic.set} onGesture={speaker.unlockAudio} className="text-xs" />}
           note={voiceError ?? voiceNote ?? (speaker.missingVoice ? `No ${speaker.missingVoice} voice on this device, so those replies are shown but not spoken.` : null)}
         />
       )}
@@ -949,6 +951,7 @@ function ChatPane({
                     ? "HD voice failed, retry"
                     : "HD voice (English)"}
             </button>
+            <RealisticVoicePicker status={speaker.realistic.status} voice={speaker.realistic.voice} note={speaker.realistic.note} onChange={speaker.realistic.set} onGesture={speaker.unlockAudio} />
           </div>
         )}
         <div className="flex items-end gap-2 rounded-[28px] border border-border/70 bg-background/80 p-2 shadow-xl shadow-black/5 backdrop-blur-xl transition-[border-color,box-shadow] duration-200 focus-within:border-foreground/25 focus-within:ring-4 focus-within:ring-foreground/[0.05] dark:shadow-black/30">

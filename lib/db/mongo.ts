@@ -1,5 +1,5 @@
 import { MongoClient, type Db, type MongoClientOptions } from "mongodb"
-import type { ActionDoc, CallBriefingDoc, CallSettingsDoc, ChatDoc, ContactsDoc, DeviceTokenDoc, EvalRunDoc, MemoryDoc, NameAliasDoc, BriefDoc, McpTokenDoc, PairCodeDoc, ProposalDoc, PushLogDoc, PushSubDoc, RoutineDoc, TriageDoc, RateLimitDoc, RunDoc, SessionDoc, ToolCacheDoc } from "./schema"
+import type { ActionDoc, CallBriefingDoc, CallSettingsDoc, ChatDoc, ContactsDoc, DeviceTokenDoc, EvalRunDoc, MemoryDoc, NameAliasDoc, BriefDoc, McpTokenDoc, PairCodeDoc, ProposalDoc, PushLogDoc, PushSubDoc, RoutineDoc, TriageDoc, RateLimitDoc, RunDoc, SessionDoc, ToolCacheDoc, TtsAudioDoc } from "./schema"
 
 // One client per server instance. In dev, HMR re-evaluates modules, so the
 // client lives on globalThis to avoid leaking connections on every edit.
@@ -31,6 +31,7 @@ export function collections(db: Db) {
     runs: db.collection<RunDoc>("agent_runs"),
     rateLimits: db.collection<RateLimitDoc>("rate_limits"),
     toolCache: db.collection<ToolCacheDoc>("tool_cache"),
+    ttsAudio: db.collection<TtsAudioDoc>("tts_audio"),
     actions: db.collection<ActionDoc>("actions"),
     memories: db.collection<MemoryDoc>("memories"),
     evalRuns: db.collection<EvalRunDoc>("eval_runs"),
@@ -61,6 +62,7 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.runs.createIndex({ createdAt: -1 }),
     c.rateLimits.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.toolCache.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    c.ttsAudio.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.actions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.actions.createIndex({ sessionId: 1, status: 1, sendAt: 1 }),
     c.memories.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),

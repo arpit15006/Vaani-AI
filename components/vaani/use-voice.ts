@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { cleanForSpeech, isEcho, isHinglish, pickVoice, splitForSynthesis } from "@/lib/voice/speech"
 import { detectLang, LANGS, type LangCode } from "@/lib/voice/languages"
 import { hdVoice, type HdStatus } from "./hd-voice"
+import { realisticClip, realisticPref, RealisticRefused, realisticStatus, setRealisticPref, type RealisticStatus } from "./realistic-voice"
 
 // Pinned to the installed package versions (a test keeps them in sync).
 export const VAD_ASSETS = "https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.31/dist/"
@@ -11,7 +12,7 @@ export const ORT_ASSETS = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/d
 
 const ECHO_WINDOW_MS = 8000
 
-type SpeechItem = { text: string; hd: Promise<{ audio: Float32Array; rate: number }> | null }
+type SpeechItem = { text: string; hd: Promise<{ audio: Float32Array; rate: number }> | null; real?: Promise<AudioBuffer> | null }
 
 const HD_PREF = "vaani_hd_voice"
 
@@ -19,7 +20,10 @@ const HD_PREF = "vaani_hd_voice"
  * Speaks sentence by sentence, so the first sentence plays while the rest of
  * the reply is still streaming. English can use Kokoro ("HD voice", neural,
  * in-browser); Hinglish and Hindi always use the browser's Indian voice, since
- * Kokoro can't pronounce them. One queue for both engines keeps them in order.
+ * Kokoro can't pronounce them. The realistic voice (ElevenLabs, when this
+ * account may use it) speaks every language and comes first; if it's refused
+ * or fails, that sentence and the rest fall back to HD or the browser voice.
+ * One queue for all engines keeps them in order.
  */
 export function useSpeaker(language: LangCode = "auto") {
   const [speaking, setSpeaking] = useState(false)
@@ -37,6 +41,8 @@ export function useSpeaker(language: LangCode = "auto") {
   const audioCtx = useRef<AudioContext | null>(null)
   const recent = useRef<{ text: string; at: number }[]>([])
   const hdReady = useRef(false)
+  const [realistic, setRealistic] = useState<{ status: RealisticStatus | null; voice: string | null; note: string | null }>({ status: null, voice: null, note: null })
+  const realVoice = useRef<string | null>(null)
 
   const speakBrowser = (text: string) =>
     new Promise<void>((resolve) => {
@@ -73,6 +79,18 @@ export function useSpeaker(language: LangCode = "auto") {
       src.start()
     })
 
+  const playAudioBuffer = (buffer: AudioBuffer) =>
+    new Promise<void>((resolve) => {
+      const ctx = audioCtx.current!
+      void ctx.resume()
+      const src = ctx.createBufferSource()
+      src.buffer = buffer
+      src.connect(ctx.destination)
+      src.onended = () => resolve()
+      source.current = src
+      src.start()
+    })
+
   const pump = useCallback(async () => {
     if (playing.current) return
     playing.current = true
@@ -80,16 +98,34 @@ export function useSpeaker(language: LangCode = "auto") {
     while (queue.current.length && gen === generation.current) {
       const item = queue.current.shift()!
       try {
-        if (item.hd) {
+        if (item.real) {
+          const buffer = await item.real
+          if (gen !== generation.current) break
+          await playAudioBuffer(buffer)
+        } else if (item.hd) {
           const { audio, rate } = await item.hd
           if (gen !== generation.current) break
           await playBuffer(audio, rate)
         } else {
           await speakBrowser(item.text)
         }
-      } catch {
-        // HD synthesis failed or was cancelled: say it with the browser voice instead.
-        if (gen === generation.current) await speakBrowser(item.text)
+      } catch (err) {
+        // Refused (no credits, not allowed): the realistic voice is off for the rest of this page.
+        if (err instanceof RealisticRefused && realVoice.current) {
+          realVoice.current = null
+          setRealistic((r) => ({ ...r, note: err.message }))
+        }
+        // Synthesis failed or was cancelled: say it with the next voice down instead.
+        if (gen === generation.current) {
+          if (item.real && hdReady.current && detectLang(item.text) === "en" && !isHinglish(item.text)) {
+            try {
+              const { audio, rate } = await hdVoice().synth(item.text)
+              if (gen === generation.current) await playBuffer(audio, rate)
+              continue
+            } catch {}
+          }
+          await speakBrowser(item.text)
+        }
       }
     }
     playing.current = false
@@ -102,8 +138,17 @@ export function useSpeaker(language: LangCode = "auto") {
       if (!text) return
       // Kokoro only speaks English: Hinglish and Indian scripts use the browser voice.
       const useHd = hdReady.current && detectLang(text) === "en" && !isHinglish(text)
+      const voice = realVoice.current
       // Synthesis starts now, so later chunks render while earlier ones play.
-      if (useHd) for (const chunk of splitForSynthesis(text)) queue.current.push({ text: chunk, hd: hdVoice().synth(chunk) })
+      if (voice) {
+        audioCtx.current ??= new AudioContext()
+        const ctx = audioCtx.current
+        for (const chunk of splitForSynthesis(text)) {
+          const real = realisticClip(chunk, "chat", voice).then((c) => ctx.decodeAudioData(c.audio))
+          real.catch(() => {}) // handled when it's its turn
+          queue.current.push({ text: chunk, hd: null, real })
+        }
+      } else if (useHd) for (const chunk of splitForSynthesis(text)) queue.current.push({ text: chunk, hd: hdVoice().synth(chunk) })
       else queue.current.push({ text, hd: null })
       recent.current = [...recent.current.filter((r) => Date.now() - r.at < ECHO_WINDOW_MS), { text, at: Date.now() }]
       setSpeaking(true)
@@ -147,6 +192,13 @@ export function useSpeaker(language: LangCode = "auto") {
     }
   }, [])
 
+  /** Turn the realistic voice on (with a voice) or off. Only offered when this account may use it for chat. */
+  const setRealisticVoice = useCallback((voice: string | null) => {
+    setRealisticPref(voice)
+    realVoice.current = voice
+    setRealistic((r) => ({ ...r, voice, note: null }))
+  }, [])
+
   /**
    * Browsers only let audio start from a user gesture. Call this from a click
    * (turning voice on) so HD playback later isn't silently blocked.
@@ -174,10 +226,26 @@ export function useSpeaker(language: LangCode = "auto") {
       wantsHd = localStorage.getItem(HD_PREF) === "1"
     } catch {}
     if (wantsHd) void setHd(true) // model is cached after the first time
+    // The realistic voice, if this account may use it for chat and it was left on.
+    void realisticStatus().then((status) => {
+      const saved = realisticPref()
+      const voice = status?.forChat && saved && status.voices.some((v) => v.id === saved) ? saved : null
+      realVoice.current = voice
+      setRealistic({ status, voice, note: null })
+    })
     return stop
   }, [setHd, stop])
 
-  return { speaking, speak, stop, recentlySpoken, unlockAudio, missingVoice, hd: { status: hdStatus, progress: hdProgress, set: setHd } }
+  return {
+    speaking,
+    speak,
+    stop,
+    recentlySpoken,
+    unlockAudio,
+    missingVoice,
+    hd: { status: hdStatus, progress: hdProgress, set: setHd },
+    realistic: { ...realistic, available: Boolean(realistic.status?.forChat) && realistic.status!.voices.length > 0, set: setRealisticVoice },
+  }
 }
 
 export type ListenState = "off" | "loading" | "listening" | "hearing" | "transcribing"

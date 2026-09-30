@@ -45,9 +45,13 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
     /// A question is on over the paused reading: chapters, skips and play wait until it's answered.
     var holding = false
     private var inCall = false
-    private let synth = AVSpeechSynthesizer()
+    /// The realistic voice for this call: set before prepare() to use it instead of the device voice.
+    var cloud: CloudSynthesizer.Fetch?
+    /// Speaking in the realistic voice right now (false once it has fallen back to the device voice).
+    private(set) var realistic = false
+    private var synth = AVSpeechSynthesizer()
     /// Her own lines, spoken over a paused briefing.
-    private let asideSynth = AVSpeechSynthesizer()
+    private var asideSynth = AVSpeechSynthesizer()
     private let previewSynth = AVSpeechSynthesizer()
     /// Utterance -> line index, for the current generation only (skips cancel the rest).
     private var queued: [ObjectIdentifier: Int] = [:]
@@ -101,6 +105,19 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
     func prepare(inCall: Bool = false, listening: Bool = false) {
         self.inCall = inCall
         stopped = false
+        if let cloud, !(synth is CloudSynthesizer) {
+            // Her lines and the briefing both in the realistic voice; each falls back to the device voice on its own if it must.
+            let reading = CloudSynthesizer(fetch: cloud)
+            let lines = CloudSynthesizer(fetch: cloud)
+            let fellBack: @MainActor () -> Void = { [weak self] in self?.realistic = false }
+            reading.onFailover = fellBack
+            lines.onFailover = fellBack
+            synth = reading
+            asideSynth = lines
+            synth.delegate = self
+            asideSynth.delegate = self
+            realistic = true
+        }
         synth.usesApplicationAudioSession = true
         asideSynth.usesApplicationAudioSession = true
         if !inCall {
