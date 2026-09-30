@@ -105,6 +105,12 @@ describe("GoogleWorkspace gmail", () => {
     expect(calls[0].url.searchParams.get("q")).toBe("is:unread in:inbox")
   })
 
+  it("reads only the Primary tab when asked (the briefing never hears promotions or newsletters)", async () => {
+    const { f, calls } = fakeGoogle({ "GET /gmail/v1/users/me/messages": () => ({ messages: [] }) })
+    await ws(f).listEmails({ unreadOnly: true, primaryOnly: true, limit: 10 })
+    expect(calls[0].url.searchParams.get("q")).toBe("is:unread in:inbox category:primary")
+  })
+
   it("reads the plain-text body, falling back to stripped HTML", () => {
     const multipart = { mimeType: "multipart/alternative", parts: [{ mimeType: "text/html", body: { data: b64("<p>HTML</p>") } }, { mimeType: "text/plain", body: { data: b64("Plain body") } }] }
     expect(extractText(multipart)).toBe("Plain body")

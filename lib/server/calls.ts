@@ -117,7 +117,8 @@ export async function buildBriefing(
   const city = session.google ? opts.city : DEMO_CITY
   const [events, unread, weather, waiting] = await Promise.allSettled([
     ws.listEvents({ from: `${day}T00:00`, to: `${day}T23:59` }),
-    ws.listEmails({ unreadOnly: true, limit: UNREAD_LIMIT }),
+    // The Primary tab only: promotions, social and newsletters never make the call.
+    ws.listEmails({ unreadOnly: true, primaryOnly: true, limit: UNREAD_LIMIT }),
     // Two days: a call just after midnight (prepared the evening before) still gets its own day's forecast.
     city ? cached(db, cacheKey("weather", { city, days: 2 }), 30 * 60_000, () => getWeather(city, 2)) : Promise.reject(new Error("no city")),
     collections(db).proposals.countDocuments({ sessionId: session._id, status: "pending" }),

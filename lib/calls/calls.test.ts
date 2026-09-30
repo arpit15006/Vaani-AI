@@ -257,6 +257,20 @@ describe("facts from messy real data", () => {
     expect(checkScript(withWeather, f).filter((p) => !/words in total/.test(p))).toEqual([])
   })
 
+  it("never mentions newsletters, not even as a count", () => {
+    const f = base({
+      unread: [mail("n1", "Morning Brew <crew@morningbrew.com>", "Today's digest"), mail("p1", "Priya <priya@co.com>", "Onboarding screens")],
+      triage: new Map([
+        ["n1", { category: "newsletter" as const, summary: "The daily digest.", hasDraft: false }],
+        ["p1", { category: "needs_reply" as const, summary: "Wants a look before the review.", hasDraft: false }],
+      ]),
+    })
+    expect(f.emails.map((m) => m.id)).toEqual(["p1"])
+    expect(f.counts.unread).toBe(1)
+    const said = addDepth(templateScript(f), f).map((s) => [s.text, s.quick, s.more].filter(Boolean).join(" ")).join(" ")
+    expect(said).not.toMatch(/newsletter|Morning Brew|digest/i)
+  })
+
   it("uses no forecast rather than another day's", () => {
     const f = base({ weather: { location: "Pune", current: { temperatureC: 24, feelsLikeC: 24, humidity: 60, windKmh: 5, conditions: "clear" }, daily: [{ date: "2026-09-24", minC: 20, maxC: 30, rainChance: 0, conditions: "clear" }] } })
     expect(f.weather).toBeUndefined()

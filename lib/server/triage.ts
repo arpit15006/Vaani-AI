@@ -23,7 +23,8 @@ export const MAX_TRIAGE_FAILURES = 3
 export async function triageSession(db: Db, session: SessionDoc, opts: { model?: LanguageModel; now?: Date } = {}) {
   const now = opts.now ?? new Date()
   const { workspace } = agentContext(db, session)
-  const unread = await workspace.listEmails({ unreadOnly: true, limit: 10 })
+  // Only the Primary tab is worth a model's time; promotions and social never need a reply.
+  const unread = await workspace.listEmails({ unreadOnly: true, primaryOnly: true, limit: 10 })
   const done = new Set(
     (await collections(db).triage.find({ sessionId: session._id, emailId: { $in: unread.map((m) => m.id) }, retry: { $ne: true } }, { projection: { emailId: 1 } }).toArray()).map((t) => t.emailId),
   )

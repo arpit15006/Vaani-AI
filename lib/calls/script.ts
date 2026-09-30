@@ -67,7 +67,6 @@ export function templateScript(f: CallFacts): CallSection[] {
       f.unreadAtLeast ? `You have at least ${c.unread} unread emails` : `You have ${plural(c.unread, "unread email")}`,
       (c.urgent || c.needsReply) > 0 && [c.urgent && `${c.urgent} urgent`, c.needsReply && `${c.needsReply} waiting for a reply`].filter(Boolean).join(" and "),
       ...worth.map((m) => `${m.from}: ${m.summary.replace(/[.\s]+$/, "")}`),
-      c.newsletter > 0 && `${plural(c.newsletter, "newsletter")} can wait`,
       c.phishing > 0 && !f.attention.some((a) => a.kind === "phishing") && `Careful, ${c.phishing === 1 ? "one looks" : `${c.phishing} look`} like phishing`,
       f.waiting > 0 && !f.attention.some((a) => a.kind === "approval") && `${plural(f.waiting, "drafted reply", "drafted replies")} ${f.waiting === 1 ? "is" : "are"} waiting for your OK`,
     ])
@@ -118,13 +117,11 @@ export function addDepth(sections: CallSection[], f: CallFacts): CallSection[] {
     : c.unread === 0
       ? "Your inbox is clear."
       : say([`${f.unreadAtLeast ? `At least ${c.unread} unread emails` : plural(c.unread, "unread email")}${c.urgent ? `, ${c.urgent} urgent` : ""}${c.needsReply ? `, ${c.needsReply} waiting for a reply` : ""}`])
-  const notable = f.emails.filter((m) => m.category !== "phishing" && m.category !== "newsletter")
-  const letters = f.emails.filter((m) => m.category === "newsletter")
-  if ((notable.length || letters.length) && !f.inboxUnavailable) {
+  const notable = f.emails.filter((m) => m.category !== "phishing")
+  if (notable.length && !f.inboxUnavailable) {
     more.inbox = say([
       notable.length > 0 && `In more detail`,
       ...notable.map((m) => `${m.from}, about ${m.subject.replace(/[.\s]+$/, "")}: ${m.summary.replace(/[.\s]+$/, "")}`),
-      letters.length > 0 && `Newsletters from ${list([...new Set(letters.map((m) => m.from))])}`,
     ])
   }
 
@@ -162,7 +159,7 @@ function allowed(f: CallFacts) {
   // Numbers: counts, temperatures, the date, and digits in names and subjects ("1:1 with Rahul"),
   // but never pieces of times: "7 PM" in the facts mustn't allow "7 unread emails".
   const c = f.counts
-  const numbers = new Set<number>([c.unread, c.urgent, c.needsReply, c.fyi, c.newsletter, c.phishing, f.waiting, f.events.length, f.earlier, f.events.length + f.earlier, Math.max(0, f.events.length - 6), Number(f.date.slice(0, 4)), Number(f.date.slice(8, 10))])
+  const numbers = new Set<number>([c.unread, c.urgent, c.needsReply, c.fyi, c.phishing, f.waiting, f.events.length, f.earlier, f.events.length + f.earlier, Math.max(0, f.events.length - 6), Number(f.date.slice(0, 4)), Number(f.date.slice(8, 10))])
   // Temperatures by size too: "-3 degrees" is read as the number 3.
   if (f.weather) [f.weather.minC, f.weather.maxC, f.weather.rainChance ?? 0].forEach((n) => [n, Math.abs(n)].forEach((v) => numbers.add(v)))
   const named = [...f.events.flatMap((e) => [e.title, e.location ?? ""]), ...f.allDay, ...f.emails.flatMap((m) => [m.from, m.subject, m.summary]), ...f.attention.map((a) => a.detail)]

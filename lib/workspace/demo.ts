@@ -150,7 +150,7 @@ export class DemoWorkspace implements Workspace {
     return event
   }
 
-  async listEmails(opts: { query?: string; unreadOnly?: boolean; limit: number }): Promise<Email[]> {
+  async listEmails(opts: { query?: string; unreadOnly?: boolean; primaryOnly?: boolean; limit: number }): Promise<Email[]> {
     return this.state.inbox
       .filter((m) => !opts.unreadOnly || m.unread)
       .filter((m) => matches(`${m.from} ${m.subject} ${m.body}`, opts.query))

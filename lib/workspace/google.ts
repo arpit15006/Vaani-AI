@@ -268,8 +268,8 @@ export class GoogleWorkspace implements Workspace {
     return event
   }
 
-  async listEmails(opts: { query?: string; unreadOnly?: boolean; limit: number }): Promise<Email[]> {
-    const q = [opts.query, opts.unreadOnly ? "is:unread" : "", "in:inbox"].filter(Boolean).join(" ")
+  async listEmails(opts: { query?: string; unreadOnly?: boolean; primaryOnly?: boolean; limit: number }): Promise<Email[]> {
+    const q = [opts.query, opts.unreadOnly ? "is:unread" : "", "in:inbox", opts.primaryOnly ? "category:primary" : ""].filter(Boolean).join(" ")
     const list = await this.call<{ messages?: { id: string }[] }>(`${GMAIL}?${new URLSearchParams({ maxResults: String(opts.limit), q })}`)
     const headers = ["From", "To", "Subject"].map((h) => `metadataHeaders=${h}`).join("&")
     const messages = await Promise.all(

@@ -72,7 +72,8 @@ export interface Workspace {
   createEvent(event: NewEvent): Promise<CalendarEvent>
   updateEvent(id: string, patch: EventPatch): Promise<CalendarEvent>
   deleteEvent(id: string): Promise<CalendarEvent>
-  listEmails(opts: { query?: string; unreadOnly?: boolean; limit: number }): Promise<Email[]>
+  /** `primaryOnly`: Gmail's Primary tab only (no Promotions, Social, Updates or Forums). */
+  listEmails(opts: { query?: string; unreadOnly?: boolean; primaryOnly?: boolean; limit: number }): Promise<Email[]>
   readEmail(id: string): Promise<Email>
   sendEmail(email: { to: string; subject: string; body: string }): Promise<SentEmail>
   /** People the user can email. Never throws: an empty list when unavailable. */

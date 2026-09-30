@@ -23,7 +23,7 @@ export async function briefingFor(db: Db, session: SessionDoc, opts: { timeZone:
   const [events, unread, weather, waiting] = await Promise.allSettled([
     ws.listEvents({ from: `${day}T00:00`, to: `${day}T23:59` }),
     // One more than is shown, to know whether the count is exact.
-    ws.listEmails({ unreadOnly: true, limit: UNREAD_SHOWN + 1 }),
+    ws.listEmails({ unreadOnly: true, primaryOnly: true, limit: UNREAD_SHOWN + 1 }),
     city ? cached(db, cacheKey("weather", { city, days: 1 }), 30 * 60_000, () => getWeather(city, 1)) : Promise.reject(new Error("no city")),
     collections(db).proposals.countDocuments({ sessionId: session._id, status: "pending" }),
   ])

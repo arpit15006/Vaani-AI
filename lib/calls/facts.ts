@@ -50,7 +50,7 @@ export interface CallFacts {
   /** Spoken end of the last meeting. */
   dayEnds?: string
   emails: FactEmail[]
-  counts: { unread: number; urgent: number; needsReply: number; fyi: number; newsletter: number; phishing: number }
+  counts: { unread: number; urgent: number; needsReply: number; fyi: number; phishing: number }
   /** Requests (drafted replies and the like) waiting for approval. */
   waiting: number
   weather?: { place: string; conditions: string; minC: number; maxC: number; rainChance: number | null }
@@ -176,9 +176,11 @@ export function buildCallFacts(i: FactsInput): CallFacts {
       }
     })
     .sort((a, b) => RANK[a.category] - RANK[b.category] || Number(Boolean(b.relatedEvent)) - Number(Boolean(a.relatedEvent)))
+    // Newsletters never make the call, not even as a count.
+    .filter((m) => m.category !== "newsletter")
 
   const count = (c: Category) => emails.filter((e) => e.category === c).length
-  const counts = { unread: emails.length, urgent: count("urgent"), needsReply: count("needs_reply"), fyi: count("fyi"), newsletter: count("newsletter"), phishing: count("phishing") }
+  const counts = { unread: emails.length, urgent: count("urgent"), needsReply: count("needs_reply"), fyi: count("fyi"), phishing: count("phishing") }
 
   // The forecast for the call's own day only: never yesterday's or tomorrow's.
   const day = i.weather?.daily.find((d) => d.date === date)
