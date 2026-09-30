@@ -138,8 +138,7 @@ struct RingSoundPicker: View {
             playing = nil
             return
         }
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        AppAudio.activateSoon(.playback)
         player = try? AVAudioPlayer(contentsOf: url)
         player?.currentTime = 9 // past the gentle start, where it's at full voice
         player?.play()

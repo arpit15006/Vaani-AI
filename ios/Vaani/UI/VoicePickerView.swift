@@ -132,8 +132,7 @@ struct VoicePickerView: View {
     /// ElevenLabs' own sample of the voice: no credits used.
     private func playSample(_ v: RealisticStatus.Voice) {
         guard let url = v.preview.flatMap(URL.init(string:)) else { return }
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        AppAudio.activateSoon(.playback)
         sample?.pause()
         let p = AVPlayer(url: url)
         sample = p

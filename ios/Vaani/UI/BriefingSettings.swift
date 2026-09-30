@@ -8,6 +8,7 @@ struct BriefingCard: View {
     @State private var snoozeMinutes = CallPreferences.snoozeMinutes
     @State private var askLength = CallPreferences.askLength
     @State private var talkBack = CallPreferences.talkBack
+    @State private var startOnSpeaker = CallPreferences.startOnSpeaker
     @State private var canListen = Listener.isAuthorized
     @State private var denied = Listener.isDenied
     @Environment(\.scenePhase) private var phase
@@ -71,6 +72,7 @@ struct BriefingCard: View {
                 // On the call
                 VStack(alignment: .leading, spacing: 14) {
                     Text("On the call").font(Theme.sans(13)).foregroundStyle(Theme.tertiary)
+                    ToggleRow(title: "Start on speaker", detail: "Off: she speaks through the earpiece at the top, like a phone call, and the screen turns off at your ear. Switch any time with the Speaker button. AirPods and headphones are used when connected.", isOn: $startOnSpeaker)
                     ToggleRow(title: "Ask if it's a good time", detail: "After the greeting: “Is this a good time for your briefing?” If not, she asks when to call back, and rings again then with a fresh briefing.", isOn: $askSnooze)
                     if askSnooze {
                         Text("If you don't say when").font(Theme.sans(13)).foregroundStyle(Theme.tertiary)
@@ -128,6 +130,7 @@ struct BriefingCard: View {
         .onChange(of: snoozeMinutes) { _, v in CallPreferences.snoozeMinutes = v }
         .onChange(of: askLength) { _, v in CallPreferences.askLength = v }
         .onChange(of: talkBack) { _, v in CallPreferences.talkBack = v }
+        .onChange(of: startOnSpeaker) { _, v in CallPreferences.startOnSpeaker = v }
         .onChange(of: phase) { _, now in
             if now == .active {
                 canListen = Listener.isAuthorized

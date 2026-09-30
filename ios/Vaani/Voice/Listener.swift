@@ -38,10 +38,16 @@ final class Listener {
     /// Asks for the microphone and speech recognition (once; afterwards it's in Settings).
     static func requestPermission() async -> Bool {
         let mic = await AVAudioApplication.requestRecordPermission()
-        let speech = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
-            SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0 == .authorized) }
-        }
+        let speech = await speechPermission()
         return mic && speech
+    }
+
+    /// iOS answers the speech-recognition prompt on a background thread, so the callback
+    /// must not be tied to the main thread (Swift would stop the app there).
+    private nonisolated static func speechPermission() async -> Bool {
+        await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            SFSpeechRecognizer.requestAuthorization { status in c.resume(returning: status == .authorized) }
+        }
     }
 
     /// The words said, silence if nothing was said within `timeout`, or unavailable when listening isn't possible.

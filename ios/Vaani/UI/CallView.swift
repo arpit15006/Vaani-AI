@@ -202,7 +202,7 @@ struct CallView: View {
             HStack {
                 CallButton(symbol: "phone.down.fill", label: "Decline", color: Theme.hangUp) {
                     ring?.stop()
-                    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                    AppAudio.release()
                     declined()
                     dismiss()
                 }
@@ -245,7 +245,12 @@ struct CallView: View {
                                 .accessibilityLabel("Ask Vaani something")
                         }
                     }
-                    CallButton(symbol: "phone.down.fill", label: "End", color: Theme.hangUp, compact: true) { session?.end() }
+                    HStack(alignment: .top, spacing: 36) {
+                        speakerButton
+                        CallButton(symbol: "phone.down.fill", label: "End", color: Theme.hangUp, compact: true) { session?.end() }
+                        // Balances the speaker button, so End stays in the middle.
+                        Color.clear.frame(width: 56, height: 56)
+                    }
                 }
                 .padding(.bottom, 8)
             case .ended, .failed:
@@ -302,6 +307,21 @@ struct CallView: View {
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: player.currentSection)
     }
 
+    /// Earpiece (like a phone call) or speaker; on headphones it just says so.
+    private var speakerButton: some View {
+        let on = session?.onSpeaker == true
+        let headset = session?.onHeadset == true
+        return VStack(spacing: 6) {
+            RoundControl(symbol: headset ? "headphones" : on ? "speaker.wave.3.fill" : "speaker.fill", active: on && !headset) { session?.toggleSpeaker() }
+                .disabled(headset)
+                .accessibilityLabel(headset ? "Playing on headphones" : on ? "Speaker on" : "Speaker off")
+            Text(headset ? "Headphones" : "Speaker")
+                .font(Theme.sans(11, .medium))
+                .foregroundStyle(Theme.tertiary)
+        }
+        .sensoryFeedback(.selection, trigger: on)
+    }
+
     private var speedLabel: String {
         let r = player?.rate ?? 1
         return r == 1 ? "1×" : String(format: "%g×", r)
@@ -320,8 +340,7 @@ struct CallView: View {
         ringing = true
         let file = RingPreferences.sound.file ?? "vaani-ring.caf"
         if let url = Bundle.main.url(forResource: (file as NSString).deletingPathExtension, withExtension: "caf") {
-            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-            try? AVAudioSession.sharedInstance().setActive(true)
+            AppAudio.activateSoon(.playback)
             ring = try? AVAudioPlayer(contentsOf: url)
             ring?.numberOfLoops = 1
             ring?.play()
@@ -903,6 +922,8 @@ private struct RoundControl: View {
     var text: String? = nil
     var large = false
     var tint: Color = Theme.text
+    /// Lit up (white), like the Phone app's speaker button when it's on.
+    var active = false
     let action: () -> Void
 
     var body: some View {
@@ -914,9 +935,10 @@ private struct RoundControl: View {
                     Text(text ?? "").font(Theme.sans(15, .semibold)).monospacedDigit()
                 }
             }
-            .foregroundStyle(tint)
+            .foregroundStyle(active ? Theme.ink : tint)
             .frame(width: large ? 76 : 56, height: large ? 76 : 56)
-            .glassEffect(.regular.interactive(), in: .circle)
+            .background { if active { Circle().fill(Theme.text) } }
+            .glassEffect(active ? .identity : .regular.interactive(), in: .circle)
         }
         .pressable()
     }

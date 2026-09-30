@@ -68,6 +68,12 @@ nonisolated enum CallPreferences {
         set { defaults.set(newValue, forKey: "vaani.talkBack") }
     }
 
+    /// Calls start on the loudspeaker instead of the earpiece at the top.
+    static var startOnSpeaker: Bool {
+        get { defaults.object(forKey: "vaani.startOnSpeaker") as? Bool ?? false }
+        set { defaults.set(newValue, forKey: "vaani.startOnSpeaker") }
+    }
+
     static var snoozeMinutes: Int {
         get { defaults.object(forKey: "vaani.snoozeMinutes") as? Int ?? 10 }
         set { defaults.set(newValue, forKey: "vaani.snoozeMinutes") }

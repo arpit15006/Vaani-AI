@@ -1,4 +1,5 @@
 import AlarmKit
+import AVFoundation
 import Foundation
 import SwiftUI
 
@@ -76,6 +77,11 @@ final class CallSession {
     /// The microphone or the recognizer failed on this call: questions take taps instead.
     private var micUnavailable = false
     private let activity = CallActivityController()
+    /// On the loudspeaker (true) or the earpiece at the top, like a phone call (false).
+    private(set) var onSpeaker = CallPreferences.startOnSpeaker
+    /// On headphones, AirPods or the car: the earpiece/speaker choice doesn't apply.
+    private(set) var onHeadset = false
+    private var routeWatch: (any NSObjectProtocol)?
 
     // MARK: Live conversation state
 
@@ -201,7 +207,8 @@ final class CallSession {
         if let voice = VoiceCatalog.realisticID, let api, !demo {
             player.cloud = { text in try await api.tts(text, voice: voice, purpose: "call") }
         }
-        player.prepare(inCall: callKit, listening: canListen)
+        player.prepare(inCall: callKit, speaker: onSpeaker)
+        followRoute()
         activity.start(message: test ? "Test call" : RingPreferences.message)
         if !demo, replay == nil, let api { Task { await api.markAnswered(b.id) } }
 
@@ -450,6 +457,37 @@ final class CallSession {
             player.holding = false
             if !wasPaused { player.resume() }
         }
+    }
+
+    // MARK: Earpiece or speaker
+
+    /// The Speaker button: switches mid-sentence, like the Phone app.
+    func toggleSpeaker() {
+        guard !ended else { return }
+        onSpeaker.toggle()
+        player.setSpeaker(onSpeaker)
+        updateProximity()
+    }
+
+    /// Keeps the button honest when the route changes elsewhere (AirPods connect, the system call screen's own speaker button).
+    private func followRoute() {
+        onSpeaker = AppAudio.onSpeaker || (onSpeaker && !AppAudio.onHeadset && !callKit)
+        onHeadset = AppAudio.onHeadset
+        updateProximity()
+        guard routeWatch == nil else { return }
+        routeWatch = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.ended else { return }
+                self.onHeadset = AppAudio.onHeadset
+                if !self.onHeadset { self.onSpeaker = AppAudio.onSpeaker }
+                self.updateProximity()
+            }
+        }
+    }
+
+    /// On the earpiece the screen turns off at your ear (so your cheek doesn't press anything), as in a phone call.
+    private func updateProximity() {
+        UIDevice.current.isProximityMonitoringEnabled = !ended && !onSpeaker && !onHeadset
     }
 
     // MARK: The live conversation
@@ -808,6 +846,9 @@ final class CallSession {
         listener.cancel()
         resolve(nil)
         live?.stop()
+        UIDevice.current.isProximityMonitoringEnabled = false
+        if let routeWatch { NotificationCenter.default.removeObserver(routeWatch) }
+        routeWatch = nil
         speechQueue.removeAll()
         turn += 1
         if let waiter = utteranceWaiter {

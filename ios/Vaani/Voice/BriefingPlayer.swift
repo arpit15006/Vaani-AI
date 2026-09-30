@@ -45,6 +45,15 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
     /// A question is on over the paused reading: chapters, skips and play wait until it's answered.
     var holding = false
     private var inCall = false
+    /// Heard on the loudspeaker (true) or the earpiece at the top (false).
+    private(set) var speaker = false
+
+    /// Switches between the earpiece and the loudspeaker, mid-sentence.
+    func setSpeaker(_ on: Bool) {
+        speaker = on
+        AppAudio.route(speaker: on)
+    }
+
     /// The realistic voice for this call: set before prepare() to use it instead of the device voice.
     var cloud: CloudSynthesizer.Fetch?
     /// Speaking in the realistic voice right now (false once it has fallen back to the device voice).
@@ -102,8 +111,9 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
     // MARK: Playback
 
     /// In a call, CallKit owns the audio session and the lock-screen controls; outside one, Vaani does.
-    func prepare(inCall: Bool = false, listening: Bool = false) {
+    func prepare(inCall: Bool = false, speaker: Bool = false) {
         self.inCall = inCall
+        self.speaker = speaker
         stopped = false
         if let cloud, !(synth is CloudSynthesizer) {
             // Her lines and the briefing both in the realistic voice; each falls back to the device voice on its own if it must.
@@ -121,9 +131,11 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
         synth.usesApplicationAudioSession = true
         asideSynth.usesApplicationAudioSession = true
         if !inCall {
-            activateAudio(listening: listening)
+            activateAudio()
             setUpRemoteCommands()
         }
+        // Earpiece or speaker (a system call starts on the earpiece; this switches it if you prefer the speaker).
+        AppAudio.route(speaker: speaker)
         observeInterruptions()
     }
 
@@ -236,7 +248,7 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
     func releaseAudio() {
         guard !inCall else { return }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        AppAudio.release()
     }
 
     /// You started talking over her own line: it stops mid-word, and whoever waits for it carries on.
@@ -296,7 +308,8 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
     /// "Good morning. This is how I'll sound at six."
     func preview(_ option: VoiceOption) {
         previewSynth.stopSpeaking(at: .immediate)
-        activateAudio(listening: false)
+        AppAudio.use(.playback, mode: .spokenAudio, options: [.duckOthers])
+        AppAudio.activateNow()
         let u = AVSpeechUtterance(string: "Good morning. This is how I'll sound when I call you tomorrow.")
         u.voice = VoiceCatalog.voice(option)
         u.rate = AVSpeechUtteranceDefaultSpeechRate * Float(0.97 * rate)
@@ -352,15 +365,10 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
 
     // MARK: Audio session and lock screen
 
-    /// Listening for answers needs the microphone too; the speaker stays loud either way.
-    private func activateAudio(listening: Bool) {
-        let session = AVAudioSession.sharedInstance()
-        if listening {
-            try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP, .duckOthers])
-        } else {
-            try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-        }
-        try? session.setActive(true)
+    /// A call-style session: it's what lets her speak through the earpiece, and listen for your answers.
+    private func activateAudio() {
+        AppAudio.use(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP, .duckOthers])
+        AppAudio.activateNow()
     }
 
     /// The lock-screen targets this player added, so stopping removes exactly those.
@@ -418,7 +426,8 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
         case .began:
             pause()
         case .ended:
-            if !inCall { try? AVAudioSession.sharedInstance().setActive(true) }
+            if !inCall { AppAudio.activateNow() }
+            AppAudio.route(speaker: speaker)
             if shouldResume, !holding {
                 resume()
             } else if aside != nil {
