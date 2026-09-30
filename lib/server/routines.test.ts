@@ -5,7 +5,7 @@ import { CLIENT_OPTIONS, collections, ensureIndexes } from "@/lib/db/mongo"
 import { createRoutine } from "@/lib/db/routines"
 import { createSession } from "@/lib/db/sessions"
 import { scriptedGenerateModel } from "@/lib/test/mock-model"
-import { runDueRoutines } from "./routines"
+import { backgroundBudget, BACKGROUND_SESSION_LIMIT, runDueRoutines } from "./routines"
 import type { PushPayload, Sender } from "./push"
 import { saveSubscription } from "./push"
 
@@ -85,5 +85,23 @@ describe("routines", () => {
     await runDueRoutines(db, { model, send })
     expect(calls()).toBe(0)
     expect((await collections(db).routines.findOne({ _id: routine._id }))?.lastResult).toMatchObject({ ok: false })
+  })
+})
+
+describe("routine lifetime and budget", () => {
+  it("a run keeps the routine alive as long as its session", async () => {
+    const { routine, session, send } = await setup()
+    // Created before routines slid with their session: about to expire.
+    await collections(db).routines.updateOne({ _id: routine._id }, { $set: { expiresAt: new Date(Date.now() + 60_000) } })
+    await runDueRoutines(db, { model: scriptedGenerateModel([{ text: "Done." }]).model, send })
+    expect((await collections(db).routines.findOne({ _id: routine._id }))?.expiresAt).toEqual(session.expiresAt)
+  })
+
+  it("a session over its own cap doesn't use up everyone's budget", async () => {
+    const { session } = await setup()
+    const day = Math.floor(Date.now() / 86_400_000)
+    await collections(db).rateLimits.insertOne({ _id: `bg-session:${session._id}:${day}`, count: BACKGROUND_SESSION_LIMIT, expiresAt: new Date(Date.now() + 86_400_000) })
+    expect(await backgroundBudget(db, session._id)).toBe(false)
+    expect(await collections(db).rateLimits.findOne({ _id: `bg-global:all:${day}` })).toBeNull()
   })
 })

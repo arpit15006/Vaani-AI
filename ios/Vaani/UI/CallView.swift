@@ -196,6 +196,8 @@ struct CallView: View {
             HStack {
                 CallButton(symbol: "phone.down.fill", label: "Decline", color: Theme.hangUp) {
                     ring?.stop()
+                    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                    declined()
                     dismiss()
                 }
                 Spacer()
@@ -211,15 +213,24 @@ struct CallView: View {
             switch stage {
             case .talking, .listening, .thinking:
                 VStack(spacing: 18) {
-                    if let player, !player.sections.isEmpty { chapterBar(player) }
+                    // Chapters only while the briefing is read: not over a question or her own lines.
+                    let canSkip = session?.canSkip == true
+                    if let player, !player.sections.isEmpty {
+                        chapterBar(player)
+                            .disabled(!canSkip)
+                            .opacity(canSkip ? 1 : 0.4)
+                    }
                     HStack(spacing: 18) {
                         RoundControl(symbol: nil, text: speedLabel) { cycleSpeed() }
                         RoundControl(symbol: player?.state == .paused ? "play.fill" : "pause.fill", large: true) { player?.togglePause() }
                         RoundControl(symbol: "forward.end.fill") { player?.nextSection() }
+                            .disabled(!canSkip)
+                            .opacity(canSkip ? 1 : 0.4)
                         if session?.canListen == true, CallPreferences.talkBack {
+                            let canAsk = session?.canInterrupt == true
                             RoundControl(symbol: "mic.fill", tint: Theme.answer) { session?.interrupt() }
-                                .disabled(stage != .talking)
-                                .opacity(stage == .talking ? 1 : 0.4)
+                                .disabled(!canAsk)
+                                .opacity(canAsk ? 1 : 0.4)
                                 .accessibilityLabel("Ask Vaani something")
                         }
                     }
@@ -304,6 +315,13 @@ struct CallView: View {
             ring?.numberOfLoops = 1
             ring?.play()
         }
+    }
+
+    /// Turned down on the ringing screen: a known call isn't nudged about as missed.
+    private func declined() {
+        guard app.isPaired, !app.demo, request.replay == nil, let id = request.callID ?? (request.test ? "test" : nil) else { return }
+        let api = app.api
+        Task { await api.markAnswered(id, declined: true) }
     }
 
     private func connect() async {

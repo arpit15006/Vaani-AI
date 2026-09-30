@@ -1,5 +1,5 @@
 import type { Db } from "mongodb"
-import { claimDueEmail, getAction, nextScheduledAt, transition } from "@/lib/db/actions"
+import { claimDueEmail, expireOverdueEmails, getAction, nextScheduledAt, sessionsWithDueEmails, transition } from "@/lib/db/actions"
 import { collections } from "@/lib/db/mongo"
 import type { ActionDoc, ActionStatus, SessionDoc } from "@/lib/db/schema"
 import { appendSentEmail, saveWorkspace } from "@/lib/db/sessions"
@@ -17,6 +17,12 @@ export class ActionError extends Error {
   }
 }
 
+/** True when a change or proposal was made in another workspace or Google account than the session's now. */
+export function otherAccount(doc: { mode: string; account?: string }, session: SessionDoc): boolean {
+  // Docs from before accounts were recorded only have the mode to go on.
+  return doc.mode !== modeOf(session) || (doc.account !== undefined && doc.account !== session.google?.sub)
+}
+
 export interface ActionResult {
   status: ActionStatus
   workspace?: DemoState
@@ -29,7 +35,7 @@ export interface ActionResult {
 export async function undoAction(db: Db, session: SessionDoc, actionId: string): Promise<ActionResult> {
   const action = await getAction(db, session._id, actionId)
   if (!action) throw new ActionError("Action not found", 404)
-  if (action.mode !== modeOf(session)) throw new ActionError("That change was made in a different workspace.", 409)
+  if (otherAccount(action, session)) throw new ActionError("That change was made in a different workspace.", 409)
   if (action.tool === "send_email") {
     if (action.status === "scheduled") return cancelEmail(db, session._id, actionId)
     throw new ActionError("Sent emails can't be recalled.", 409)
@@ -83,12 +89,16 @@ async function send(db: Db, session: SessionDoc, action: ActionDoc): Promise<Act
   }
 }
 
-/** Sends every scheduled email that is due. Safe to call from anywhere, any number of times. */
+/**
+ * Sends every scheduled email that is due. Safe to call from anywhere, any
+ * number of times. One that is long overdue is marked failed instead.
+ */
 export async function sendDueEmails(db: Db, sessionId: string, now = new Date()): Promise<number> {
+  await expireOverdueEmails(db, sessionId, now)
   let count = 0
   for (let action = await claimDueEmail(db, sessionId, now); action; action = await claimDueEmail(db, sessionId, now)) {
     const session = await collections(db).sessions.findOne({ _id: sessionId })
-    if (!session || action.mode !== modeOf(session)) {
+    if (!session || otherAccount(action, session)) {
       await transition(db, sessionId, action._id, "sending", "failed", { error: "Workspace changed before sending" })
       continue
     }
@@ -110,6 +120,17 @@ export async function commitEmail(db: Db, sessionId: string, actionId: string, n
   if (!action) throw new ActionError("Action not found", 404)
   const session = action.status === "sent" && action.mode === "demo" ? await collections(db).sessions.findOne({ _id: sessionId }) : null
   return { status: action.status, ...(session && { workspace: session.workspace }) }
+}
+
+/** Cron: sends due emails for every session, in case nothing in the request path did. */
+export async function sendAllDueEmails(db: Db, opts: { now?: Date; deadline?: number } = {}) {
+  const now = opts.now ?? new Date()
+  const stats = { sent: 0, expired: await expireOverdueEmails(db, undefined, now) }
+  for (const sessionId of await sessionsWithDueEmails(db, now)) {
+    if (opts.deadline && Date.now() > opts.deadline) break
+    stats.sent += await sendDueEmails(db, sessionId, now)
+  }
+  return stats
 }
 
 /**

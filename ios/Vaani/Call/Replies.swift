@@ -51,14 +51,23 @@ nonisolated enum Replies {
         case later(Date)
     }
 
-    /// "Is this a good time for your briefing?"
+    /// "Is this a good time for your briefing?" A time in the answer means "call me then" only
+    /// when it's a no ("not now, call me at 7:30"), not in a yes ("go ahead, I've a meeting at 9").
     static func goodTime(_ text: String?, now: Date = .now) -> GoodTime? {
         guard let text, !text.isEmpty else { return nil }
-        if let when = callBack(text, now: now) { return .later(when) }
         let t = words(text)
-        if has(t, ["no", "nope", "not now", "not really", "not a good time", "bad time", "later", "busy", "call me back", "call back", "snooze", "in a bit", "in a while", "not yet", "nah", "sleep", "sleeping", "driving", "can t", "cant", "cannot", "wait"]) { return .no }
-        if has(t, ["yes", "yeah", "yep", "yup", "sure", "go", "go ahead", "ready", "okay", "ok", "fine", "good", "it is", "perfect", "please", "start", "tell me", "now", "alright", "all right", "absolutely", "of course", "morning", "i m up", "im up", "awake"]) { return .yes }
+        let no = has(t, ["no", "nope", "not now", "not really", "not a good time", "not good", "not great", "not ready", "bad time", "later", "busy", "call me back", "call back", "snooze", "in a bit", "in a while", "not yet", "nah", "sleep", "sleeping", "driving", "can t", "cant", "cannot", "wait", "hold on", "give me", "few more", "call me at", "call me in", "call me around", "ring me"])
+        let yes = has(t, ["yes", "yeah", "yep", "yup", "sure", "go", "go ahead", "ready", "okay", "ok", "fine", "good", "it is", "perfect", "please", "start", "tell me", "now", "alright", "all right", "absolutely", "of course", "morning", "i m up", "im up", "awake"])
+        if no || !yes, let when = callBack(text, now: now) { return .later(when) }
+        if no { return .no }
+        if yes { return .yes }
         return nil
+    }
+
+    /// "When should I call you back?" "Never", "don't call back", "skip today".
+    static func noCallBack(_ text: String?) -> Bool {
+        guard let text else { return false }
+        return has(words(text), ["never", "don t call", "dont call", "do not call", "don t call back", "no call back", "no need", "skip today", "skip it", "not today", "don t bother", "dont bother", "forget it"])
     }
 
     private static let hourWords: [String: Int] = ["one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "noon": 12]
@@ -66,7 +75,8 @@ nonisolated enum Replies {
 
     /// When to call back: "in 20 minutes", "half an hour", "at 7", "7:30", "seven thirty", "8 pm".
     /// A button sends "time HH:mm". Nil if there's no time in it. Always in the next 16 hours.
-    static func callBack(_ text: String?, now: Date = .now, calendar: Calendar = .current) -> Date? {
+    /// `bareMinutes`: the answer to "when?" can be just a number ("twenty"), meaning minutes.
+    static func callBack(_ text: String?, now: Date = .now, calendar: Calendar = .current, bareMinutes: Bool = false) -> Date? {
         guard let text, !text.isEmpty else { return nil }
         if text.hasPrefix("time "), let at = clock(Int(text.dropFirst(5).prefix(2)) ?? -1, Int(text.suffix(2)) ?? 0, pm: nil, h24: true, now: now, calendar: calendar) { return at }
         let t = words(text)
@@ -74,7 +84,7 @@ nonisolated enum Replies {
         // Relative: "in 20 minutes", "an hour", "two hours", "half an hour", "a few minutes".
         if has(t, ["half an hour", "half hour", "thirty minutes"]) { return now.addingTimeInterval(30 * 60) }
         if has(t, ["an hour and a half", "hour and a half"]) { return now.addingTimeInterval(90 * 60) }
-        if has(t, ["a few minutes", "few minutes", "a couple of minutes", "couple of minutes"]) { return now.addingTimeInterval(5 * 60) }
+        if has(t, ["a few minutes", "few minutes", "a few more minutes", "few more minutes", "a few more", "few more mins", "a couple of minutes", "couple of minutes", "a couple more minutes", "couple more minutes"]) { return now.addingTimeInterval(5 * 60) }
         if let m = t.range(of: #" (\d{1,3}|an|a|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|twenty five|thirty|forty|forty five|sixty|ninety) (more )?(minute|minutes|min|mins|hour|hours|hr|hrs) "#, options: .regularExpression) {
             let parts = t[m].split(separator: " ").map(String.init)
             let pair = parts.count > 2 ? "\(parts[0]) \(parts[1])" : ""
@@ -86,7 +96,9 @@ nonisolated enum Replies {
         }
 
         // A clock time: "7:30", "7 30", "at 7", "seven thirty", "8 pm", "noon".
-        let pm: Bool? = has(t, ["pm", "p m", "evening", "tonight", "afternoon"]) ? true : has(t, ["am", "a m", "morning"]) ? false : nil
+        // "am" only right after a number ("7 am"), so "I am free at 7" isn't read as the morning.
+        let am = t.range(of: #" (\d{1,4}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty) (am|a m) "#, options: .regularExpression) != nil
+        let pm: Bool? = has(t, ["pm", "p m", "evening", "tonight", "afternoon"]) ? true : am || has(t, ["morning"]) ? false : nil
         if let m = t.range(of: #" (\d{1,2})[: ]?(\d{2}) "#, options: .regularExpression) {
             let digits = t[m].filter(\.isNumber)
             let h = Int(digits.dropLast(2)) ?? -1, mm = Int(digits.suffix(2)) ?? 0
@@ -103,6 +115,11 @@ nonisolated enum Replies {
             if has(t, ["at \(word)", "\(word) o clock", "\(word) oclock", "\(word) am", "\(word) pm", "around \(word)", "by \(word)"]) || (word == "noon" && t.contains(" noon ")) {
                 if let at = clock(h, 0, pm: word == "noon" ? true : pm, h24: false, now: now, calendar: calendar) { return at }
             }
+        }
+        if bareMinutes {
+            var bare = t.trimmingCharacters(in: .whitespaces)
+            if bare.hasPrefix("in ") { bare.removeFirst(3) }
+            if let n = Int(bare) ?? numbers[bare], (1...90).contains(n) { return now.addingTimeInterval(Double(n) * 60) }
         }
         return nil
     }

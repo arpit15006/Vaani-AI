@@ -7,15 +7,18 @@ export { describeProposal, isWriteTool } from "./describe"
 /**
  * The same tools, except every write becomes a proposal the user approves
  * later in the app. Used where no human is watching the loop: routines,
- * inbox triage and MCP clients. Memory writes are left out entirely.
+ * inbox triage and MCP clients. Memory writes and routine changes are left
+ * out entirely: they can't be proposed, and must never happen unattended.
  */
+const UNATTENDED_NEVER = new Set(["remember", "forget", "create_routine", "delete_routine"])
+
 export function proposingTools<T extends ToolSet>(
   tools: T,
   propose: (tool: ActionTool, input: Record<string, unknown>) => Promise<{ id: string; summary: string }>,
 ): ToolSet {
   const out: ToolSet = {}
   for (const [name, t] of Object.entries(tools)) {
-    if (name === "remember" || name === "forget") continue
+    if (UNATTENDED_NEVER.has(name)) continue
     if (name === "propose_changes") {
       out[name] = tool({
         description: "Propose 2+ changes; each becomes a request the user approves in the Vaani app.",

@@ -95,7 +95,8 @@ const HeroSection = ({ posts }: { posts: PostMetadata[] }) => {
                         {new Date(post.publishedAt ?? '').toLocaleDateString('en-US', {
                           year: 'numeric',
                           month: 'long',
-                          day: '2-digit'
+                          day: '2-digit',
+                          timeZone: 'UTC'
                         })}
                       </div>
                       <h2 className='text-2xl font-medium'>{post.title}</h2>

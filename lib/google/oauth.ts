@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from "node:crypto"
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { CodeChallengeMethod, OAuth2Client } from "google-auth-library"
 import { decryptSecret, encryptSecret, hasEncryptionKey } from "@/lib/server/crypto"
 import { GoogleAuthExpiredError } from "@/lib/workspace/google"
@@ -83,11 +83,14 @@ export async function finishGoogleAuth(code: string, verifier: string, redirectU
   }
 }
 
-// Short-lived access tokens, cached per server instance by session.
+// Short-lived access tokens, cached per server instance by session and refresh
+// token: reconnecting (maybe as another Google account) never reuses the old one.
 const accessCache = new Map<string, { token: string; expiresAt: number }>()
+const cacheKey = (sessionId: string, sealedRefreshToken: string) => `${sessionId}:${createHash("sha256").update(sealedRefreshToken).digest("base64url").slice(0, 16)}`
 
 export async function googleAccessToken(sessionId: string, sealedRefreshToken: string): Promise<string> {
-  const hit = accessCache.get(sessionId)
+  const key = cacheKey(sessionId, sealedRefreshToken)
+  const hit = accessCache.get(key)
   if (hit && hit.expiresAt - 60_000 > Date.now()) return hit.token
   const c = client()
   c.setCredentials({ refresh_token: decryptSecret(sealedRefreshToken) })
@@ -95,11 +98,11 @@ export async function googleAccessToken(sessionId: string, sealedRefreshToken: s
     const { token } = await c.getAccessToken()
     if (!token) throw new Error("no access token")
     if (accessCache.size > 1000) accessCache.clear()
-    accessCache.set(sessionId, { token, expiresAt: c.credentials.expiry_date ?? Date.now() + 30 * 60_000 })
+    accessCache.set(key, { token, expiresAt: c.credentials.expiry_date ?? Date.now() + 30 * 60_000 })
     return token
   } catch (err) {
     // invalid_grant: revoked, or the 7-day expiry of an app in Testing mode.
-    accessCache.delete(sessionId)
+    accessCache.delete(key)
     const msg = err instanceof Error ? err.message : String(err)
     if (/invalid_grant|expired|revoked/i.test(msg)) throw new GoogleAuthExpiredError("The Google connection has expired. Reconnect Google from the workspace panel.")
     throw err
@@ -107,7 +110,7 @@ export async function googleAccessToken(sessionId: string, sealedRefreshToken: s
 }
 
 export async function revokeGoogle(sessionId: string, sealedRefreshToken: string): Promise<void> {
-  accessCache.delete(sessionId)
+  accessCache.delete(cacheKey(sessionId, sealedRefreshToken))
   try {
     await client().revokeToken(decryptSecret(sealedRefreshToken))
   } catch (err) {

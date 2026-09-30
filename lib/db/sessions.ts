@@ -23,14 +23,28 @@ export async function createSession(db: Db, timeZone: string, now = new Date()):
   return session
 }
 
-/** Returns the session and slides its expiry forward, or null if it's gone. */
+/**
+ * Returns the session and slides its expiry forward, or null if it's gone.
+ * What lives as long as the session (routines, push subscriptions, sandbox
+ * memories) slides with it, so none of it vanishes a week after it was made.
+ */
 export async function touchSession(db: Db, id: string, timeZone?: string, now = new Date()): Promise<SessionDoc | null> {
-  return collections(db).sessions.findOneAndUpdate(
+  const c = collections(db)
+  const session = await c.sessions.findOneAndUpdate(
     // TTL cleanup runs about once a minute, so also filter out expired docs.
     { _id: id, expiresAt: { $gt: now } },
     { $set: { lastSeenAt: now, expiresAt: expiry(now), ...(timeZone && { timeZone }) } },
     { returnDocument: "after" },
   )
+  if (session) {
+    const { expiresAt } = session
+    await Promise.all([
+      c.routines.updateMany({ sessionId: id }, { $max: { expiresAt } }),
+      c.pushSubs.updateMany({ sessionId: id }, { $max: { expiresAt }, ...(timeZone && { $set: { timeZone } }) }),
+      c.memories.updateMany({ owner: `session:${id}` }, { $max: { expiresAt } }),
+    ])
+  }
+  return session
 }
 
 /**

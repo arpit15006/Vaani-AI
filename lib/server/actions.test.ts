@@ -2,11 +2,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { MongoMemoryServer } from "mongodb-memory-server"
 import { MongoClient, type Db } from "mongodb"
 import { CLIENT_OPTIONS, collections, ensureIndexes } from "@/lib/db/mongo"
-import { recordAction, scheduleEmail } from "@/lib/db/actions"
+import { recordAction, scheduleEmail, TOO_LATE } from "@/lib/db/actions"
 import { createSession, saveWorkspace, touchSession } from "@/lib/db/sessions"
 import type { SessionDoc } from "@/lib/db/schema"
 import { DemoWorkspace } from "@/lib/workspace/demo"
-import { ActionError, cancelEmail, commitEmail, sendDueEmails, undoAction } from "./actions"
+import { ActionError, cancelEmail, commitEmail, sendAllDueEmails, sendDueEmails, undoAction } from "./actions"
 
 let server: MongoMemoryServer
 let client: MongoClient
@@ -120,5 +120,49 @@ describe("delayed send", () => {
     await commitEmail(db, s._id, actionId)
     await saveWorkspace(db, s._id, s.workspace) // stale snapshot with no sent mail
     expect((await fresh(s._id)).workspace.sent).toHaveLength(1)
+  })
+})
+
+describe("scheduled email sweep", () => {
+  const email = { to: "rahul@mentors.example", subject: "Resume", body: "Here it is" }
+
+  it("sends due emails for every session from the cron, and drops ones more than 10 minutes late", async () => {
+    const a = await createSession(db, "UTC")
+    const b = await createSession(db, "UTC")
+    const t0 = new Date()
+    const due = await scheduleEmail(db, { sessionId: a._id, mode: "demo", email }, new Date(t0.getTime() - 60_000))
+    const stale = await scheduleEmail(db, { sessionId: b._id, mode: "demo", email }, new Date(t0.getTime() - 30 * 60_000))
+    const notYet = await scheduleEmail(db, { sessionId: b._id, mode: "demo", email, delayMs: 60_000 }, t0)
+
+    expect(await sendAllDueEmails(db, { now: t0 })).toEqual({ sent: 1, expired: 1 })
+    const status = async (id: string) => (await collections(db).actions.findOne({ _id: id }))?.status
+    expect(await status(due.actionId)).toBe("sent")
+    expect(await collections(db).actions.findOne({ _id: stale.actionId })).toMatchObject({ status: "failed", error: TOO_LATE })
+    expect(await status(notYet.actionId)).toBe("scheduled")
+    expect((await fresh(a._id)).workspace.sent).toHaveLength(1)
+    expect((await fresh(b._id)).workspace.sent).toHaveLength(0)
+  })
+
+  it("the in-request path drops a long-overdue email too", async () => {
+    const s = await createSession(db, "UTC")
+    const t0 = new Date()
+    const { actionId } = await scheduleEmail(db, { sessionId: s._id, mode: "demo", email }, new Date(t0.getTime() - 20 * 60_000))
+    expect(await sendDueEmails(db, s._id, t0)).toBe(0)
+    expect((await commitEmail(db, s._id, actionId, t0)).status).toBe("failed")
+  })
+})
+
+describe("Google account switches", () => {
+  const google = (sub: string) => ({ sub, email: `${sub}@gmail.example`, name: sub, refreshToken: "x", scopes: [], connectedAt: new Date() })
+
+  it("won't send or undo in another Google account than the one it was made in", async () => {
+    const s = await createSession(db, "UTC")
+    await collections(db).sessions.updateOne({ _id: s._id }, { $set: { google: google("sub-b") } })
+    const { actionId } = await scheduleEmail(db, { sessionId: s._id, mode: "google", account: "sub-a", email: { to: "x@y.example", subject: "s", body: "b" }, delayMs: 0 })
+    expect(await sendDueEmails(db, s._id)).toBe(0)
+    expect(await collections(db).actions.findOne({ _id: actionId })).toMatchObject({ status: "failed", error: "Workspace changed before sending" })
+
+    const id = await recordAction(db, { sessionId: s._id, mode: "google", account: "sub-a", tool: "create_event", after: { id: "e1", title: "X", start: "2026-10-01T10:00", end: "2026-10-01T11:00" } })
+    await expect(undoAction(db, { ...s, google: google("sub-b") }, id)).rejects.toMatchObject({ status: 409 })
   })
 })

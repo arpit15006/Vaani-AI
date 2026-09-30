@@ -30,7 +30,7 @@ export async function PUT(req: Request) {
   if (!days) return jsonError(400, "Pick at least one day.")
   if (!timeZone) return jsonError(400, "Unknown time zone.")
   const perDay = body.perDay === undefined ? current.perDay : validPerDay(body.perDay, time)
-  const overrides = body.overrides === undefined ? current.overrides : validOverrides(body.overrides, nowLocal(timeZone).slice(0, 10))
+  const overrides = body.overrides === undefined ? current.overrides : validOverrides(body.overrides, nowLocal(timeZone))
   if (!perDay) return jsonError(400, "Per-day times must be HH:mm, keyed by day 0 to 6.")
   if (!overrides) return jsonError(400, "One-off times must be HH:mm, keyed by date.")
   const saved = await saveCallSettings(ctx.db, ctx.session, {

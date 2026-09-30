@@ -68,8 +68,25 @@ final class AlarmScheduler {
         await AlarmBook.authorize()
     }
 
+    /// The apply in progress: applies run one after another, so two quick edits can't leave extra alarms.
+    private var applying: Task<Void, any Error>?
+
     /// Replaces the morning alarms with ones for these settings (or just cancels them when off).
     func apply(_ settings: CallSettings) async throws {
+        let previous = applying
+        let task = Task { [weak self] in
+            _ = await previous?.result
+            try await self?.replace(settings)
+        }
+        applying = task
+        try await task.value
+    }
+
+    private func replace(_ settings: CallSettings) async throws {
+        // Every alarm Vaani owns, including any a crashed or overlapping apply left behind,
+        // except the test call, the call-backs and the call's backup.
+        let keep = AlarmBook.reserved
+        for alarm in (try? AlarmManager.shared.alarms) ?? [] where !keep.contains(alarm.id) { try? AlarmManager.shared.cancel(id: alarm.id) }
         for id in morningIDs { try? AlarmManager.shared.cancel(id: id) }
         morningIDs = []
         guard settings.enabled else {
@@ -77,19 +94,36 @@ final class AlarmScheduler {
             return
         }
         guard await AlarmBook.authorize() else { throw SchedulerError.notAllowed }
+        let now = Date.now
+        var rang = Self.rang
         var ids: [UUID] = []
-        for alarm in Self.plan(settings) {
+        for alarm in Self.plan(settings, now: now, rang: Set(rang.filter { $0.value <= now.timeIntervalSince1970 }.keys)) {
             let id = UUID()
             switch alarm {
             case .weekly(let hour, let minute, let days):
                 try await AlarmBook.scheduleMorning(id: id, hour: hour, minute: minute, days: days)
             case .once(let date, let callID):
                 try await AlarmBook.scheduleOnce(id: id, at: date, callID: callID)
+                if settings.overrides?[callID] != nil { rang[callID] = date.timeIntervalSince1970 }
             }
             ids.append(id)
             morningIDs = ids
         }
+        Self.rang = rang.filter { $0.value > now.timeIntervalSince1970 - 8 * 86_400 }
+        UserDefaults.standard.set(CallSettings.dayKey(now), forKey: Self.plannedKey)
         refresh()
+    }
+
+    private static let plannedKey = "vaani.plannedOn"
+    private static let onceKey = "vaani.plannedOnce"
+
+    /// The day the week ahead was last planned: a plan made days ago runs out, so it's made again.
+    static var plannedOn: String? { UserDefaults.standard.string(forKey: plannedKey) }
+
+    /// One-off times that were set as alarms (date -> when): once past, they've rung.
+    private static var rang: [String: Double] {
+        get { UserDefaults.standard.dictionary(forKey: onceKey) as? [String: Double] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: onceKey) }
     }
 
     enum Planned: Equatable {
@@ -97,8 +131,9 @@ final class AlarmScheduler {
         case once(Date, callID: String)
     }
 
-    /// The alarms for these settings, from `now` (see the type's comment).
-    static func plan(_ s: CallSettings, now: Date = .now, calendar: Calendar = .current) -> [Planned] {
+    /// The alarms for these settings, from `now` (see the type's comment). `rang` holds the
+    /// dates whose one-off time already rang: that day's usual call stays off.
+    static func plan(_ s: CallSettings, now: Date = .now, calendar: Calendar = .current, rang: Set<String> = []) -> [Planned] {
         let today = calendar.startOfDay(for: now)
         let at = { (day: Date, time: String) in
             calendar.date(bySettingHour: Int(time.prefix(2)) ?? 6, minute: Int(time.suffix(2)) ?? 0, second: 0, of: day)
@@ -110,9 +145,14 @@ final class AlarmScheduler {
             let key = CallSettings.dayKey(day, calendar: calendar)
             guard let once = s.overrides?[key] else { continue }
             let weekday = calendar.component(.weekday, from: day) - 1
-            if let date = at(day, once), date > now { planned.append(.once(date, callID: key)) }
+            let ahead = at(day, once).map { $0 > now } ?? false
+            if ahead, let date = at(day, once) { planned.append(.once(date, callID: key)) }
+            guard let usual = s.time(onDay: weekday) else { continue }
+            // A one-off time that has passed without ringing (set too late) leaves the usual call alone.
+            let usualPassed = at(day, usual).map { $0 <= now } ?? true
+            guard ahead || usualPassed || rang.contains(key) else { continue }
             // The usual call that weekday next week, since its weekly alarm is off for now.
-            if let usual = s.time(onDay: weekday), let nextWeek = calendar.date(byAdding: .day, value: 7, to: day), let date = at(nextWeek, usual) {
+            if let nextWeek = calendar.date(byAdding: .day, value: 7, to: day), let date = at(nextWeek, usual) {
                 special.insert(weekday)
                 planned.append(.once(date, callID: CallSettings.dayKey(nextWeek, calendar: calendar)))
             }
@@ -134,12 +174,24 @@ final class AlarmScheduler {
         try await AlarmBook.scheduleTest(id: testID, at: Date().addingTimeInterval(seconds))
     }
 
+    /// Unpairing: every alarm Vaani set, now and once an apply in progress is done.
     func cancelAll() {
-        for id in morningIDs { try? AlarmManager.shared.cancel(id: id) }
-        morningIDs = []
-        try? AlarmManager.shared.cancel(id: testID)
-        AlarmBook.cancelSnooze()
-        refresh()
+        let clear = { [weak self] in
+            for alarm in (try? AlarmManager.shared.alarms) ?? [] { try? AlarmManager.shared.cancel(id: alarm.id) }
+            self?.morningIDs = []
+            AlarmBook.cancelSnooze()
+            AlarmBook.cancelSnooze(test: true)
+            AlarmBook.cancelBackup()
+            UserDefaults.standard.removeObject(forKey: Self.plannedKey)
+            UserDefaults.standard.removeObject(forKey: Self.onceKey)
+            self?.refresh()
+        }
+        clear()
+        let previous = applying
+        applying = Task {
+            _ = await previous?.result
+            clear()
+        }
     }
 
     enum SchedulerError: LocalizedError {
@@ -153,6 +205,18 @@ final class AlarmScheduler {
 nonisolated enum AlarmBook {
     private static let weekdays: [Locale.Weekday] = [.sunday, .monday, .tuesday, .wednesday, .thursday, .friday, .saturday]
     private static let snoozeKey = "vaani.snoozeAlarmID"
+    private static let testSnoozeKey = "vaani.testSnoozeAlarmID"
+    private static let backupKey = "vaani.backupAlarmID"
+    private static let testKey = "vaani.testAlarmID"
+
+    private static func saved(_ key: String) -> UUID? {
+        UserDefaults.standard.string(forKey: key).flatMap(UUID.init(uuidString:))
+    }
+
+    /// The alarms a new morning plan leaves alone: the test call, the call-backs and the call's backup.
+    static var reserved: Set<UUID> {
+        Set([testKey, snoozeKey, testSnoozeKey, backupKey].compactMap(saved))
+    }
 
     static func authorize() async -> Bool {
         switch AlarmManager.shared.authorizationState {
@@ -198,19 +262,37 @@ nonisolated enum AlarmBook {
         _ = try await AlarmManager.shared.schedule(id: id, configuration: config)
     }
 
-    /// "Call me back in 10 minutes." `callID` is the snoozed call the server prepares ("2026-09-29~0610").
-    static func scheduleSnooze(at date: Date, callID: String?) async throws {
-        guard await authorize() else { throw AlarmScheduler.SchedulerError.notAllowed }
-        cancelSnooze()
+    /// A call that may not have been heard (Silent, Focus) rings again as an alarm: the same call,
+    /// so the briefing the server prepared for it plays. Only a test call plays the test briefing.
+    static func scheduleBackup(at date: Date, callID: String) async throws {
+        cancelBackup()
         let id = UUID()
-        UserDefaults.standard.set(id.uuidString, forKey: snoozeKey)
+        UserDefaults.standard.set(id.uuidString, forKey: backupKey)
+        let test = callID == "test"
+        let config = AlarmManager.AlarmConfiguration.alarm(schedule: .fixed(date), attributes: attributes(test: test), secondaryIntent: AnswerCallIntent(alarmID: id, test: test, callID: callID == "today" ? "" : callID), sound: sound)
+        _ = try await AlarmManager.shared.schedule(id: id, configuration: config)
+    }
+
+    static func cancelBackup() {
+        if let id = saved(backupKey) { try? AlarmManager.shared.cancel(id: id) }
+        UserDefaults.standard.removeObject(forKey: backupKey)
+    }
+
+    /// "Call me back in 10 minutes." `callID` is the snoozed call the server prepares ("2026-09-29~0610").
+    /// A test call's call-back is kept apart, so it never replaces a real one.
+    static func scheduleSnooze(at date: Date, callID: String?, test: Bool = false) async throws {
+        guard await authorize() else { throw AlarmScheduler.SchedulerError.notAllowed }
+        cancelSnooze(test: test)
+        let id = UUID()
+        UserDefaults.standard.set(id.uuidString, forKey: test ? testSnoozeKey : snoozeKey)
         let config = AlarmManager.AlarmConfiguration.alarm(schedule: .fixed(date), attributes: attributes(test: false, snooze: true), secondaryIntent: AnswerCallIntent(alarmID: id, test: false, callID: callID ?? ""), sound: sound)
         _ = try await AlarmManager.shared.schedule(id: id, configuration: config)
     }
 
-    static func cancelSnooze() {
-        if let id = UserDefaults.standard.string(forKey: snoozeKey).flatMap(UUID.init(uuidString:)) { try? AlarmManager.shared.cancel(id: id) }
-        UserDefaults.standard.removeObject(forKey: snoozeKey)
+    static func cancelSnooze(test: Bool = false) {
+        let key = test ? testSnoozeKey : snoozeKey
+        if let id = saved(key) { try? AlarmManager.shared.cancel(id: id) }
+        UserDefaults.standard.removeObject(forKey: key)
     }
 }
 

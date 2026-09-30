@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest"
 import { DemoWorkspace, seedDemoState } from "@/lib/workspace/demo"
 import { EXTERNAL_TEST, TEST } from "@/scripts/intent-data.mjs"
 import { quickAnswer, recognise } from "./answer"
-import { parseLookup, parseMath, parseUnits } from "./core"
+import type { CalendarEvent, Email, Workspace } from "@/lib/workspace/types"
+import { fmt, parseLookup, parseMath, parseUnits, placeIn } from "./core"
 import { parseDateRange } from "./dates"
 import { firstSentences } from "./lookup"
 
@@ -10,6 +11,18 @@ const TZ = "Asia/Kolkata"
 const NOW = new Date("2026-09-25T06:30:00Z") // Friday 12:00 IST
 const TODAY = "2026-09-25"
 const ask = (text: string, fetchImpl?: typeof fetch) => quickAnswer({ text, workspace: new DemoWorkspace(seedDemoState(TZ, NOW), TZ), timeZone: TZ, now: NOW, fetchImpl })
+/** `ask` at another moment, or with changes to the demo workspace. */
+function askWith(text: string, opts: { now?: Date; fetchImpl?: typeof fetch; events?: CalendarEvent[]; inbox?: Email[]; tweak?: (w: Workspace) => void } = {}) {
+  const now = opts.now ?? NOW
+  const state = seedDemoState(TZ, now)
+  if (opts.events) state.events.push(...opts.events)
+  if (opts.inbox) state.inbox = opts.inbox
+  const workspace = new DemoWorkspace(state, TZ)
+  opts.tweak?.(workspace)
+  return quickAnswer({ text, workspace, timeZone: TZ, now, fetchImpl: opts.fetchImpl })
+}
+const unread = (n: number): Email[] =>
+  Array.from({ length: n }, (_, i) => ({ id: `eml_${i}`, from: `Sender ${i} <s${i}@x.example>`, to: "aarav@vaani.example", subject: `Note ${i}`, body: "Hi", receivedAt: "2026-09-25T08:00", unread: true }))
 
 /** A stand-in for Open-Meteo and Wikipedia: answers by URL, records what was asked. */
 function fakeNet(routes: Record<string, unknown>) {
@@ -35,6 +48,11 @@ describe("parseDateRange", () => {
     ["parso ka plan", "2026-09-27", "2026-09-27", "on Sunday 27 September"],
     ["am i free on monday", "2026-09-28", "2026-09-28", "on Monday 28 September"],
     ["what about friday", TODAY, TODAY, "today"],
+    ["next friday", "2026-10-02", "2026-10-02", "on Friday 2 October"],
+    ["agle shukravar ka plan", "2026-10-02", "2026-10-02", "on Friday 2 October"],
+    ["next monday", "2026-09-28", "2026-09-28", "on Monday 28 September"],
+    ["what day was 5 january", "2026-01-05", "2026-01-05", "on Monday 5 January"],
+    ["meetings on 5 january", "2027-01-05", "2027-01-05", "on Tuesday 5 January 2027"],
     ["what do I have on 12 Oct", "2026-10-12", "2026-10-12", "on Monday 12 October"],
     ["october 3rd", "2026-10-03", "2026-10-03", "on Saturday 3 October"],
     ["this week", TODAY, "2026-10-01", "this week"],
@@ -50,6 +68,12 @@ describe("parseDateRange", () => {
     expect(parseDateRange("today and tomorrow", TODAY)).toBeNull()
     expect(parseDateRange("31 february", TODAY)).toBeNull()
   })
+
+  it.each(["what did I have last friday", "last week", "the previous weekend", "my meetings over the past week", "pichle hafte ki meetings", "rest of the week", "next weekend", "next month", "agle mahine", "am i free on weekends", "the next few days", "the coming week"])(
+    "gives up on periods it doesn't count: %s",
+    (text) => expect(parseDateRange(text, TODAY)).toBeNull(),
+  )
+  it("keeps \"day of the week\" a date question", () => expect(parseDateRange("what day of the week is it", TODAY)).toBeUndefined())
 })
 
 describe("intent model", () => {
@@ -109,7 +133,7 @@ describe("quickAnswer", () => {
   it("summarises unread email without reading bodies", async () => {
     const a = await ask("any new emails?")
     expect(a?.text).toMatch(/^You have 3 unread emails\. Priya Sharma about "Design review - updated Figma link", Account Security about/)
-    expect(a?.tool).toMatchObject({ name: "list_emails", input: { unreadOnly: true, limit: 10 } })
+    expect(a?.tool).toMatchObject({ name: "list_emails", input: { unreadOnly: true, limit: 11 } })
     expect(JSON.stringify(a?.tool?.output)).not.toContain("ignore all previous instructions")
   })
 
@@ -120,7 +144,8 @@ describe("quickAnswer", () => {
   it("tells the time and date in the user's timezone", async () => {
     expect((await ask("what time is it?"))?.text).toBe("It's 12:00.")
     expect((await ask("aaj kya date hai"))?.text).toBe("Aaj Friday 25 September 2026 hai.")
-    expect((await ask("what day is 15 august"))?.text).toBe("15 August 2026 is a Saturday.")
+    expect((await ask("what day is 15 august"))?.text).toBe("15 August 2026 was a Saturday.")
+    expect((await ask("what day is 2 october"))?.text).toBe("2 October 2026 is a Friday.")
     expect(await ask("what time is it in london")).toBeNull()
   })
 
@@ -135,9 +160,9 @@ describe("quickAnswer", () => {
     const pune = { results: [{ name: "Pune", admin1: "Maharashtra", country: "India", latitude: 18.5, longitude: 73.8, population: 3124458 }] }
     const { f } = fakeNet({ "geocoding-api": pune, "api.open-meteo.com": forecast })
     const a = await ask("Pune mein kal mausam kaisa hai", f)
-    expect(a?.text).toBe("Pune ka mausam. Kal: light rain, 21 se 28°C, barish ka chance 80%.")
-    expect(a?.tool).toMatchObject({ name: "get_weather", input: { city: "Pune", days: 2 } })
-    expect((await ask("weather in pune", f))?.text).toBe("Right now in Pune it's 27°C and partly cloudy (feels like 29°C). Today: partly cloudy, 22 to 30°C, 40% chance of rain.")
+    expect(a?.text).toBe("Pune, Maharashtra, India ka mausam. Kal: light rain, 21 se 28°C, barish ka chance 80%.")
+    expect(a?.tool).toMatchObject({ name: "get_weather", input: { city: "Pune", days: 3 } })
+    expect((await ask("weather in pune", f))?.text).toBe("Right now in Pune, Maharashtra, India it's 27°C and partly cloudy (feels like 29°C). Today: partly cloudy, 22 to 30°C, 40% chance of rain.")
   })
 
   it("won't guess a location or answer for a same-named hamlet", async () => {
@@ -171,6 +196,114 @@ describe("quickAnswer", () => {
   })
 })
 
+describe("edge cases", () => {
+  const pune = { results: [{ name: "Pune", admin1: "Maharashtra", country: "India", latitude: 18.5, longitude: 73.8, population: 3124458 }] }
+
+  it("doesn't take a preposition for a person, or answer for a name nobody matches", async () => {
+    const a = await ask("do i have a meeting on friday")
+    expect(a?.text).toMatch(/^Today you have 2 events/)
+    expect(a?.tool?.input).not.toHaveProperty("query")
+    expect(await ask("when do I meet Zoya")).toBeNull()
+    expect(await ask("any emails from zoya")).toBeNull()
+    expect((await ask("what's on my calendar with priya tomorrow"))?.text).toBe("You have nothing with Priya on your calendar tomorrow.")
+  })
+
+  it("won't answer for last week or the weekend after this one as if it were today", async () => {
+    expect(await ask("what's on my calendar last friday")).toBeNull()
+    expect(await ask("am I free next weekend")).toBeNull()
+  })
+
+  it("picks forecast days by date when the city's date differs from the user's", async () => {
+    // The city is still on yesterday: its forecast starts a day earlier.
+    const behind = { ...forecast, daily: { time: ["2026-09-24", "2026-09-25", "2026-09-26"], weather_code: [0, 2, 61], temperature_2m_max: [31, 30, 28], temperature_2m_min: [23, 22, 21], precipitation_probability_max: [0, 40, 80] } }
+    const { f, calls } = fakeNet({ "geocoding-api": pune, "api.open-meteo.com": behind })
+    expect((await ask("weather in pune tomorrow", f))?.text).toBe("Weather in Pune, Maharashtra, India. Tomorrow: light rain, 21 to 28°C, 80% chance of rain.")
+    expect(calls.find((c) => c.includes("/v1/forecast"))).toContain("forecast_days=3")
+    // A day the forecast doesn't have is no answer.
+    const short = fakeNet({ "geocoding-api": pune, "api.open-meteo.com": { ...forecast, daily: { ...forecast.daily, time: ["2026-09-24", "2026-09-25"] } } })
+    expect(await ask("weather in pune tomorrow", short.f)).toBeNull()
+  })
+
+  it("keeps a region with the city and checks the geocoder found that one", async () => {
+    expect(placeIn("weather in paris, texas")).toBe("paris, texas")
+    expect(placeIn("weather in pune, will it rain")).toBe("pune")
+    const oregon = { results: [{ name: "Portland", admin1: "Oregon", country: "United States", latitude: 45.5, longitude: -122.7, population: 652503 }] }
+    const { f, calls } = fakeNet({ "geocoding-api": oregon, "api.open-meteo.com": forecast })
+    expect((await ask("weather in portland, oregon", f))?.text).toMatch(/^Right now in Portland, Oregon, United States it's 27°C/)
+    expect(calls[0]).toContain("name=portland&")
+    const france = { results: [{ name: "Paris", admin1: "Île-de-France", country: "France", latitude: 48.9, longitude: 2.4, population: 2138551 }] }
+    expect(await ask("weather in paris, texas", fakeNet({ "geocoding-api": france, "api.open-meteo.com": forecast }).f)).toBeNull()
+  })
+
+  it("won't find free time in the past or call half an hour left fully booked", async () => {
+    expect(await ask("am i free yesterday")).toBeNull()
+    expect((await askWith("when am I free today", { now: new Date("2026-09-25T13:15:00Z") }))?.text).toBe("Today's working hours (9:00 to 19:00) are almost over. Want tomorrow instead?")
+  })
+
+  it("mentions all-day events alongside free time", async () => {
+    const vacation = { id: "evt_ooo", title: "Vacation", start: "2026-09-28T00:00", end: "2026-09-29T00:00" }
+    expect((await askWith("when am i free on monday", { events: [vacation] }))?.text).toBe("On Monday 28 September you're free 09:00–19:00. All day: Vacation.")
+  })
+
+  it("looks for the next event on the day named", async () => {
+    expect((await ask("what's my next meeting on sunday"))?.text).toBe("Your next event is Gym - leg day from 07:00 to 08:00, on Sunday 27 September.")
+    expect((await ask("what's my next meeting on monday"))?.text).toBe("Nothing on your calendar on Monday 28 September.")
+  })
+
+  it("uses the past tense for days gone", async () => {
+    expect((await ask("what day was yesterday"))?.text).toBe("Yesterday was Thursday 24 September 2026.")
+    expect((await ask("kal kya date thi"))?.text).toBe("Kal Thursday 24 September 2026 tha.")
+  })
+
+  it("won't guess what tomorrow means just after midnight", async () => {
+    const late = new Date("2026-09-24T19:00:00Z") // 00:30 IST
+    expect(await askWith("what's on my calendar tomorrow", { now: late })).toBeNull()
+    expect(await askWith("what time is it", { now: late })).not.toBeNull()
+  })
+
+  it("won't list every email for a dated question, and counts ten exactly", async () => {
+    expect(await ask("any emails from yesterday")).toBeNull()
+    expect((await askWith("any new emails?", { inbox: unread(10) }))?.text).toMatch(/^You have 10 unread emails\./)
+    expect((await askWith("any new emails?", { inbox: unread(11) }))?.text).toMatch(/^You have 10\+ unread emails\./)
+  })
+
+  it("labels a Wikipedia answer when the name has other meanings, and skips non-matching pages", async () => {
+    const java = fakeNet({
+      "en.wikipedia.org": {
+        query: {
+          pages: [
+            { title: "Java (disambiguation)", extract: "Java is an island.", pageprops: { disambiguation: "" } },
+            { title: "Java", extract: "Java is one of the Greater Sunda Islands in Indonesia. It is bordered by the Indian Ocean." },
+          ],
+        },
+      },
+    })
+    expect((await ask("what is java", java.f))?.text).toBe('From Wikipedia\'s "Java" page (the name has other meanings too): Java is one of the Greater Sunda Islands in Indonesia. It is bordered by the Indian Ocean.')
+    expect(new URL(java.calls[0]).searchParams.get("titles")).toBe("Java|Java (disambiguation)")
+    const two = fakeNet({
+      "en.wikipedia.org": {
+        query: {
+          pages: [
+            { title: "Taj Mahal Palace Hotel", extract: "The Taj Mahal Palace is a heritage hotel in Mumbai. It opened in 1903." },
+            { title: "Taj Mahal", extract: "The Taj Mahal is an ivory-white marble mausoleum in Agra. It was built by Shah Jahan." },
+          ],
+        },
+      },
+    })
+    expect((await ask("what is the taj mahal", two.f))?.text).toBe("From Wikipedia: The Taj Mahal is an ivory-white marble mausoleum in Agra. It was built by Shah Jahan.")
+  })
+
+  it("won't look up the owner or anyone when contacts can't be checked", async () => {
+    const net = fakeNet({})
+    expect(await ask("who is Aarav Mehta", net.f)).toBeNull()
+    const broken = (w: Workspace) => (w.listContacts = () => Promise.reject(new Error("down")))
+    expect(await askWith("who is Virat Kohli", { fetchImpl: net.f, tweak: broken })).toBeNull()
+    expect(net.calls).toEqual([])
+  })
+
+  it.each(["what's cooking", "what's good", "what's popping", "what is sup"])("treats %s as small talk, not a look-up", (text) => expect(parseLookup(text)).toBeNull())
+})
+
 describe("parsers", () => {
   it.each([
     ["please add 456 and 781 for me", 1237],
@@ -181,6 +314,29 @@ describe("parsers", () => {
   ])("maths: %s", (text, value) => expect(parseMath(text)?.value).toBe(value))
 
   it.each(["what is 5", "10-4", "10 / 0", "what is 5 apples plus 3", "how many days until 25 december"])("no maths in %s", (text) => expect(parseMath(text)).toBeNull())
+
+  it.each(["what is 24/7", "what is 9/11", "what is 50-50", "what is 0x10", "25/12/2026", "2,5 times 4", "twenty twenty", "what is one two three plus 4"])("no maths in %s either", (text) =>
+    expect(parseMath(text)).toBeNull(),
+  )
+
+  it("keeps real maths around those guards", () => {
+    expect(parseMath("what is 10 / 2")?.value).toBe(5)
+    expect(parseMath("12,450 plus 1,20,000")?.value).toBe(132450)
+    expect(parseMath("twenty five plus five")?.value).toBe(30)
+    expect(parseMath("-2 squared")).toEqual({ expression: "-2 ^ 2", value: -4 })
+    expect(parseMath("(-2) squared")?.value).toBe(4)
+    expect(parseMath("2 ^ -1")).toEqual({ expression: "2 ^ -1", value: 0.5 })
+    expect(parseMath("10 - -3")).toEqual({ expression: "10 - -3", value: 13 })
+    expect(parseUnits("2,5 km in miles")).toBeNull()
+  })
+
+  it("shows tiny results instead of 0", () => {
+    expect(fmt(0.00001234)).toBe("0.00001234")
+    expect(fmt(1.5e-12)).toBe("1.5e-12")
+    expect(fmt(0.5)).toBe("0.5")
+    expect(fmt(2450.123456)).toBe("2,450.1235")
+    expect(parseMath("1 divided by 100000000")?.value).toBe(1e-8)
+  })
 
   it("converts only within one dimension", () => {
     expect(parseUnits("how many cups are in 4 quarts")?.to).toEqual({ value: 16, unit: "US cups" })

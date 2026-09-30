@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto"
 import { getDb } from "@/lib/db/mongo"
 import { runBackgroundAgent } from "@/lib/server/background"
+import { sendAllDueEmails } from "@/lib/server/actions"
 import { apnsConfig, createVoipSender } from "@/lib/server/apns"
 import { runCallPass } from "@/lib/server/calls"
 import { jsonError } from "@/lib/server/http"
@@ -19,19 +20,27 @@ function authorized(req: Request): boolean {
 /**
  * GET /api/cron/tick: the proactive worker. A GitHub Actions cron calls it
  * every 15 minutes (Vercel's free cron only runs daily) with the CRON_SECRET.
- * Cheap, deterministic work first (reminders, briefing), then model work
- * (routines, inbox triage, meeting prep) until the time budget runs out.
+ * Cheap, deterministic work first (scheduled emails, reminders, briefing,
+ * calls), then model work (routines, inbox triage, meeting prep) until the
+ * time budget runs out. Emails and calls don't need web push, so they run
+ * even without VAPID keys.
  */
 export async function GET(req: Request) {
   if (!authorized(req)) return jsonError(401, "Unauthorized.")
-  if (!pushConfigured()) return jsonError(503, "VAPID keys are not configured.")
   const db = await getDb()
   const deadline = Date.now() + 45_000
-  const reminders = await runProactivePass(db, webPushSender)
-  // Backup for the per-minute /api/cron/calls scheduler.
+  // Emails whose undo window ended with nobody around to send them. A failure here never stops the calls.
+  const emails = await sendAllDueEmails(db, { deadline }).catch((err) => {
+    console.error("[vaani] scheduled email sweep failed:", err instanceof Error ? err.message : err)
+    return null
+  })
+  const push = pushConfigured()
+  const reminders = push ? await runProactivePass(db, webPushSender) : null
+  // Backup for the per-minute /api/cron/calls scheduler. The iPhone rings without web push.
   const apns = apnsConfig()
-  const calls = await runCallPass(db, { send: webPushSender, voip: apns ? createVoipSender(apns) : undefined, deadline })
+  const calls = await runCallPass(db, { send: push ? webPushSender : undefined, voip: apns ? createVoipSender(apns) : undefined, deadline })
+  if (!push) return Response.json({ error: "VAPID keys are not configured.", emails, calls }, { status: 503 })
   const routines = await runDueRoutines(db, { send: webPushSender, deadline })
   const background = await runBackgroundAgent(db, { send: webPushSender, deadline })
-  return Response.json({ reminders, calls, routines, background })
+  return Response.json({ emails, reminders, calls, routines, background })
 }

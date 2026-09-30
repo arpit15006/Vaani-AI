@@ -10,7 +10,7 @@ export const MAX_PENDING = 20
 
 export async function createProposal(
   db: Db,
-  p: { sessionId: string; mode: WorkspaceMode; source: ProposalSource; sourceLabel: string; tool: ActionTool; input: Record<string, unknown>; summary: string; warning?: string },
+  p: { sessionId: string; mode: WorkspaceMode; account?: string; source: ProposalSource; sourceLabel: string; tool: ActionTool; input: Record<string, unknown>; summary: string; warning?: string },
   now = new Date(),
 ): Promise<ProposalDoc> {
   const c = collections(db).proposals

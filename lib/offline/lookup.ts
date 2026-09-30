@@ -1,7 +1,8 @@
 // Wikipedia and Wiktionary look-ups for offline answers: free, keyless, live
 // (so never stale like a stored Q&A set). Only an exact page is accepted, never
 // a search hit that merely resembles the question, and disambiguation pages
-// are refused: a wrong person is worse than no answer.
+// are refused: a wrong person is worse than no answer. A name that also has a
+// "(disambiguation)" page is answered as `ambiguous`, so the reply can say which one.
 
 // Wikimedia asks API clients for a descriptive User-Agent; generic ones get throttled.
 const UA = "Vaani/2.0 (https://vaani-ai-pi.vercel.app; offline answers)"
@@ -12,6 +13,8 @@ export interface WikiSummary {
   title: string
   url: string
   text: string
+  /** The name has other meanings ("Java": island, language, coffee); this is Wikipedia's main one. */
+  ambiguous?: boolean
 }
 
 /** "Virat Kohli (born 5 November 1988) is an Indian cricketer. He ..." -> the first two sentences, minus pronunciation clutter. */
@@ -66,7 +69,7 @@ export async function wikipediaSummary(entity: string, fetchImpl: typeof fetch =
   // Titles are case-sensitive after the first letter: try it as said and in title case.
   const asSaid = entity.charAt(0).toUpperCase() + entity.slice(1)
   const titled = entity.replace(/\b[a-z]/g, (c) => c.toUpperCase())
-  const titles = [...new Set([asSaid, titled])].join("|")
+  const titles = [...new Set([asSaid, titled, `${asSaid} (disambiguation)`])].join("|")
   const params = new URLSearchParams({
     action: "query",
     format: "json",
@@ -85,17 +88,21 @@ export async function wikipediaSummary(entity: string, fetchImpl: typeof fetch =
   const data = (await res.json()) as {
     query?: { pages?: { title: string; missing?: boolean; invalid?: boolean; extract?: string; fullurl?: string; pageprops?: Record<string, string> }[] }
   }
-  for (const page of data.query?.pages ?? []) {
-    if (page.missing || page.invalid || !page.extract) continue
-    if (page.pageprops && "disambiguation" in page.pageprops) return null
-    if (key(page.title) !== key(entity)) return null
+  const pages = (data.query?.pages ?? []).filter((p) => !p.missing && !p.invalid)
+  const isDisambiguation = (p: (typeof pages)[number]) => (p.pageprops !== undefined && "disambiguation" in p.pageprops) || /\(disambiguation\)$/i.test(p.title)
+  // The name itself is a disambiguation page ("Mercury"): no single answer.
+  if (pages.some((p) => isDisambiguation(p) && key(p.title) === key(entity))) return null
+  const ambiguous = pages.some((p) => isDisambiguation(p) && key(p.title.replace(/\s*\(disambiguation\)$/i, "")) === key(entity))
+  for (const page of pages) {
+    // Another spelling that redirected to a different topic, or the disambiguation page itself: try the rest.
+    if (!page.extract || isDisambiguation(page) || key(page.title) !== key(entity)) continue
     if (opts.definite && /\s[a-z]/.test(page.title)) return null
     const text = firstSentences(page.extract)
     // Stubs and list pages ("X may refer to", "This is a list of") aren't answers.
     if (text.length < 40 || /\bmay (also )?refer to\b|^this (is a|article)\b/i.test(text)) return null
     // Pages about a name ("Rahul is a popular male name") answer the wrong question.
     if (/\bis an? (\w+ ){0,3}(given name|name|surname|family name)\b/i.test(text.slice(0, 120))) return null
-    return { title: page.title, url: page.fullurl ?? `https://en.wikipedia.org/wiki/${encodeURIComponent(page.title.replace(/ /g, "_"))}`, text }
+    return { title: page.title, url: page.fullurl ?? `https://en.wikipedia.org/wiki/${encodeURIComponent(page.title.replace(/ /g, "_"))}`, text, ...(ambiguous && { ambiguous }) }
   }
   return null
 }

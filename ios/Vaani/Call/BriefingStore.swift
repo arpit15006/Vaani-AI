@@ -88,17 +88,44 @@ final class BriefingStore {
     }
 
     /// After a call: what was heard, for how long, and what was drafted.
+    /// Heard again ("Play now" on the same briefing): the fuller listen is the one kept (a test call is always new).
     func record(_ briefing: Briefing, length: BriefingLength, heard: [String], duration: TimeInterval, drafts: [Proposal], exchanges: [SavedCall.Exchange], snoozedTo: String?) {
         var call = calls.first { $0.id == briefing.id } ?? SavedCall(briefing: briefing, savedAt: .now)
         call.briefing = briefing
-        call.heardAt = .now
-        call.length = length
-        call.heard = heard
-        call.duration = duration
-        call.drafts = drafts.isEmpty ? call.drafts : drafts
+        if call.heardAt == nil || call.id == "test" || duration >= (call.duration ?? 0) {
+            call.heardAt = .now
+            call.length = length
+            call.heard = heard
+            call.duration = duration
+            call.snoozedTo = snoozedTo
+        }
+        call.drafts = Self.merge(call.drafts, drafts)
         call.exchanges = (call.exchanges ?? []) + exchanges
-        call.snoozedTo = snoozedTo
         write(call)
+    }
+
+    /// Drafts approved, discarded or added after the call was saved.
+    func saveDrafts(_ drafts: [Proposal], for id: String) {
+        guard var call = calls.first(where: { $0.id == id }) else { return }
+        call.drafts = Self.merge(call.drafts, drafts)
+        write(call)
+    }
+
+    /// The call-back couldn't be set after all.
+    func clearCallBack(for id: String) {
+        guard var call = calls.first(where: { $0.id == id }), call.snoozedTo != nil else { return }
+        call.snoozedTo = nil
+        write(call)
+    }
+
+    /// The saved drafts, with newer copies (by id) replacing older ones.
+    private static func merge(_ old: [Proposal]?, _ new: [Proposal]) -> [Proposal]? {
+        guard !new.isEmpty else { return old }
+        var out = old ?? []
+        for d in new {
+            if let i = out.firstIndex(where: { $0.id == d.id }) { out[i] = d } else { out.append(d) }
+        }
+        return out
     }
 
     /// A briefing to fall back on when the network doesn't answer: the call's own, or today's.

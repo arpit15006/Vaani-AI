@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { MongoMemoryServer } from "mongodb-memory-server"
 import { MongoClient, type Db } from "mongodb"
-import { ChatOwnershipError, getChat, getLatestChat, saveChat } from "./chats"
+import { ChatOwnershipError, claimApprovals, getChat, getLatestChat, saveChat } from "./chats"
+import { createRoutine } from "./routines"
 import { CLIENT_OPTIONS, collections, ensureIndexes } from "./mongo"
 import { hitLimit } from "./rate-limit"
 import { getMetrics } from "./metrics"
@@ -65,6 +66,46 @@ describe("sessions", () => {
     const fresh = await resetSession(db, s._id, "UTC")
     expect(fresh.events.length).toBeGreaterThan(0)
     expect(await getLatestChat(db, s._id)).toBeNull()
+  })
+})
+
+describe("what lives as long as the session", () => {
+  it("slides with the session: routines, push subscriptions (and their time zone) and sandbox memories", async () => {
+    const t0 = new Date("2026-09-01T00:00:00Z")
+    const s = await createSession(db, "Asia/Kolkata", t0)
+    const c = collections(db)
+    await createRoutine(db, { sessionId: s._id, title: "Daily", instruction: "Summarise my day", schedule: { days: [], time: "08:00" }, timeZone: "Asia/Kolkata", expiresAt: s.expiresAt }, t0)
+    await c.pushSubs.insertOne({ _id: "sub1", sessionId: s._id, subscription: { endpoint: "https://fcm.googleapis.com/x", keys: { p256dh: "k", auth: "a" } }, timeZone: "Asia/Kolkata", lang: "en", createdAt: t0, expiresAt: s.expiresAt })
+    await addMemory(db, memoryOwner(s), "Vegetarian", t0)
+
+    // Six days later the user is back (from another time zone): nothing made on day 0 may expire tomorrow.
+    const t6 = new Date(t0.getTime() + 6 * 24 * 3600_000)
+    const touched = (await touchSession(db, s._id, "Europe/London", t6))!
+    expect(touched.expiresAt.getTime()).toBe(t6.getTime() + SESSION_TTL_MS)
+    expect((await c.routines.findOne({ sessionId: s._id }))?.expiresAt).toEqual(touched.expiresAt)
+    expect(await c.pushSubs.findOne({ _id: "sub1" })).toMatchObject({ expiresAt: touched.expiresAt, timeZone: "Europe/London" })
+    expect((await c.memories.findOne({ owner: `session:${s._id}` }))?.expiresAt).toEqual(touched.expiresAt)
+
+    // No time zone given: the subscription keeps its own.
+    await touchSession(db, s._id, undefined, new Date(t6.getTime() + 1000))
+    expect((await c.pushSubs.findOne({ _id: "sub1" }))?.timeZone).toBe("Europe/London")
+  })
+})
+
+describe("approval claims", () => {
+  const waiting = {
+    id: "a1",
+    role: "assistant",
+    parts: [{ type: "tool-send_email", toolCallId: "c1", state: "approval-requested", input: { to: "x@y.example", subject: "s", body: "b" }, approval: { id: "appr_1" } }],
+  } as unknown as VaaniUIMessage
+  const answered = { ...waiting, parts: [{ ...(waiting.parts[0] as object), state: "approval-responded", approval: { id: "appr_1", approved: true } }] } as unknown as VaaniUIMessage
+
+  it("lets only one of two identical approvals through", async () => {
+    await saveChat(db, "s1", "chat1", [msg("u1", "Email x"), waiting])
+    const results = await Promise.all([1, 2].map(() => claimApprovals(db, "s1", "chat1", "a1", ["appr_1"], [msg("u1", "Email x"), answered])))
+    expect(results.sort()).toEqual([false, true])
+    expect(await claimApprovals(db, "s1", "chat1", "a1", ["appr_1"], [msg("u1", "Email x"), answered])).toBe(false) // a later retry too
+    expect(await claimApprovals(db, "other", "chat1", "a1", ["appr_1"], [])).toBe(false)
   })
 })
 
@@ -219,6 +260,17 @@ describe("memories", () => {
     const note = memoryNote(await listMemories(db, who.owner), 500)
     expect(note.length).toBeLessThanOrEqual(500)
     expect(note).toMatch(/^Memories: \[mem_/)
+  })
+
+  it("shows the newest memories first and says how many didn't fit", async () => {
+    const who = memoryOwner(await createSession(db, "UTC"))
+    const t0 = Date.UTC(2026, 0, 1)
+    for (let i = 0; i < 20; i++) await addMemory(db, who, `memory number ${i} `.repeat(8), new Date(t0 + i * 60_000))
+    const note = memoryNote(await listMemories(db, who.owner), 500)
+    expect(note.length).toBeLessThanOrEqual(500)
+    expect(note).toContain("memory number 19")
+    expect(note).not.toContain("memory number 0 ")
+    expect(note).toMatch(/\(\d+ more not shown\)$/)
   })
 })
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { findConflicts, findFreeSlots } from "./scheduling"
+import { findConflicts, findFreeSlots, startsInPast } from "./scheduling"
 import type { CalendarEvent } from "@/lib/workspace/types"
 
 const ev = (id: string, start: string, end: string, title = id): CalendarEvent => ({ id, title, start, end })
@@ -42,5 +42,13 @@ describe("findConflicts", () => {
     expect(findConflicts(week, "2026-09-28T14:00", "2026-09-28T15:00")).toEqual([]) // starts exactly when lunch ends
     expect(findConflicts(week, "2026-09-29T15:00", "2026-09-29T16:00")).toEqual([]) // only the all-day offsite
     expect(findConflicts(week, "2026-09-28T12:30", "2026-09-28T13:30", "review").map((e) => e.id)).toEqual(["lunch"])
+  })
+})
+
+describe("startsInPast", () => {
+  it("allows a start that just began, not one hours ago", () => {
+    expect(startsInPast("2026-09-28T07:00", "2026-09-28T20:30")).toBe(true)
+    expect(startsInPast("2026-09-28T20:20", "2026-09-28T20:30")).toBe(false) // within the grace
+    expect(startsInPast("2026-09-29T07:00", "2026-09-28T20:30")).toBe(false)
   })
 })

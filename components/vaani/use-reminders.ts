@@ -9,6 +9,10 @@ function urlBase64ToUint8Array(base64: string) {
   return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0))
 }
 
+/** Tells other parts of the page (like the morning call panel) that this browser's push subscription changed. */
+export const PUSH_CHANGED_EVENT = "vaani:push-changed"
+const announce = () => window.dispatchEvent(new Event(PUSH_CHANGED_EVENT))
+
 const isIos = () => /iPad|iPhone|iPod/.test(navigator.userAgent)
 const isStandalone = () => matchMedia("(display-mode: standalone)").matches
 
@@ -66,8 +70,11 @@ export function useReminders(timeZone: string, language: string, sessionReady: b
       })
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Couldn't turn on reminders.")
       setState("on")
+      announce()
       // A sample notification right away, so the user sees what they signed up for.
-      await fetch("/api/push/test", { method: "POST" })
+      // Reminders are already on at this point; a failed sample doesn't undo that.
+      const sample = await fetch("/api/push/test", { method: "POST" }).catch(() => null)
+      if (!sample?.ok) setError("Reminders are on, but the sample notification didn't go through.")
       return true
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't turn on reminders.")
@@ -87,6 +94,7 @@ export function useReminders(timeZone: string, language: string, sessionReady: b
       }
     } finally {
       setState("off")
+      announce()
     }
   }, [])
 

@@ -20,6 +20,8 @@ const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
 const PEOPLE = "https://people.googleapis.com/v1"
 // Two pages of each list is plenty to find someone by name, and keeps a refresh fast.
 const CONTACT_PAGES = 2
+// A busy week of events, in pages of 50; enough for any range the agent asks about.
+const EVENT_PAGES = 5
 
 interface GooglePerson {
   names?: { displayName?: string }[]
@@ -34,7 +36,7 @@ interface GoogleEvent {
   location?: string
   start: { dateTime?: string; date?: string }
   end: { dateTime?: string; date?: string }
-  attendees?: { email: string }[]
+  attendees?: { email: string; self?: boolean; responseStatus?: string }[]
   hangoutLink?: string
   htmlLink?: string
 }
@@ -214,8 +216,16 @@ export class GoogleWorkspace implements Workspace {
       timeZone: this.timeZone,
       ...(query && { q: query }),
     })
-    const data = await this.call<{ items?: GoogleEvent[] }>(`${CAL}?${params}`)
-    return (data.items ?? []).map((e) => this.toEvent(e))
+    const items: GoogleEvent[] = []
+    for (let page = 0, token = ""; page < EVENT_PAGES; page++) {
+      const data = await this.call<{ items?: GoogleEvent[]; nextPageToken?: string }>(`${CAL}?${params}${token ? `&pageToken=${encodeURIComponent(token)}` : ""}`)
+      items.push(...(data.items ?? []))
+      if (!data.nextPageToken) break
+      token = data.nextPageToken
+    }
+    // Invitations the user declined still come back; they aren't plans, and never clashes.
+    const declined = (e: GoogleEvent) => e.attendees?.some((a) => a.self && a.responseStatus === "declined")
+    return items.filter((e) => !declined(e)).map((e) => this.toEvent(e))
   }
 
   async getEvent(id: string): Promise<CalendarEvent> {

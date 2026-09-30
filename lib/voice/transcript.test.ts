@@ -96,3 +96,17 @@ describe("interpretApprovalReply in more Indian languages", () => {
     for (const s of ["இல்லை", "vendam", "వద్దు", "ledu", "না", "করো না", "नाही", "nako"]) expect(interpretApprovalReply(s), s).toBe("reject")
   })
 })
+
+describe("interpretApprovalReply with a change attached", () => {
+  it("never approves a yes that also changes the request", () => {
+    for (const s of ["okay, make it 6 pm", "yes but at 7", "haan, 5 baje", "sure, move it to Friday", "ok send it to Rahul", "yes, actually tomorrow", "nahi, 7 baje karo"]) {
+      expect(interpretApprovalReply(s), s).toBeNull()
+    }
+  })
+
+  it("still approves a yes with polite filler", () => {
+    for (const s of ["yes please", "okay thanks", "sure, go ahead", "yes, send it now", "haan ji, bhej do"]) {
+      expect(interpretApprovalReply(s), s).toBe("approve")
+    }
+  })
+})

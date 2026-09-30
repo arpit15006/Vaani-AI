@@ -174,7 +174,8 @@ const BlogDetailsPage = async ({ params }: { params: Promise<{ slug: string }> }
                   {new Date(metadata.publishedAt ?? '').toLocaleDateString('en-US', {
                     year: 'numeric',
                     month: 'long',
-                    day: '2-digit'
+                    day: '2-digit',
+                    timeZone: 'UTC'
                   })}
                 </span>
               </div>

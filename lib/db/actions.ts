@@ -6,12 +6,15 @@ import { SESSION_TTL_MS } from "./sessions"
 import type { CalendarEvent } from "@/lib/workspace/types"
 
 export const SEND_DELAY_MS = 10_000
+/** A scheduled email this overdue (nothing came back to send it) is dropped, not sent out of the blue. */
+export const MAX_SEND_LATE_MS = 10 * 60_000
+export const TOO_LATE = "it was more than 10 minutes overdue, so Vaani didn't send it"
 
 const expiry = (now: Date) => new Date(now.getTime() + SESSION_TTL_MS)
 
 export async function recordAction(
   db: Db,
-  a: { sessionId: string; mode: WorkspaceMode; tool: Exclude<ActionTool, "send_email">; before?: CalendarEvent; after?: CalendarEvent },
+  a: { sessionId: string; mode: WorkspaceMode; account?: string; tool: Exclude<ActionTool, "send_email">; before?: CalendarEvent; after?: CalendarEvent },
   now = new Date(),
 ): Promise<string> {
   const _id = `act_${randomUUID()}`
@@ -21,7 +24,7 @@ export async function recordAction(
 
 export async function scheduleEmail(
   db: Db,
-  a: { sessionId: string; mode: WorkspaceMode; email: { to: string; subject: string; body: string }; delayMs?: number },
+  a: { sessionId: string; mode: WorkspaceMode; account?: string; email: { to: string; subject: string; body: string }; delayMs?: number },
   now = new Date(),
 ): Promise<{ actionId: string; sendAt: Date }> {
   const _id = `act_${randomUUID()}`
@@ -30,6 +33,7 @@ export async function scheduleEmail(
     _id,
     sessionId: a.sessionId,
     mode: a.mode,
+    ...(a.account && { account: a.account }),
     tool: "send_email",
     status: "scheduled",
     email: a.email,
@@ -61,6 +65,20 @@ export async function claimDueEmail(db: Db, sessionId: string, now = new Date())
     { $set: { status: "sending", updatedAt: now } },
     { sort: { sendAt: 1 }, returnDocument: "after" },
   )
+}
+
+/** Marks scheduled emails that are too late to send as failed (one session, or all with no sessionId). */
+export async function expireOverdueEmails(db: Db, sessionId: string | undefined, now = new Date()): Promise<number> {
+  const res = await collections(db).actions.updateMany(
+    { ...(sessionId && { sessionId }), status: "scheduled", sendAt: { $lt: new Date(now.getTime() - MAX_SEND_LATE_MS) } },
+    { $set: { status: "failed", error: TOO_LATE, updatedAt: now } },
+  )
+  return res.modifiedCount
+}
+
+/** Sessions with a scheduled email that is due. */
+export async function sessionsWithDueEmails(db: Db, now = new Date(), limit = 100): Promise<string[]> {
+  return (await collections(db).actions.distinct("sessionId", { status: "scheduled", sendAt: { $lte: now } })).slice(0, limit)
 }
 
 export async function nextScheduledAt(db: Db, sessionId: string): Promise<Date | null> {

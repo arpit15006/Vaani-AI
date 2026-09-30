@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
-import { AlertTriangle, ArrowLeftRight, BadgeCheck, CalendarX, Clock, Loader2, Mail, Pause, Phone, PhoneOff, Play, ShieldAlert, SkipForward, Zap } from "lucide-react"
+import { AlertTriangle, ArrowLeftRight, BadgeCheck, CalendarX, Clock, Loader2, Mail, Pause, Phone, PhoneMissed, PhoneOff, Play, ShieldAlert, SkipForward, VolumeX, Zap } from "lucide-react"
 import { hdVoice } from "./hd-voice"
 import { cn } from "@/lib/utils"
 
@@ -27,10 +27,23 @@ interface Line {
   section: number
   text: string
 }
-type Phase = "ringing" | "connecting" | "live" | "ended" | "failed"
+type Phase = "ringing" | "missed" | "connecting" | "live" | "ended" | "failed"
 
 const ICONS: Record<string, typeof Mail> = { meeting_email: Mail, urgent: Zap, clash: CalendarX, soon: Clock, back_to_back: ArrowLeftRight, approval: BadgeCheck, phishing: ShieldAlert }
 const HD_WAIT_MS = 3000
+/** How long the screen rings before it becomes a missed call. */
+const RING_MS = 45_000
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** A silent utterance spoken inside a tap, so the browser lets the device voice talk later. */
+function unlockSpeech() {
+  try {
+    window.speechSynthesis?.speak(new SpeechSynthesisUtterance(""))
+  } catch {
+    // No speech synthesis here; the HD voice doesn't need it.
+  }
+}
 
 function sentences(text: string) {
   return (text.match(/[^.!?]+(?:[.!?]+|$)/g) ?? [text]).map((s) => s.trim()).filter(Boolean)
@@ -46,8 +59,10 @@ export function CallScreen() {
   const router = useRouter()
   const id = params.get("id")
   const autoAnswer = params.get("answer") === "1"
+  // Opened from the missed-call nudge: offer the briefing, don't ring again.
+  const missed = params.get("missed") === "1"
 
-  const [phase, setPhase] = useState<Phase>(autoAnswer ? "connecting" : "ringing")
+  const [phase, setPhase] = useState<Phase>(autoAnswer ? "connecting" : missed ? "missed" : "ringing")
   const [error, setError] = useState<string | null>(null)
   const [briefing, setBriefing] = useState<Briefing | null>(null)
   const [sections, setSections] = useState<Section[]>([])
@@ -59,6 +74,7 @@ export function CallScreen() {
   const [elapsed, setElapsed] = useState(0)
   const [voice, setVoice] = useState<"hd" | "device" | null>(null)
   const [needsTap, setNeedsTap] = useState(false)
+  const [ringMuted, setRingMuted] = useState(false)
 
   const ctx = useRef<AudioContext | null>(null)
   const analyser = useRef<AnalyserNode | null>(null)
@@ -69,6 +85,8 @@ export function CallScreen() {
   const orb = useRef<HTMLDivElement | null>(null)
   const ring = useRef<HTMLAudioElement | null>(null)
   const linesRef = useRef<Line[]>([])
+  const reveal = useRef<ReturnType<typeof setInterval> | null>(null)
+  const attempt = useRef(0)
 
   // Load the HD voice while it rings, so she can start the moment you answer.
   useEffect(() => {
@@ -108,9 +126,39 @@ export function CallScreen() {
     const audio = new Audio("/sounds/vaani-ring.m4a")
     audio.loop = true
     ring.current = audio
-    audio.play().catch(() => {}) // browsers may block sound before a tap; the screen still rings
-    return () => audio.pause()
+    // Browsers may block sound before a tap; the screen still rings, and says so.
+    audio.play().then(
+      () => setRingMuted(false),
+      () => setRingMuted(true),
+    )
+    // Nobody picked up: stop ringing and leave the briefing to play later.
+    const giveUp = setTimeout(() => setPhase("missed"), RING_MS)
+    return () => {
+      clearTimeout(giveUp)
+      audio.pause()
+    }
   }, [phase])
+
+  // Leaving the page hangs up: nothing keeps talking or ringing in the background.
+  useEffect(
+    () => () => {
+      generation.current++
+      attempt.current++
+      if (reveal.current) clearInterval(reveal.current)
+      try {
+        source.current?.stop()
+      } catch {
+        // Already stopped.
+      }
+      window.speechSynthesis?.cancel()
+      ring.current?.pause()
+      void ctx.current?.close().catch(() => {})
+      ctx.current = null
+      analyser.current = null
+      source.current = null
+    },
+    [],
+  )
 
   const audio = () => {
     ctx.current ??= new AudioContext()
@@ -154,12 +202,14 @@ export function CallScreen() {
       const start = c.currentTime
       const duration = buffer.duration
       await new Promise<void>((resolve) => {
-        const reveal = setInterval(() => {
+        if (reveal.current) clearInterval(reveal.current)
+        const timer = setInterval(() => {
           const progress = (c.currentTime - start) / duration
           setRevealed(Math.round(progress * line.text.length))
         }, 60)
+        reveal.current = timer
         src.onended = () => {
-          clearInterval(reveal)
+          clearInterval(timer)
           setRevealed(line.text.length)
           resolve()
         }
@@ -183,10 +233,18 @@ export function CallScreen() {
   const play = useCallback(
     async (from: number) => {
       const gen = ++generation.current
-      source.current?.stop()
+      try {
+        source.current?.stop()
+      } catch {
+        // Already stopped.
+      }
       window.speechSynthesis?.cancel()
+      // A paused device voice stays paused after cancel(); new lines would be silent.
+      window.speechSynthesis?.resume()
       setPaused(false)
-      if (ctx.current?.state === "suspended") await ctx.current.resume()
+      // Resuming needs a tap; don't wait forever for one (the "Tap to listen" button covers that).
+      if (ctx.current?.state === "suspended") await Promise.race([ctx.current.resume().catch(() => {}), sleep(300)])
+      if (gen !== generation.current) return
       const useHd = voice === "hd" || (voice === null && hdReady.current)
       for (let i = from; i < linesRef.current.length && gen === generation.current; i++) {
         try {
@@ -200,38 +258,68 @@ export function CallScreen() {
     [speakLine, voice],
   )
 
-  const answer = useCallback(async () => {
-    ring.current?.pause()
-    setPhase("connecting")
-    setError(null)
-    try {
+  /** Picks up. `tapped` is true when called from a click, which lets the browser play sound (and speech). */
+  const answer = useCallback(
+    async (tapped: boolean) => {
+      const mine = ++attempt.current
+      ring.current?.pause()
+      setPhase("connecting")
+      setError(null)
+      setNeedsTap(false)
+      // Start the audio now, inside the tap when there is one; never wait on it here:
+      // without a tap (answered from the notification) resume() may never settle.
       const c = audio()
-      await c.resume()
-      if (c.state !== "running") setNeedsTap(true)
-      const query = new URLSearchParams({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone })
-      if (id) query.set("date", id)
-      const res = await fetch(`/api/call/briefing?${query}`)
-      const body = await res.json()
-      if (!res.ok) throw new Error(body.error ?? "Couldn't get your briefing.")
-      const b = body as Briefing
-      const spoken = b.update && b.sections[0] ? [b.sections[0], { id: "update", title: "Update", text: b.update }, ...b.sections.slice(1)] : b.sections
-      const all = spoken.flatMap((s, section) => sentences(s.text).map((text) => ({ section, text })))
-      linesRef.current = all
-      setBriefing(b)
-      setSections(spoken)
-      setLines(all)
-      void fetch("/api/call/answered", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: b.id }) })
-      // Give the HD voice a moment if it's still loading; otherwise start with the device voice.
-      const deadline = Date.now() + HD_WAIT_MS
-      while (!hdReady.current && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100))
-      setVoice(hdReady.current ? "hd" : "device")
-      setStartedAt(Date.now())
-      setPhase("live")
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't get your briefing.")
-      setPhase("failed")
-    }
-  }, [id])
+      const resumed = c.state === "running" ? Promise.resolve() : c.resume().catch(() => {})
+      if (tapped) unlockSpeech()
+      try {
+        const query = new URLSearchParams({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone })
+        if (id) query.set("date", id)
+        const res = await fetch(`/api/call/briefing?${query}`)
+        const body = await res.json()
+        if (mine !== attempt.current) return
+        if (!res.ok) throw new Error(body.error ?? "Couldn't get your briefing.")
+        const b = body as Briefing
+        const spoken = b.update && b.sections[0] ? [b.sections[0], { id: "update", title: "Update", text: b.update }, ...b.sections.slice(1)] : b.sections
+        const all = spoken.flatMap((s, section) => sentences(s.text).map((text) => ({ section, text })))
+        linesRef.current = all
+        setBriefing(b)
+        setSections(spoken)
+        setLines(all)
+        void fetch("/api/call/answered", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: b.id }) }).catch(() => {})
+        // Give the HD voice a moment if it's still loading; otherwise start with the device voice.
+        const deadline = Date.now() + HD_WAIT_MS
+        while (!hdReady.current && Date.now() < deadline) await sleep(100)
+        await Promise.race([resumed, sleep(250)])
+        if (mine !== attempt.current) return
+        // Still no sound allowed: ask for a tap instead of talking to nobody.
+        setNeedsTap(c.state !== "running")
+        setVoice(hdReady.current ? "hd" : "device")
+        setStartedAt(Date.now())
+        setPhase("live")
+      } catch (err) {
+        if (mine !== attempt.current) return
+        setError(err instanceof Error ? err.message : "Couldn't get your briefing.")
+        setPhase("failed")
+      }
+    },
+    [id],
+  )
+
+  /** The tap that unlocks sound after answering from the notification. */
+  const listen = () => {
+    void audio()
+      .resume()
+      .catch(() => {})
+    unlockSpeech()
+    setNeedsTap(false)
+  }
+
+  const decline = () => {
+    ring.current?.pause()
+    // So no "missed call" nudge follows; keepalive lets it finish as the page changes.
+    if (id) void fetch("/api/call/answered", { method: "POST", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ id, declined: true }) }).catch(() => {})
+    router.push("/chat")
+  }
 
   // Start speaking once live (voice decided).
   useEffect(() => {
@@ -242,7 +330,7 @@ export function CallScreen() {
 
   useEffect(() => {
     // Opened from the notification's Answer button.
-    if (autoAnswer) void answer()
+    if (autoAnswer) void answer(false)
   }, [autoAnswer, answer])
 
   const togglePause = async () => {
@@ -261,8 +349,14 @@ export function CallScreen() {
 
   const end = () => {
     generation.current++
-    source.current?.stop()
+    try {
+      source.current?.stop()
+    } catch {
+      // Already stopped.
+    }
     window.speechSynthesis?.cancel()
+    window.speechSynthesis?.resume()
+    setPaused(false)
     setPhase("ended")
   }
 
@@ -276,7 +370,7 @@ export function CallScreen() {
 
       <main className="relative mx-auto flex w-full max-w-md flex-1 flex-col items-center px-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         <p className={cn("text-sm font-medium", phase === "live" ? "text-sky-400" : "text-neutral-400")}>
-          {phase === "ringing" ? "Incoming call" : phase === "connecting" ? "Connecting…" : phase === "live" ? (paused ? "Paused" : (section?.title ?? "")) : phase === "ended" ? "Call ended" : "Couldn't connect"}
+          {phase === "ringing" ? "Incoming call" : phase === "missed" ? "Missed call" : phase === "connecting" ? "Connecting…" : phase === "live" ? (paused ? "Paused" : (section?.title ?? "")) : phase === "ended" ? "Call ended" : "Couldn't connect"}
         </p>
         <h1 className="mt-1 font-[family-name:var(--font-orbitron)] text-4xl font-extrabold tracking-tight">Vaani</h1>
         <p className="mt-1 text-sm text-neutral-400">
@@ -284,6 +378,15 @@ export function CallScreen() {
           {phase === "live" && ` · ${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`}
         </p>
         {phase === "live" && voice && <p className="mt-1 text-[11px] font-semibold tracking-wide text-neutral-500 uppercase">{voice === "hd" ? "HD voice" : "Device voice"}</p>}
+        {phase === "ringing" && ringMuted && (
+          <button
+            type="button"
+            onClick={() => void ring.current?.play().then(() => setRingMuted(false), () => {})}
+            className="mt-2 flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-xs text-neutral-300"
+          >
+            <VolumeX className="size-3.5" /> Ringtone blocked by the browser · tap for sound
+          </button>
+        )}
 
         <div className={cn("relative my-6 grid place-items-center transition-all duration-500", showAttention ? "size-40" : "size-64")}>
           {(phase === "ringing" || phase === "connecting") &&
@@ -324,7 +427,7 @@ export function CallScreen() {
             </p>
           )}
           {needsTap && phase === "live" && (
-            <button type="button" onClick={() => setNeedsTap(false)} className="rounded-full bg-white px-6 py-3 font-medium text-black">
+            <button type="button" onClick={listen} className="rounded-full bg-white px-6 py-3 font-medium text-black">
               Tap to listen
             </button>
           )}
@@ -332,7 +435,7 @@ export function CallScreen() {
           {phase === "failed" && (
             <div className="space-y-3 text-center">
               <p className="text-neutral-300">{error}</p>
-              <button type="button" onClick={() => void answer()} className="rounded-full border border-white/20 px-5 py-2 text-sm hover:bg-white/10">
+              <button type="button" onClick={() => void answer(true)} className="rounded-full border border-white/20 px-5 py-2 text-sm hover:bg-white/10">
                 Try again
               </button>
             </div>
@@ -381,18 +484,31 @@ export function CallScreen() {
         )}
         {phase === "ringing" && (
           <div className="flex w-full justify-between px-6 pb-6">
-            <button type="button" onClick={() => router.push("/chat")} className="flex flex-col items-center gap-2 text-sm text-neutral-400">
+            <button type="button" onClick={decline} className="flex flex-col items-center gap-2 text-sm text-neutral-400">
               <span className="grid size-18 cursor-pointer place-items-center rounded-full bg-[#ff453a] text-white shadow-[0_8px_24px_-6px_rgba(255,69,58,0.6)]">
                 <PhoneOff className="size-7" />
               </span>
               Decline
             </button>
-            <button type="button" onClick={() => void answer()} className="flex flex-col items-center gap-2 text-sm text-neutral-400">
+            <button type="button" onClick={() => void answer(true)} className="flex flex-col items-center gap-2 text-sm text-neutral-400">
               <span className="relative grid size-18 cursor-pointer place-items-center rounded-full bg-[#34c759] text-white shadow-[0_8px_24px_-6px_rgba(52,199,89,0.6)]">
                 <span className="absolute inset-0 animate-ping rounded-full bg-[#34c759]/40" />
                 <Phone className="relative size-7" />
               </span>
               Answer
+            </button>
+          </div>
+        )}
+        {phase === "missed" && (
+          <div className="w-full space-y-3">
+            <p className="flex items-center justify-center gap-2 text-sm text-neutral-400">
+              <PhoneMissed className="size-4 text-[#ff453a]" /> Your briefing is ready whenever you are.
+            </p>
+            <button type="button" onClick={() => void answer(true)} className="flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-white font-medium text-black hover:bg-neutral-200">
+              <Play className="size-4 fill-current" /> Play briefing
+            </button>
+            <button type="button" onClick={() => router.push("/chat")} className="h-12 w-full cursor-pointer rounded-full border border-white/20 font-medium hover:bg-white/10">
+              Open Vaani
             </button>
           </div>
         )}

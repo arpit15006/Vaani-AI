@@ -30,6 +30,8 @@ const DAILY_TAVILY_LIMIT = Number(process.env.DAILY_TAVILY_LIMIT) || 30
 export function agentContext(db: Db, session: SessionDoc, timeZone = session.timeZone) {
   const sessionId = session._id
   const mode = modeOf(session)
+  // The Google account changes and proposals are tied to, so a switched account can't act on them.
+  const account = session.google?.sub
   const workspace = buildWorkspace(session, timeZone)
   let version = session.workspaceVersion ?? 0
 
@@ -66,9 +68,9 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
         if (v === null) console.warn("[vaani] sandbox changed mid-turn (undo?); not overwriting")
         else version = v
       }
-      return recordAction(db, { sessionId, mode, ...a })
+      return recordAction(db, { sessionId, mode, ...(account && { account }), ...a })
     },
-    scheduleEmail: (email) => scheduleEmail(db, { sessionId, mode, email }),
+    scheduleEmail: (email) => scheduleEmail(db, { sessionId, mode, ...(account && { account }), email }),
     people: { find: async (name) => findPeople(await people(), name) },
     memory: {
       add: async (text) => {
@@ -90,6 +92,7 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
   return {
     sessionId,
     mode,
+    account,
     workspace,
     deps,
     /** The user's people directory (contacts, people emailed, memories, learned spellings). */

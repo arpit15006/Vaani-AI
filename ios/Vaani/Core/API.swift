@@ -116,9 +116,16 @@ struct VaaniAPI: Sendable {
         _ = try await request("POST", "api/call/ring", body: Body(timeZone: TimeZone.current.identifier)) as Ok
     }
 
-    func markAnswered(_ id: String) async {
-        struct Body: Encodable { let id: String }
+    /// The call was picked up, or turned down (`declined`: no missed-call nudge for it).
+    /// Unpairs this phone on the server too, so it stops getting calls for that account.
+    func revokeSelf() async {
         struct Ok: Decodable {}
-        _ = try? await request("POST", "api/call/answered", body: Body(id: id)) as Ok
+        _ = try? await request("DELETE", "api/device/me", timeout: 8) as Ok
+    }
+
+        func markAnswered(_ id: String, declined: Bool = false) async {
+        struct Body: Encodable { let id: String; let declined: Bool? }
+        struct Ok: Decodable {}
+        _ = try? await request("POST", "api/call/answered", body: Body(id: id, declined: declined ? true : nil)) as Ok
     }
 }

@@ -12,10 +12,14 @@ export interface PrepContext {
   web: { title: string; url: string; snippet: string }[]
 }
 
-/** Who a meeting is with: attendee addresses plus a name from the title ("... with Priya"). */
-function people(event: CalendarEvent): string[] {
+/**
+ * Who a meeting is with: attendee addresses other than the user's own, plus a
+ * name from the title ("... with Priya"). Empty for a solo block (gym, focus time).
+ */
+export function prepPeople(event: CalendarEvent, ownerEmail: string): string[] {
   const fromTitle = event.title.match(/\bwith\s+([A-Z][\w-]+)/)?.[1]
-  return [...new Set([...(event.attendees ?? []), ...(fromTitle ? [fromTitle] : [])])]
+  const others = (event.attendees ?? []).filter((a) => a.toLowerCase() !== ownerEmail.toLowerCase())
+  return [...new Set([...others, ...(fromTitle ? [fromTitle] : [])])]
 }
 
 /**
@@ -29,10 +33,11 @@ export async function gatherPrep(
   event: CalendarEvent,
   search?: (query: string, opts: SearchOptions) => Promise<SearchResponse>,
 ): Promise<PrepContext> {
-  const owner = workspace.owner().email.split("@")[1]?.toLowerCase()
+  const ownerEmail = workspace.owner().email
+  const owner = ownerEmail.split("@")[1]?.toLowerCase()
   const seen = new Set<string>()
   const emails: PrepContext["emails"] = []
-  for (const who of people(event)) {
+  for (const who of prepPeople(event, ownerEmail)) {
     for (const m of await workspace.listEmails({ query: who, limit: 3 }).catch(() => [])) {
       if (seen.has(m.id) || emails.length >= 3) continue
       seen.add(m.id)

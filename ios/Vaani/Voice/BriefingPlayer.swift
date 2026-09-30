@@ -42,6 +42,8 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
 
     /// Called whenever a new sentence starts (for the Live Activity).
     var onLine: (() -> Void)?
+    /// A question is on over the paused reading: chapters, skips and play wait until it's answered.
+    var holding = false
     private var inCall = false
     private let synth = AVSpeechSynthesizer()
     /// Her own lines, spoken over a paused briefing.
@@ -70,6 +72,7 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     func load(sections: [Briefing.Section]) {
+        let sections = sections.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         self.sections = sections
         lines = sections.enumerated().flatMap { index, section in
             Self.sentences(section.text).enumerated().map { i, s in Line(section: index, text: s, startsSection: i == 0) }
@@ -88,7 +91,8 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
             if !s.isEmpty { out.append(s) }
             return true
         }
-        return out.isEmpty ? [text] : out
+        let whole = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return out.isEmpty && !whole.isEmpty ? [whole] : out
     }
 
     // MARK: Playback
@@ -103,6 +107,7 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
             activateAudio(listening: listening)
             setUpRemoteCommands()
         }
+        observeInterruptions()
     }
 
     /// Reads the loaded chapters from the start; returns when they're done or the call stops.
@@ -117,7 +122,7 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
 
     /// Says one line of her own and returns once it's said. Pauses the briefing while it does.
     func say(_ text: String) async {
-        guard !stopped else { return }
+        guard !stopped, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let resume = state == .speaking
         if resume { synth.pauseSpeaking(at: .word) }
         await withCheckedContinuation { c in
@@ -139,7 +144,7 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
     func togglePause() {
         switch state {
         case .paused:
-            resume()
+            if !holding { resume() }
         case .speaking, .idle:
             pause()
         case .finished:
@@ -157,18 +162,25 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     func resume() {
-        guard state == .paused else { return }
+        guard state == .paused, !stopped else { return }
         state = pausedFrom
-        if state == .speaking { synth.continueSpeaking() }
-        if asideSynth.isPaused { asideSynth.continueSpeaking() }
+        if state == .speaking {
+            // An interruption (a phone call, Siri) can stop the voice instead of pausing it: start the sentence again.
+            if synth.isPaused { synth.continueSpeaking() } else if !synth.isSpeaking { speak(from: lineIndex) }
+        }
+        if asideSynth.isPaused { asideSynth.continueSpeaking() } else if aside != nil, !asideSynth.isSpeaking { finishAside() }
     }
 
+    /// The chapters can be moved through only while they're being read (not during a question, or after the call).
+    private var canMove: Bool { !stopped && playing != nil && !holding }
+
     func jump(toSection index: Int) {
-        guard let line = lines.firstIndex(where: { $0.section == index }) else { return }
+        guard canMove, let line = lines.firstIndex(where: { $0.section == index }) else { return }
         speak(from: line)
     }
 
     func nextSection() {
+        guard canMove else { return }
         let next = currentSection + 1
         if next < sections.count { jump(toSection: next) } else { endPart() }
     }
@@ -176,12 +188,14 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
     /// A new speed applies from the current sentence.
     func setRate(_ value: Double) {
         rate = value
-        if state == .speaking, aside == nil { speak(from: lineIndex) }
+        if canMove, state == .speaking, aside == nil { speak(from: lineIndex) }
     }
 
     /// Stops everything: whoever is waiting for a part or a line carries on at once.
-    func stop(inCall: Bool? = nil) {
+    /// `releasing: false` keeps the audio session for now (the microphone is still closing); `releaseAudio()` follows.
+    func stop(inCall: Bool? = nil, releasing: Bool = true) {
         stopped = true
+        holding = false
         queued.removeAll()
         synth.stopSpeaking(at: .immediate)
         asideSynth.stopSpeaking(at: .immediate)
@@ -192,9 +206,29 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
         playing = nil
         saying?.resume()
         saying = nil
-        guard !(inCall ?? self.inCall) else { return }
+        if let inCall { self.inCall = inCall }
+        removeRemoteCommands()
+        if let interruptions {
+            NotificationCenter.default.removeObserver(interruptions)
+            self.interruptions = nil
+        }
+        if releasing { releaseAudio() }
+    }
+
+    /// Lets other apps' audio back up (outside a system call, which releases its own).
+    func releaseAudio() {
+        guard !inCall else { return }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    /// Her line is over (or can't go on): whoever waits for it carries on.
+    private func finishAside() {
+        asideSynth.stopSpeaking(at: .immediate)
+        asideID = nil
+        aside = nil
+        saying?.resume()
+        saying = nil
     }
 
     /// The chapters are done (or skipped past the last one).
@@ -306,32 +340,72 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
         try? session.setActive(true)
     }
 
-    private var remoteReady = false
+    /// The lock-screen targets this player added, so stopping removes exactly those.
+    private var remoteTargets: [(MPRemoteCommand, Any)] = []
     private func setUpRemoteCommands() {
-        guard !remoteReady else { return }
-        remoteReady = true
+        guard remoteTargets.isEmpty else { return }
         let center = MPRemoteCommandCenter.shared()
-        center.togglePlayPauseCommand.addTarget { [weak self] _ in
-            self?.togglePause()
-            return .success
+        remoteTargets = [
+            (center.togglePlayPauseCommand, center.togglePlayPauseCommand.addTarget { [weak self] _ in
+                self?.togglePause()
+                return .success
+            }),
+            (center.playCommand, center.playCommand.addTarget { [weak self] _ in
+                if self?.state == .paused { self?.togglePause() }
+                return .success
+            }),
+            (center.pauseCommand, center.pauseCommand.addTarget { [weak self] _ in
+                if self?.state == .speaking { self?.togglePause() }
+                return .success
+            }),
+            (center.nextTrackCommand, center.nextTrackCommand.addTarget { [weak self] _ in
+                self?.nextSection()
+                return .success
+            }),
+            (center.previousTrackCommand, center.previousTrackCommand.addTarget { [weak self] _ in
+                guard let self else { return .commandFailed }
+                self.jump(toSection: self.currentSection)
+                return .success
+            }),
+        ]
+    }
+
+    private func removeRemoteCommands() {
+        for (command, target) in remoteTargets { command.removeTarget(target) }
+        remoteTargets = []
+    }
+
+    // MARK: Interruptions (a phone call, an alarm, Siri)
+
+    private var interruptions: (any NSObjectProtocol)?
+
+    private func observeInterruptions() {
+        guard interruptions == nil else { return }
+        interruptions = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            let info = note.userInfo
+            let type = (info?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            let options = AVAudioSession.InterruptionOptions(rawValue: info?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+            MainActor.assumeIsolated { self?.interrupted(type, resume: options.contains(.shouldResume)) }
         }
-        center.playCommand.addTarget { [weak self] _ in
-            if self?.state == .paused { self?.togglePause() }
-            return .success
+    }
+
+    private func interrupted(_ type: AVAudioSession.InterruptionType?, resume shouldResume: Bool) {
+        guard !stopped else { return }
+        switch type {
+        case .began:
+            pause()
+        case .ended:
+            if !inCall { try? AVAudioSession.sharedInstance().setActive(true) }
+            if shouldResume, !holding {
+                resume()
+            } else if aside != nil {
+                // Her line never waits for a tap: it carries on, or (cut off) the conversation goes on without it.
+                if shouldResume, asideSynth.isPaused { asideSynth.continueSpeaking() } else if !shouldResume || !asideSynth.isSpeaking { finishAside() }
+            }
+        default:
+            break
         }
-        center.pauseCommand.addTarget { [weak self] _ in
-            if self?.state == .speaking { self?.togglePause() }
-            return .success
-        }
-        center.nextTrackCommand.addTarget { [weak self] _ in
-            self?.nextSection()
-            return .success
-        }
-        center.previousTrackCommand.addTarget { [weak self] _ in
-            guard let self else { return .commandFailed }
-            self.jump(toSection: self.currentSection)
-            return .success
-        }
+        updateNowPlaying()
     }
 
     private func updateNowPlaying() {

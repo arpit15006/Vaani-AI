@@ -50,3 +50,11 @@ export function mergeIncoming(stored: VaaniUIMessage[], incoming: VaaniUIMessage
   if (applied === 0) throw new HistoryError("No pending approval matches this response")
   return [...stored.slice(0, -1), { ...last, parts }]
 }
+
+/** Approval ids that were waiting in the stored last message and are answered in the merged one. */
+export function answeredApprovals(stored: VaaniUIMessage[], merged: VaaniUIMessage[]): string[] {
+  const waiting = new Set(
+    (stored.at(-1)?.parts ?? []).flatMap((p) => (isToolUIPart(p) && p.state === "approval-requested" && p.approval ? [p.approval.id] : [])),
+  )
+  return (merged.at(-1)?.parts ?? []).flatMap((p) => (isToolUIPart(p) && p.state === "approval-responded" && p.approval && waiting.has(p.approval.id) ? [p.approval.id] : []))
+}

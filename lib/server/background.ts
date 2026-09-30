@@ -1,9 +1,10 @@
 import type { LanguageModel } from "ai"
 import type { Db } from "mongodb"
 import { getModel } from "@/lib/agent/model"
-import { gatherPrep, summarizePrep } from "@/lib/agent/prep"
+import { gatherPrep, prepPeople, summarizePrep } from "@/lib/agent/prep"
 import { collections } from "@/lib/db/mongo"
 import type { BriefDoc, SessionDoc } from "@/lib/db/schema"
+import { isAllDay } from "@/lib/scheduling"
 import { addMinutes, nowLocal } from "@/lib/time"
 import { agentContext } from "./agent-context"
 import { sendToSession, type Sender } from "./push"
@@ -21,7 +22,11 @@ export async function prepSession(db: Db, session: SessionDoc, timeZone: string,
   const ctx = agentContext(db, session, timeZone)
   const local = nowLocal(timeZone, now)
   const events = await ctx.workspace.listEvents({ from: addMinutes(local, PREP_FROM_MIN), to: addMinutes(local, PREP_UNTIL_MIN) })
-  const soon = events.filter((e) => e.start > addMinutes(local, PREP_FROM_MIN) && e.start <= addMinutes(local, PREP_UNTIL_MIN) && !e.start.endsWith("T00:00"))
+  const owner = ctx.workspace.owner().email
+  // Only meetings with someone: a solo block (gym, focus time) has nothing to prep.
+  const soon = events.filter(
+    (e) => e.start > addMinutes(local, PREP_FROM_MIN) && e.start <= addMinutes(local, PREP_UNTIL_MIN) && !isAllDay(e) && prepPeople(e, owner).length > 0,
+  )
   let briefed = 0
   for (const event of soon) {
     const _id = `${session._id}:${event.id}:${event.start}`
@@ -63,6 +68,7 @@ export async function runBackgroundAgent(db: Db, opts: { send?: Sender; now?: Da
     const session = await collections(db).sessions.findOne({ _id: sessionId, expiresAt: { $gt: now } })
     if (!session) continue
     stats.sessions++
+    // Separately, so a failing inbox never stops meeting prep (or the other way round).
     try {
       const t = await triageSession(db, session, { model: opts.model, now })
       stats.triaged += t.triaged
@@ -71,10 +77,15 @@ export async function runBackgroundAgent(db: Db, opts: { send?: Sender; now?: Da
         const parts = [t.urgent && `${t.urgent} urgent`, t.drafts && `${t.drafts} ${t.drafts === 1 ? "reply" : "replies"} drafted for your OK`].filter(Boolean)
         await sendToSession(db, session._id, { title: "Inbox triaged", body: parts.join(", "), url: "/chat?review=1", tag: "triage" }, opts.send)
       }
+    } catch (err) {
+      stats.errors++
+      console.error("[vaani] inbox triage failed for a session:", err instanceof Error ? err.message : err)
+    }
+    try {
       stats.briefs += await prepSession(db, session, timeZone, { model: opts.model, send: opts.send, now })
     } catch (err) {
       stats.errors++
-      console.error("[vaani] background agent failed for a session:", err instanceof Error ? err.message : err)
+      console.error("[vaani] meeting prep failed for a session:", err instanceof Error ? err.message : err)
     }
   }
   return stats

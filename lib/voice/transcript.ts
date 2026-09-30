@@ -21,7 +21,7 @@ export function cleanTranscript(text: string): string {
 // \b is ASCII-only in JS, so words are matched against space-separated tokens.
 const YES = [
   "yes", "yeah", "yep", "yup", "sure", "ok", "okay", "haan", "han", "ha", "haa", "ji", "approve", "approved", "confirm", "confirmed",
-  "go ahead", "do it", "send it", "kar do", "kardo", "kar dijiye", "bhej do", "theek hai", "thik hai", "done",
+  "go ahead", "do it", "send it", "kar do", "kardo", "kadu", "kar dijiye", "bhej do", "theek hai", "thik hai", "done",
   "हाँ", "हां", "हा", "जी", "कर दो", "कर दीजिए", "भेज दो", "ठीक है",
 ]
 const NO = [
@@ -35,17 +35,36 @@ for (const lang of Object.values(LANGS)) {
   NO.push(...lang.no.map((w) => w.toLowerCase()))
 }
 
+// Words that can ride along with a yes without changing it ("yes please", "okay, thanks").
+const FILLER = ["please", "pls", "thanks", "thank you", "just", "now", "sure", "fine", "good", "great", "perfect", "alright", "all right", "right", "sounds good", "looks good", "it", "that", "go", "bilkul", "abhi", "hmm", "um", "uh", "so", "well"]
+
+// Anything that edits the request ("okay, make it 6 pm"): the model has to see it.
+const EDIT = /\d|\b(but|change|instead|make|move|shift|rather|actually|except|only|earlier|later|reschedule|rename|lekin|magar|badal|badlo)\b/
+
 const startsWithPhrase = (text: string, phrases: string[]) => phrases.some((p) => text === p || text.startsWith(p + " "))
+
+/** True if the text is made up entirely of these phrases (whole words, longest phrase first). */
+function onlyPhrases(text: string, phrases: string[]): boolean {
+  const words = text.split(" ")
+  const list = phrases.map((p) => p.split(" ")).sort((a, b) => b.length - a.length)
+  for (let i = 0; i < words.length; ) {
+    const hit = list.find((p) => p.every((w, j) => words[i + j] === w))
+    if (!hit) return false
+    i += hit.length
+  }
+  return true
+}
 
 /**
  * Maps a short spoken reply to an approval decision, or null when it's
- * something else ("change it to 7pm") that should go to the model instead.
+ * something else ("change it to 7pm", "okay, make it 6 pm") that should go
+ * to the model instead. A yes only counts when every word is a yes or filler.
  */
 export function interpretApprovalReply(text: string): "approve" | "reject" | null {
   const t = text.toLowerCase().replace(/[.,!?।॥]/g, " ").replace(/\s+/g, " ").trim()
-  if (!t || t.split(" ").length > 6) return null
+  if (!t || t.split(" ").length > 6 || EDIT.test(t)) return null
   if (startsWithPhrase(t, NO)) return "reject"
-  if (startsWithPhrase(t, YES)) return "approve"
+  if (startsWithPhrase(t, YES) && onlyPhrases(t, [...YES, ...FILLER])) return "approve"
   return null
 }
 

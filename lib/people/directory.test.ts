@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { buildDirectory, contactsFromMemories, directoryAliases, directoryNames, findPeople } from "./directory"
+import { buildDirectory, contactsFromMemories, directoryAliases, directoryNames, findPeople, isNoReply } from "./directory"
 import type { Contact } from "@/lib/workspace/types"
 
 const contacts: Contact[] = [
@@ -42,5 +42,22 @@ describe("people directory", () => {
     expect(findPeople(dir, "ronnie")[0]).toMatchObject({ name: "Utkarsh", via: "learned spelling" })
     expect(directoryAliases(dir)).toEqual({ ronnie: "Utkarsh" })
     expect(directoryNames(dir)).toEqual(expect.arrayContaining(["Utkarsh", "Priya Sharma", "Priya", "Sharma"]))
+  })
+})
+
+describe("people with the same name", () => {
+  it("returns one match per address, so two Priya Sharmas both show", () => {
+    const dir = buildDirectory({ contacts })
+    const priyas = findPeople(dir, "Priya Sharma").filter((m) => m.name === "Priya Sharma")
+    expect(priyas.map((m) => m.email)).toEqual(["priya@acme.example", "priya.personal@mail.example"])
+    expect(priyas[0].score).toBe(priyas[1].score)
+    // An address still matches only itself.
+    expect(findPeople(dir, "priya.personal@mail.example").map((m) => m.email)).toEqual(["priya.personal@mail.example"])
+  })
+
+  it("spots no-reply senders", () => {
+    expect(isNoReply("noreply@github.com")).toBe(true)
+    expect(isNoReply("no-reply@accounts.google.com")).toBe(true)
+    expect(isNoReply("priya@acme.example")).toBe(false)
   })
 })

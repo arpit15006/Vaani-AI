@@ -16,3 +16,13 @@ describe("upcomingDays", () => {
     expect(contextNote({ timeZone: "Asia/Kolkata", ownerName: "A", ownerEmail: "a@x", demo: true }, new Date("2026-09-26T13:30:00Z"))).toContain("Next 7 days: Sun 2026-09-27, Mon 2026-09-28")
   })
 })
+
+describe("contextNote after midnight", () => {
+  it('warns that "tomorrow" may mean later today', () => {
+    const opts = { timeZone: "Asia/Kolkata", ownerName: "A", ownerEmail: "a@x", demo: true }
+    // 00:30 IST on 27 Sept
+    expect(contextNote(opts, new Date("2026-09-26T19:00:00Z"))).toContain('"tomorrow"/"kal" may mean later today (2026-09-27)')
+    // 19:00 IST: no note
+    expect(contextNote(opts, new Date("2026-09-26T13:30:00Z"))).not.toContain("after midnight")
+  })
+})

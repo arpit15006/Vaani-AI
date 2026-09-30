@@ -55,6 +55,16 @@ export interface CallFacts {
   waiting: number
   weather?: { place: string; conditions: string; minC: number; maxC: number; rainChance: number | null }
   attention: AttentionItem[]
+  /** "Good morning" / "Good afternoon" / "Good evening", for the call's own time. */
+  greeting: string
+  partOfDay: "morning" | "afternoon" | "evening"
+  /** Meetings today that were already over by the call (not spoken one by one). */
+  earlier: number
+  /** The calendar or inbox couldn't be read (never say "clear" then). */
+  calendarUnavailable: boolean
+  inboxUnavailable: boolean
+  /** More unread mail than was fetched: say "at least". */
+  unreadAtLeast: boolean
 }
 
 export interface FactsInput {
@@ -68,32 +78,68 @@ export interface FactsInput {
   triage: Map<string, { category: Category; summary: string; hasDraft: boolean }>
   waiting: number
   weather?: WeatherReport | null
+  /** False when the calendar or inbox couldn't be fetched. */
+  calendarOk?: boolean
+  inboxOk?: boolean
+  /** The unread list hit its limit: there may be more. */
+  unreadCapped?: boolean
 }
 
-const isAllDay = (e: CalendarEvent) => e.start.endsWith("T00:00") && minutesBetween(e.start, e.end) >= 24 * 60
+/** All day, or long enough (or started earlier) that it isn't a meeting at a time today. */
+const isAllDay = (e: CalendarEvent, date: string) => minutesBetween(e.start, e.end) >= 24 * 60 || e.start < `${date}T00:00`
 const hhmm = (local: string) => local.slice(11, 16)
-const displayName = (from: string) => from.replace(/<.*>/, "").replace(/"/g, "").trim() || from.split("@")[0]
+const displayName = (from: string) => spoken(from.replace(/<.*>/, "").replace(/"/g, "")) || from.split("@")[0]
 const address = (from: string) => (/<([^>]+)>/.exec(from)?.[1] ?? from).trim().toLowerCase()
+
+/** Text safe to say out loud: no markdown-ish symbols, single spaces. */
+export const spoken = (s: string) => s.replace(/[#*_`>|~]+/g, " ").replace(/\s+/g, " ").trim()
+
+/** A location as it's said: a video link becomes "Google Meet" / "Zoom", any other link is dropped. */
+export function spokenPlace(location?: string): string | undefined {
+  const l = location?.trim()
+  if (!l) return undefined
+  if (/https?:\/\/|www\.|\b[a-z0-9-]+\.(com|us|io|net|org)\/\S+/i.test(l)) {
+    if (/meet\.google\./i.test(l)) return "Google Meet"
+    if (/zoom\.(us|com)/i.test(l)) return "Zoom"
+    if (/teams\.(microsoft|live)\./i.test(l)) return "Microsoft Teams"
+    if (/webex\./i.test(l)) return "Webex"
+    return undefined
+  }
+  return spoken(l).slice(0, 80) || undefined
+}
 
 const STOP = new Set(["with", "from", "about", "your", "this", "that", "have", "will", "just", "meeting", "call", "sync", "today", "tomorrow", "update", "updated", "please", "re", "fwd"])
 const words = (s: string) => new Set((s.toLowerCase().match(/[a-z][a-z0-9]{3,}/g) ?? []).filter((w) => !STOP.has(w)))
+/** Sender "first names" that are really words (newsletters, teams, bots). */
+const NOT_NAMES = new Set(["the", "team", "info", "noreply", "support", "hello", "admin", "news", "mail", "service", "notifications", "google", "linkedin", "github", "your", "customer", "billing", "account"])
+
+/**
+ * How strongly this email is about this meeting: 3 when the subject names it,
+ * 2 when the sender's first name is in its title, 1 when the sender is an
+ * attendee, 0 when unrelated.
+ */
+export function relatedScore(email: Email, event: CalendarEvent): number {
+  const shared = [...words(email.subject)].filter((w) => words(event.title).has(w))
+  if (shared.length >= 2) return 3
+  // Clean the name first: a non-Latin name must not become an empty pattern that matches everything.
+  const first = (displayName(email.from).split(/\s+/)[0] ?? "").toLowerCase().replace(/[^a-z]/g, "")
+  if (first.length >= 3 && !NOT_NAMES.has(first) && new RegExp(`\\b${first}\\b`, "i").test(event.title)) return 2
+  const addr = address(email.from)
+  if (addr.includes("@") && (event.attendees ?? []).some((a) => address(a) === addr)) return 1
+  return 0
+}
 
 /** Is this email about this meeting? Same person, or the subject names the meeting. */
-export function relatedTo(email: Email, event: CalendarEvent): boolean {
-  const addr = address(email.from)
-  if ((event.attendees ?? []).some((a) => a.toLowerCase().includes(addr))) return true
-  const first = displayName(email.from).split(/\s+/)[0]?.toLowerCase()
-  if (first && first.length >= 3 && new RegExp(`\\b${first.replace(/[^a-z]/g, "")}\\b`, "i").test(event.title)) return true
-  const shared = [...words(email.subject)].filter((w) => words(event.title).has(w))
-  return shared.length >= 2
-}
+export const relatedTo = (email: Email, event: CalendarEvent) => relatedScore(email, event) > 0
 
 const RANK: Record<Category, number> = { urgent: 0, needs_reply: 1, fyi: 2, newsletter: 3, phishing: 4 }
 
 export function buildCallFacts(i: FactsInput): CallFacts {
   const date = i.callAt.slice(0, 10)
-  const timed = i.events.filter((e) => !isAllDay(e)).sort((a, b) => a.start.localeCompare(b.start))
-  const events: FactEvent[] = timed.map((e) => ({ id: e.id, title: e.title, start: e.start, end: e.end, at: spokenTime(hhmm(e.start)), until: spokenTime(hhmm(e.end)), location: e.location, joinUrl: e.joinUrl, url: e.url }))
+  const allTimed = i.events.filter((e) => !isAllDay(e, date)).sort((a, b) => a.start.localeCompare(b.start))
+  // Only what's still ahead (or under way) at the call: an evening call doesn't read out the morning.
+  const timed = allTimed.filter((e) => e.end > i.callAt)
+  const events: FactEvent[] = timed.map((e) => ({ id: e.id, title: spoken(e.title) || "Untitled", start: e.start, end: e.end, at: spokenTime(hhmm(e.start)), until: spokenTime(hhmm(e.end)), location: spokenPlace(e.location), joinUrl: e.joinUrl, url: e.url }))
 
   // Free blocks of an hour or more in a 9-to-7 day, from the call time on.
   const freeBlocks: { from: string; to: string }[] = []
@@ -110,13 +156,21 @@ export function buildCallFacts(i: FactsInput): CallFacts {
     .map((m) => {
       const t = i.triage.get(m.id)
       const category: Category = t?.category ?? "fyi"
-      const related = category === "phishing" ? undefined : timed.find((e) => relatedTo(m, e))
+      // The meeting it's most clearly about (the earliest, on a tie).
+      let related: CalendarEvent | undefined
+      let best = 0
+      if (category !== "phishing") {
+        for (const e of timed) {
+          const score = relatedScore(m, e)
+          if (score > best) [related, best] = [e, score]
+        }
+      }
       return {
         id: m.id,
         from: displayName(m.from),
-        subject: m.subject,
+        subject: spoken(m.subject) || "no subject",
         category,
-        summary: t?.summary || m.subject,
+        summary: spoken(t?.summary || m.subject) || "no subject",
         relatedEvent: related ? { title: related.title, at: spokenTime(hhmm(related.start)) } : undefined,
         draftReady: Boolean(t?.hasDraft),
       }
@@ -126,16 +180,19 @@ export function buildCallFacts(i: FactsInput): CallFacts {
   const count = (c: Category) => emails.filter((e) => e.category === c).length
   const counts = { unread: emails.length, urgent: count("urgent"), needsReply: count("needs_reply"), fyi: count("fyi"), newsletter: count("newsletter"), phishing: count("phishing") }
 
-  const day = i.weather?.daily.find((d) => d.date === date) ?? i.weather?.daily[0]
+  // The forecast for the call's own day only: never yesterday's or tomorrow's.
+  const day = i.weather?.daily.find((d) => d.date === date)
   const weather = i.weather && day ? { place: i.weather.location.split(",")[0], conditions: day.conditions, minC: day.minC, maxC: day.maxC, rainChance: day.rainChance } : undefined
 
+  const hour = Number(i.callAt.slice(11, 13))
+  const partOfDay = hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening"
   const facts: CallFacts = {
     firstName: i.ownerName.split(" ")[0] || i.ownerName,
     date,
     dateSpoken: new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }),
     callAt: i.callAt,
     events,
-    allDay: i.events.filter(isAllDay).map((e) => e.title),
+    allDay: i.events.filter((e) => isAllDay(e, date)).map((e) => spoken(e.title) || "Untitled"),
     freeBlocks,
     dayEnds: events.length ? spokenTime(hhmm(timed.reduce((a, e) => (e.end > a ? e.end : a), timed[0].end))) : undefined,
     emails: emails.slice(0, 8),
@@ -143,6 +200,12 @@ export function buildCallFacts(i: FactsInput): CallFacts {
     waiting: i.waiting,
     weather,
     attention: [],
+    greeting: `Good ${partOfDay}`,
+    partOfDay,
+    earlier: allTimed.length - timed.length,
+    calendarUnavailable: i.calendarOk === false,
+    inboxUnavailable: i.inboxOk === false,
+    unreadAtLeast: Boolean(i.unreadCapped) && emails.length > 0,
   }
   facts.attention = attentionFor(facts, timed)
   return facts
@@ -170,7 +233,8 @@ export function attentionFor(f: CallFacts, timed: CalendarEvent[]): AttentionIte
   }
   const first = f.events.find((e) => e.start >= f.callAt)
   if (first && minutesBetween(f.callAt, first.start) <= 60) {
-    items.push({ rank: 3, kind: "soon", title: `${first.title} at ${first.at}`, detail: `Your first meeting, ${first.title}, starts at ${first.at}.` })
+    const which = f.earlier > 0 || f.events[0] !== first ? "next" : "first"
+    items.push({ rank: 3, kind: "soon", title: `${first.title} at ${first.at}`, detail: `Your ${which} meeting, ${first.title}, starts at ${first.at}.` })
   }
   if (f.counts.phishing) {
     items.push({ rank: 4, kind: "phishing", title: "Possible phishing", detail: f.counts.phishing === 1 ? "One email looks like phishing, so don't act on it." : `${f.counts.phishing} emails look like phishing, so don't act on them.` })

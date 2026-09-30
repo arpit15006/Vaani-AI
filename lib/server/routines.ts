@@ -18,10 +18,14 @@ const DAY = 24 * 60 * 60_000
 export const BACKGROUND_DAILY_LIMIT = Number(process.env.BACKGROUND_DAILY_LIMIT) || 100
 export const BACKGROUND_SESSION_LIMIT = 20
 
-/** Budget check for any background model call (routines, triage, meeting prep). */
+/**
+ * Budget check for any background model call (routines, triage, meeting prep).
+ * The session's own cap is checked first, so a session over it doesn't use up
+ * everyone's shared budget.
+ */
 export async function backgroundBudget(db: Db, sessionId: string) {
-  const [global, session] = await Promise.all([hitLimit(db, "bg-global", "all", BACKGROUND_DAILY_LIMIT, DAY), hitLimit(db, "bg-session", sessionId, BACKGROUND_SESSION_LIMIT, DAY)])
-  return global.ok && session.ok
+  if (!(await hitLimit(db, "bg-session", sessionId, BACKGROUND_SESSION_LIMIT, DAY)).ok) return false
+  return (await hitLimit(db, "bg-global", "all", BACKGROUND_DAILY_LIMIT, DAY)).ok
 }
 
 /**
@@ -32,6 +36,8 @@ export async function backgroundBudget(db: Db, sessionId: string) {
 export async function runRoutine(db: Db, routine: RoutineDoc, opts: { model?: LanguageModel; send?: Sender; now?: Date } = {}) {
   const session = await collections(db).sessions.findOne({ _id: routine.sessionId })
   if (!session) return { ok: false, text: "Session expired." }
+  // A routine lives as long as its session.
+  await collections(db).routines.updateOne({ _id: routine._id }, { $max: { expiresAt: session.expiresAt } })
   const at = opts.now ?? new Date()
   let text: string
   let ok = true

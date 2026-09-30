@@ -177,8 +177,13 @@ describe("per-day times and one-off dates", () => {
     expect(validPerDay({ "6": "08:30", "1": "06:00" }, "06:00")).toEqual({ "6": "08:30" })
     expect(validPerDay({ "7": "08:30" }, "06:00")).toBeNull()
     expect(validPerDay({ "1": "8:30" }, "06:00")).toBeNull()
-    expect(validOverrides({ "2026-09-24": "05:00", "2026-09-26": "05:30" }, "2026-09-25")).toEqual({ "2026-09-26": "05:30" })
-    expect(validOverrides({ tomorrow: "05:30" }, "2026-09-25")).toBeNull()
+    expect(validOverrides({ "2026-09-24": "05:00", "2026-09-26": "05:30" }, "2026-09-25T10:00")).toEqual({ "2026-09-26": "05:30" })
+    expect(validOverrides({ tomorrow: "05:30" }, "2026-09-25T10:00")).toBeNull()
+    expect(validOverrides({ "2026-02-30": "05:30" }, "2026-01-25T10:00")).toBeNull()
+    // Today, but already gone: it would silently replace today's later call.
+    expect(validOverrides({ "2026-09-25": "07:00", "2026-09-25x": "x" }, "2026-09-25T10:00")).toBeNull()
+    expect(validOverrides({ "2026-09-25": "07:00" }, "2026-09-25T10:00")).toEqual({})
+    expect(validOverrides({ "2026-09-25": "11:00" }, "2026-09-25T10:00")).toEqual({ "2026-09-25": "11:00" })
   })
 })
 
@@ -197,5 +202,70 @@ describe("quick and detailed versions", () => {
     // Everything the quick and detailed versions add passes the same checker as the script.
     const withMore = sections.map((s) => ({ ...s, text: [s.text, s.more].filter(Boolean).join(" ") }))
     expect(checkScript(withMore, f).filter((p) => !/words in total|too long/.test(p))).toEqual([])
+  })
+})
+
+describe("facts from messy real data", () => {
+  const base = (over: Partial<FactsInput>) => buildCallFacts({ ownerName: "Arpit Patel", callAt: "2026-09-25T06:00", events: [], unread: [], triage: new Map(), waiting: 0, ...over })
+  const ev = (id: string, title: string, start: string, end: string, extra: Partial<CalendarEvent> = {}): CalendarEvent => ({ id, title, start, end, ...extra })
+  const mail = (id: string, from: string, subject: string) => ({ id, from, to: "me@x.com", subject, body: "", receivedAt: "2026-09-25T05:00", unread: true })
+
+  it("never calls the day clear when the calendar or inbox couldn't be read", () => {
+    const f = base({ calendarOk: false, inboxOk: false })
+    const script = templateScript(f)
+    const text = script.map((s) => s.text).join(" ")
+    expect(text).toMatch(/couldn't reach your calendar/)
+    expect(text).toMatch(/couldn't reach your inbox/)
+    expect(text).not.toMatch(/clear/)
+    const saysClear = script.map((s) => (s.id === "today" ? { ...s, text: "Your calendar is clear today." } : s))
+    expect(checkScript(saysClear, f)).toContain("The calendar couldn't be read: say so, don't call the day clear.")
+  })
+
+  it("says meeting links as the service, and never reads a URL", () => {
+    const f = base({ events: [ev("a", "Standup", "2026-09-25T10:00", "2026-09-25T10:15", { location: "https://zoom.us/j/881234" }), ev("b", "1:1", "2026-09-25T11:00", "2026-09-25T11:30", { location: "https://example.com/room" })] })
+    expect(f.events.map((e) => e.location)).toEqual(["Zoom", undefined])
+    expect(templateScript(f).map((s) => s.text).join(" ")).not.toMatch(/https?:|\.com/)
+  })
+
+  it("treats events spanning days as all-day, not as today's meetings", () => {
+    const f = base({ events: [ev("d", "Deploy", "2026-09-24T23:00", "2026-09-25T01:00"), ev("c", "Conference", "2026-09-24T09:00", "2026-09-26T17:00"), ev("s", "Standup", "2026-09-25T10:00", "2026-09-25T10:15")] })
+    expect(f.events.map((e) => e.title)).toEqual(["Standup"])
+    expect(f.allDay).toEqual(["Deploy", "Conference"])
+    expect(f.attention.some((a) => a.kind === "clash")).toBe(false)
+  })
+
+  it("doesn't tie every email from a non-Latin or generic sender to a meeting", () => {
+    const f = base({
+      events: [ev("r", "Review the budget", "2026-09-25T10:00", "2026-09-25T11:00", { attendees: ["sriram@co.com"] })],
+      unread: [mail("1", "प्रिया <priya@co.com>", "Hello"), mail("2", "The Hindu <news@thehindu.com>", "Morning digest"), mail("3", "Ram <ram@co.com>", "Lunch?")],
+    })
+    expect(f.emails.every((m) => !m.relatedEvent)).toBe(true)
+  })
+
+  it("says 'at least' when there's more unread mail than was fetched", () => {
+    const unread = Array.from({ length: 10 }, (_, i) => mail(`m${i}`, `Person ${i} <p${i}@x.com>`, `Subject ${i}`))
+    const f = base({ unread, unreadCapped: true })
+    expect(templateScript(f).find((s) => s.id === "inbox")!.text).toMatch(/^You have at least 10 unread emails/)
+  })
+
+  it("says 'and 2 more', and accepts below-zero temperatures", () => {
+    const events = Array.from({ length: 8 }, (_, i) => ev(`e${i}`, `Meeting ${i}`, `2026-09-25T${String(8 + i).padStart(2, "0")}:00`, `2026-09-25T${String(8 + i).padStart(2, "0")}:30`))
+    const f = base({ events, weather: { location: "Oslo, Norway", current: { temperatureC: -3, feelsLikeC: -6, humidity: 70, windKmh: 10, conditions: "snow" }, daily: [{ date: "2026-09-25", minC: -3, maxC: 2, rainChance: 10, conditions: "snow" }] } })
+    const script = templateScript(f)
+    expect(script.find((s) => s.id === "today")!.text).toMatch(/And 2 more after that/)
+    const withWeather = script.map((s) => (s.id === "weather" ? { ...s, text: "In Oslo, snow today, -3 to 2 degrees Celsius." } : s))
+    expect(checkScript(withWeather, f).filter((p) => !/words in total/.test(p))).toEqual([])
+  })
+
+  it("uses no forecast rather than another day's", () => {
+    const f = base({ weather: { location: "Pune", current: { temperatureC: 24, feelsLikeC: 24, humidity: 60, windKmh: 5, conditions: "clear" }, daily: [{ date: "2026-09-24", minC: 20, maxC: 30, rainChance: 0, conditions: "clear" }] } })
+    expect(f.weather).toBeUndefined()
+  })
+
+  it("calls it the next meeting once some are over", () => {
+    const f = base({ callAt: "2026-09-25T12:00", events: [ev("a", "Standup", "2026-09-25T10:00", "2026-09-25T10:15"), ev("b", "Lunch with Kabir", "2026-09-25T12:30", "2026-09-25T13:30")] })
+    expect(f.earlier).toBe(1)
+    expect(f.attention.find((a) => a.kind === "soon")!.detail).toBe("Your next meeting, Lunch with Kabir, starts at 12:30 PM.")
+    expect(templateScript(f).find((s) => s.id === "today")!.text).toMatch(/^You have one more meeting today/)
   })
 })

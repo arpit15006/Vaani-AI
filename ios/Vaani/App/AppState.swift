@@ -1,3 +1,4 @@
+import ActivityKit
 import AVFoundation
 import BackgroundTasks
 import Foundation
@@ -34,6 +35,12 @@ final class AppState {
     let scheduler = AlarmScheduler()
     /// Screenshots and previews: sample data, no network.
     let demo = ProcessInfo.processInfo.arguments.contains("-demo")
+    /// Changed on this iPhone but not yet on the server (it was offline): the next refresh sends it first.
+    private var pendingSync = UserDefaults.standard.bool(forKey: "vaani.pendingSync") {
+        didSet { UserDefaults.standard.set(pendingSync, forKey: "vaani.pendingSync") }
+    }
+    /// Bumped by every edit: a refresh that started before one doesn't overwrite it.
+    private var edits = 0
 
     var isPaired: Bool { token != nil }
     /// Paired with a session that has no Google account: calls read the sample workspace.
@@ -43,7 +50,21 @@ final class AppState {
 
     init() {
         CallManager.shared.api = { [weak self] in self?.isPaired == true && self?.demo == false ? self?.api : nil }
+        CallManager.shared.onCanRingAsCall = { [weak self] in
+            guard let self, self.settings.ringStyle == "call" else { return }
+            Task { await self.reapply() }
+        }
         CallManager.shared.start()
+        if !demo {
+            CallActivityController.endStale()
+            // Travelling: the server and the alarms follow the new time zone.
+            NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    Task { await self.timeZoneChanged() }
+                }
+            }
+        }
         if demo {
             token = "demo"
             ownerName = "Arpit Patel"
@@ -69,13 +90,25 @@ final class AppState {
         await CallManager.shared.uploadToken()
     }
 
+    /// Unpairs: revokes this phone's key on the server, and forgets everything here
+    /// (alarms, call-backs, the backup, and the saved calls).
     func unpair() {
+        // Best effort: the token is gone from the phone either way.
+        if isPaired, !demo {
+            let api = self.api
+            Task { await api.revokeSelf() }
+        }
         Keychain.delete("token")
         token = nil
+        CallManager.shared.hangUp()
         scheduler.cancelAll()
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.prefetchTask)
         settings = .default
         plan = nil
+        pendingSync = false
+        edits += 1
         Self.cachedSettings = nil
+        BriefingStore.shared.deleteAll()
         Self.publishWidget()
     }
 
@@ -103,7 +136,19 @@ final class AppState {
     func refresh() async {
         guard isPaired, !demo else { return }
         do {
+            // An edit made offline goes up first, so the server's older copy doesn't undo it.
+            if pendingSync {
+                let edit = edits
+                let saved = try await api.save(settings)
+                if edit == edits {
+                    pendingSync = false
+                    settings.next = saved.next
+                }
+            }
+            let edit = edits
             let remote = try await api.settings()
+            // Changed on the phone meanwhile: that edit is being saved and wins.
+            guard edit == edits, isPaired else { return }
             // Connecting Google on the web switches this same session to real data.
             if let m = remote.mode, m != mode {
                 mode = m
@@ -132,17 +177,48 @@ final class AppState {
         }
     }
 
-    /// In Call mode the server rings (VoIP push); the daily alarm is only for Alarm mode.
+    /// In Call mode the server rings (VoIP push); the daily alarm is only for Alarm mode, or for
+    /// a phone that can't be rung as a call yet (no VoIP token), which would otherwise never ring.
     private func alarmPart(_ s: CallSettings) -> CallSettings {
         var a = s
-        if s.ringStyle == "call" { a.enabled = false }
+        if s.ringStyle == "call", CallManager.shared.canRingAsCall { a.enabled = false }
         return a
+    }
+
+    /// Schedules the alarms for the current settings again (never asks for permission).
+    private func reapply() async {
+        guard isPaired, !demo, scheduler.authorization == .authorized else { return }
+        try? await scheduler.apply(alarmPart(settings))
+    }
+
+    /// The week-ahead plan runs out: made again once a day, when the app opens or wakes in the background.
+    func replanIfStale() async {
+        guard isPaired, !demo, settings.enabled, AlarmScheduler.plannedOn != CallSettings.dayKey(.now) else { return }
+        await reapply()
+    }
+
+    /// A new time zone: the server prepares calls for it, and the one-off alarms move with it.
+    private func timeZoneChanged() async {
+        NSTimeZone.resetSystemTimeZone()
+        guard isPaired, !demo, settings.timeZone != TimeZone.current.identifier else { return }
+        var s = settings
+        s.timeZone = TimeZone.current.identifier
+        if scheduler.authorization == .authorized || !alarmPart(s).enabled {
+            await update(s)
+        } else {
+            // No alarms to move, and no permission prompt out of the blue: just tell the server.
+            settings = s
+            edits += 1
+            Self.cachedSettings = s
+            pendingSync = true
+            await refresh()
+        }
     }
 
     /// A new sound or message: reschedule the alarm and refresh the call's ringtone.
     func ringPreferencesChanged() async {
         CallManager.shared.refreshRingtone()
-        if settings.enabled, scheduler.authorization == .authorized { try? await scheduler.apply(alarmPart(settings)) }
+        if settings.enabled { await reapply() }
     }
 
     /// Schedules the alarm first (the part that must work offline), then tells the server.
@@ -153,6 +229,10 @@ final class AppState {
         }
         let old = settings
         settings = new
+        edits += 1
+        let edit = edits
+        // Screenshots and previews: nothing is scheduled or kept.
+        guard !demo else { return }
         // A system call uses the phone's call audio, which needs the microphone permission (Vaani doesn't record).
         if new.ringStyle == "call", new.enabled, AVAudioApplication.shared.recordPermission == .undetermined {
             _ = await AVAudioApplication.requestRecordPermission()
@@ -160,21 +240,32 @@ final class AppState {
         do {
             try await scheduler.apply(alarmPart(new))
         } catch {
-            settings = CallSettings(enabled: false, time: new.time, days: new.days, timeZone: new.timeZone, next: nil, ring: new.ring)
+            // Everything else stays as chosen (the per-day times, the one-offs); it's just off.
+            if edit == edits {
+                var off = new
+                off.enabled = false
+                off.next = nil
+                settings = off
+            }
             syncMessage = error.localizedDescription
             return
         }
+        // A newer edit (or unpairing) came in meanwhile: it's the one to keep and send.
+        guard edit == edits else { return }
         Self.cachedSettings = new
-        guard !demo else { return }
         do {
             let saved = try await api.save(new)
+            guard edit == edits else { return }
+            pendingSync = false
             settings.next = saved.next
             syncMessage = nil
             plan = try? await api.plan()
         } catch VaaniAPI.Failure.notPaired {
             unpair()
         } catch {
+            guard edit == edits else { return }
             // The alarm still rings; the server catches up on the next refresh.
+            pendingSync = true
             syncMessage = "Saved on this iPhone. Vaani will sync it when you're back online."
             if old.enabled && !new.enabled { syncMessage = nil }
         }
@@ -182,6 +273,7 @@ final class AppState {
 
     /// The permission card's button: ask the first time, then schedule what's already set.
     func allowRinging() async {
+        guard !demo else { return }
         if await scheduler.requestAuthorization() {
             try? await scheduler.apply(alarmPart(settings))
             syncMessage = nil
@@ -201,6 +293,7 @@ final class AppState {
 
     /// Alarm mode rings on the phone in a few seconds; Call mode asks the server to ring it through Apple.
     func testCall() async throws -> String {
+        guard !demo else { return "Test calls ring on a paired iPhone." }
         if settings.ringStyle == "call" {
             await CallManager.shared.uploadToken()
             try await api.ringTest()
@@ -223,7 +316,11 @@ final class AppState {
 
     /// "Call me at 5:30 tomorrow instead": a one-off time for that date only.
     func acceptEarlier(_ plan: CallPlan) async {
-        guard let suggest = plan.suggest else { return }
+        // Still worth it? Left open, the card can outlive its time, and a past time would drop that day's call.
+        guard suggestion(at: .now) == plan, let suggest = plan.suggest else {
+            if self.plan == plan { self.plan = nil }
+            return
+        }
         var s = settings
         var once = s.overrides ?? [:]
         once[String(plan.callAt.prefix(10))] = suggest
@@ -237,8 +334,16 @@ final class AppState {
         self.plan = nil
     }
 
-    var suggestion: CallPlan? {
-        guard let plan, plan.suggest != nil, UserDefaults.standard.string(forKey: "vaani.dismissedSuggestion") != plan.callAt else { return nil }
+    /// The smart-wake suggestion, while it still makes sense: not dismissed, and the
+    /// earlier time still at least 15 minutes away (so the briefing can be prepared).
+    var suggestion: CallPlan? { suggestion(at: .now) }
+
+    func suggestion(at now: Date) -> CallPlan? {
+        guard let plan, let suggest = plan.suggest, UserDefaults.standard.string(forKey: "vaani.dismissedSuggestion") != plan.callAt else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm"
+        guard let at = f.date(from: "\(plan.callAt.prefix(10))T\(suggest)"), at > now.addingTimeInterval(15 * 60) else { return nil }
         return plan
     }
 
@@ -279,7 +384,11 @@ final class AppState {
         var snapshot = WidgetSnapshot()
         snapshot.paired = Keychain.read("token") != nil
         snapshot.enabled = s.enabled && snapshot.paired
-        snapshot.nextCall = s.enabled ? s.nextRing() : nil
+        // The next few calls, so the widget moves on to the next one by itself after each rings.
+        var rings: [Date] = []
+        while s.enabled, rings.count < 8, let next = s.nextRing(after: rings.last ?? .now) { rings.append(next) }
+        snapshot.nextCall = rings.first
+        snapshot.upcoming = rings
         snapshot.ringStyle = s.ringStyle
         let today = CallSettings.dayKey(.now)
         if let b = BriefingStore.shared.calls.first(where: { $0.briefing.date == today && $0.id != "test" })?.briefing {

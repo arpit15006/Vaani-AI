@@ -28,6 +28,13 @@ export interface CallTiming {
 
 export const isTime = (s: unknown): s is string => typeof s === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(s)
 
+/** A real calendar date "YYYY-MM-DD" (not 2026-02-30 or 2026-13-45). */
+export function isDate(s: unknown): s is string {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false
+  const d = new Date(`${s}T12:00:00Z`)
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s
+}
+
 export function validDays(v: unknown): number[] | null {
   if (!Array.isArray(v) || v.length === 0 || v.length > 7) return null
   const days = [...new Set(v)]
@@ -60,35 +67,48 @@ export function validPerDay(v: unknown, time: string): Record<string, string> | 
   return out
 }
 
-/** One-off dates, cleaned: at most 14, none in the past. */
-export function validOverrides(v: unknown, today: string): Record<string, string> | null {
+/**
+ * One-off dates, cleaned: at most 14, real dates, none in the past. A time
+ * for today that has already gone is dropped (it would replace today's call).
+ * `local` is the user's "YYYY-MM-DDTHH:mm" now.
+ */
+export function validOverrides(v: unknown, local: string): Record<string, string> | null {
+  const today = local.slice(0, 10)
   if (v === null || v === undefined) return {}
   if (typeof v !== "object" || Array.isArray(v)) return null
   const entries = Object.entries(v)
   if (entries.length > 14) return null
   const out: Record<string, string> = {}
   for (const [date, t] of entries) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !isTime(t)) return null
-    if (date >= today) out[date] = t
+    if (!isDate(date) || !isTime(t)) return null
+    if (date > today || (date === today && `${date}T${t}` > local)) out[date] = t
   }
   return out
 }
 
 /**
- * The call this moment belongs to, if any, and how many minutes away it is
- * (negative once it has passed). Looks at yesterday, today and tomorrow, so a
- * 00:05 call is prepared at 23:50 the evening before.
+ * Every call this moment belongs to (being prepared, ringing, or just over),
+ * with how many minutes away each is (negative once passed). Looks at
+ * yesterday, today and tomorrow, so a 00:05 call is prepared at 23:50 the
+ * evening before, and a 23:50 call doesn't hide a 00:05 one the next day.
  */
-export function callNear(t: CallTiming, local: string): { date: string; callAt: string; minutesToCall: number } | null {
+export function callsNear(t: CallTiming, local: string): { date: string; callAt: string; minutesToCall: number }[] {
   const today = local.slice(0, 10)
+  const out: { date: string; callAt: string; minutesToCall: number }[] = []
   for (const date of [shiftDate(today, -1), today, shiftDate(today, 1)]) {
     const time = timeOn(t, date)
     if (!time) continue
     const callAt = `${date}T${time}`
     const minutesToCall = minutesBetween(local, callAt)
-    if (minutesToCall <= PREP_LEAD_MIN && minutesToCall > -CALL_OVER_MIN) return { date, callAt, minutesToCall }
+    if (minutesToCall <= PREP_LEAD_MIN && minutesToCall > -CALL_OVER_MIN) out.push({ date, callAt, minutesToCall })
   }
-  return null
+  return out
+}
+
+/** The call this moment belongs to: the one still ahead or ringing, else the one just over. */
+export function callNear(t: CallTiming, local: string): { date: string; callAt: string; minutesToCall: number } | null {
+  const calls = callsNear(t, local)
+  return calls.find((c) => c.minutesToCall > -RING_WINDOW_MIN) ?? calls[0] ?? null
 }
 
 /** The next time it will ring, at or after `local` (within a week), for the UI. */

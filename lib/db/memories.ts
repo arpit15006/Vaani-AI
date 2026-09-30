@@ -44,14 +44,23 @@ export async function deleteMemory(db: Db, owner: string, id: string): Promise<b
   return (await collections(db).memories.deleteOne({ _id: id, owner })).deletedCount === 1
 }
 
-/** One line per memory for the [Context] note, capped so it can't crowd the token budget. */
+/**
+ * One line per memory for the [Context] note, capped so it can't crowd the
+ * token budget. Newest first, so what the user just said is never the part
+ * cut off; the note says how many didn't fit.
+ */
 export function memoryNote(memories: MemoryDoc[], maxChars = 1500): string {
   if (memories.length === 0) return ""
+  const newest = [...memories].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
   let note = "Memories:"
-  for (const m of memories) {
+  let shown = 0
+  for (const m of newest) {
     const line = ` [${m._id}] ${m.text};`
-    if (note.length + line.length > maxChars) break
+    // Room is kept for the "(N more not shown)" ending.
+    if (note.length + line.length > maxChars - 25) break
     note += line
+    shown++
   }
-  return note
+  const hidden = newest.length - shown
+  return hidden ? `${note} (${hidden} more not shown)` : note
 }

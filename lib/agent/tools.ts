@@ -2,8 +2,8 @@ import { asSchema, tool, type Tool } from "ai"
 import { z } from "zod"
 import { getWeather, summarizeWeather } from "@/lib/weather"
 import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
-import { findFreeSlots } from "@/lib/scheduling"
-import type { CalendarEvent, Email, Workspace } from "@/lib/workspace/types"
+import { findFreeSlots, startsInPast } from "@/lib/scheduling"
+import { WorkspaceError, type CalendarEvent, type Email, type Workspace } from "@/lib/workspace/types"
 import { webSearch, type SearchOptions, type SearchResponse } from "@/lib/search"
 import { compactEmailBody } from "./budget"
 import { gatherPrep } from "./prep"
@@ -42,7 +42,12 @@ export interface ToolDeps {
   }
 }
 
-const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("YYYY-MM-DD")
+const date = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  // The regex lets "2026-02-30" through; a real date survives a round trip.
+  .refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d, "Not a real date")
+  .describe("YYYY-MM-DD")
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).describe("24h HH:mm")
 
 // Inputs of the four change tools, shared with propose_changes so a batch
@@ -124,8 +129,14 @@ export function createTools(workspace: Workspace, deps: ToolDeps = {}) {
       // Runs only after the user approves the whole batch (see run.ts). Each change goes
       // through the same tool code as a single call, so each gets its own undo entry.
       execute: async ({ changes }, options) => {
-        const results = []
+        const results: { tool: string; ok: boolean; result?: unknown; error?: string }[] = []
         for (const change of changes) {
+          // An email usually tells someone about the calendar changes before it; don't send it if one failed.
+          const calendarFailed = results.some((r) => !r.ok && r.tool !== "send_email")
+          if (change.tool === "send_email" && calendarFailed) {
+            results.push({ tool: change.tool, ok: false, error: "Not sent, because an earlier calendar change in this batch failed" })
+            continue
+          }
           const valid = await validateChange(base as unknown as Record<string, Tool>, change)
           if (!valid.success) {
             results.push({ tool: change.tool, ok: false, error: valid.error })
@@ -147,6 +158,12 @@ export function createTools(workspace: Workspace, deps: ToolDeps = {}) {
 function baseTools(workspace: Workspace, deps: ToolDeps) {
   const search = deps.search ?? ((query: string, opts: SearchOptions) => webSearch(query, opts))
   const weather = deps.weather ?? getWeather
+  // An approval can come long after the card was shown: never put an event into the past.
+  const assertFuture = (start: string) => {
+    if (!deps.timeZone) return
+    const now = nowLocal(deps.timeZone, deps.now?.() ?? new Date())
+    if (startsInPast(start, now)) throw new WorkspaceError(`That time (${start.replace("T", " ")}) has already passed; it's now ${now.replace("T", " ")}. Ask the user for a new time.`)
+  }
   return {
     make_plan: tool({
       description: "Show the user a short plan before a request that needs 2+ actions. Order: look-ups first, changes last. Then do every look-up and propose all the changes together in one step.",
@@ -198,6 +215,7 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
       inputSchema: createEventInput,
       execute: async ({ title, date, startTime, durationMinutes, location, attendees }) => {
         const start = `${date}T${startTime}`
+        assertFuture(start)
         const created = await workspace.createEvent({ title, start, end: addMinutes(start, durationMinutes), location, attendees })
         return { created, actionId: await deps.recordAction?.({ tool: "create_event", after: created }) }
       },
@@ -210,6 +228,7 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
         const existing = await workspace.getEvent(eventId)
         const duration = newDurationMinutes ?? minutesBetween(existing.start, existing.end)
         const start = `${newDate ?? existing.start.slice(0, 10)}T${newStartTime ?? existing.start.slice(11)}`
+        if (newDate || newStartTime) assertFuture(start)
         const updated = await workspace.updateEvent(eventId, {
           ...(newTitle && { title: newTitle }),
           ...(newLocation && { location: newLocation }),
@@ -257,10 +276,15 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
           ? await deps.people.find(name)
           : findPeople(buildDirectory({ contacts: await workspace.listContacts(), ownerEmail: workspace.owner().email }), name)
         if (matches.length === 0) return { matches: [], note: `No one called "${name}" in contacts, sent mail or memories. Ask the user for the address.` }
+        // Two people (or two addresses) that fit about as well: a guess could email the wrong one.
+        const ambiguous = matches.length > 1 && matches[0].score - matches[1].score <= 0.05 && matches[0].email !== matches[1].email
         // Names come from other people's address books; keep them short.
         return {
-          matches: matches.map((m) => ({ name: m.name.slice(0, 80), email: m.email, via: m.via })),
-          next: "Use the top match's address in send_email (or create_event) now, unless several fit equally; the approval card shows the user the name and address to confirm.",
+          matches: matches.map((m) => ({ name: m.name.slice(0, 80), email: m.email, via: m.via, score: m.score })),
+          ...(ambiguous && { ambiguous: true }),
+          next: ambiguous
+            ? "Several matches fit about equally. Ask the user which one they mean (say each name and address) before using any."
+            : "Use the top match's address in send_email (or create_event) now; the approval card shows the user the name and address to confirm.",
         }
       },
     }),

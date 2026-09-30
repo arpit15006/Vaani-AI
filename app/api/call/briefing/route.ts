@@ -1,5 +1,5 @@
 import { hitLimit } from "@/lib/db/rate-limit"
-import { briefingForCaller } from "@/lib/server/calls"
+import { briefingForCaller, CallError } from "@/lib/server/calls"
 import { requireCaller } from "@/lib/server/caller"
 import { jsonError, safeTimeZone } from "@/lib/server/http"
 
@@ -23,6 +23,7 @@ export async function GET(req: Request) {
     })
     return Response.json(briefing, { headers: { "Cache-Control": "no-store" } })
   } catch (err) {
+    if (err instanceof CallError) return jsonError(err.status, err.message)
     console.error("[vaani] briefing failed:", err instanceof Error ? err.message : err)
     return jsonError(503, "Your briefing couldn't be prepared right now. Try again in a moment.")
   }

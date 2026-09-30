@@ -8,6 +8,7 @@ import { getWeather, summarizeWeather } from "@/lib/weather"
 import { buildWorkspace } from "./workspace"
 
 const DEMO_CITY = "Bengaluru"
+const UNREAD_SHOWN = 5
 
 /**
  * Today's briefing for a session: calendar, weather and inbox, read in
@@ -21,7 +22,8 @@ export async function briefingFor(db: Db, session: SessionDoc, opts: { timeZone:
 
   const [events, unread, weather, waiting] = await Promise.allSettled([
     ws.listEvents({ from: `${day}T00:00`, to: `${day}T23:59` }),
-    ws.listEmails({ unreadOnly: true, limit: 5 }),
+    // One more than is shown, to know whether the count is exact.
+    ws.listEmails({ unreadOnly: true, limit: UNREAD_SHOWN + 1 }),
     city ? cached(db, cacheKey("weather", { city, days: 1 }), 30 * 60_000, () => getWeather(city, 1)) : Promise.reject(new Error("no city")),
     collections(db).proposals.countDocuments({ sessionId: session._id, status: "pending" }),
   ])
@@ -30,7 +32,8 @@ export async function briefingFor(db: Db, session: SessionDoc, opts: { timeZone:
     name: ws.owner().name,
     now,
     events: events.status === "fulfilled" ? events.value : [],
-    unread: unread.status === "fulfilled" ? unread.value : [],
+    unread: unread.status === "fulfilled" ? unread.value.slice(0, UNREAD_SHOWN) : [],
+    moreUnread: unread.status === "fulfilled" && unread.value.length > UNREAD_SHOWN,
     weather: weather.status === "fulfilled" ? summarizeWeather(weather.value) : null,
     lang: opts.lang,
     waiting: waiting.status === "fulfilled" ? waiting.value : 0,

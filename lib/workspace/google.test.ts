@@ -41,6 +41,27 @@ describe("GoogleWorkspace calendar", () => {
     expect(q.get("q")).toBe("standup")
   })
 
+  it("follows pages past the first 50 events, and leaves out invitations the user declined", async () => {
+    const event = (id: string, attendees?: object[]) => ({ id, summary: id, start: { dateTime: "2026-09-27T04:30:00Z" }, end: { dateTime: "2026-09-27T04:45:00Z" }, ...(attendees && { attendees }) })
+    const { f, calls } = fakeGoogle({
+      "GET /calendar/v3/calendars/primary/events": (_init, url) =>
+        url.searchParams.get("pageToken") === "p2"
+          ? { items: [event("last"), event("declined", [{ email: "arpit@gmail.example", self: true, responseStatus: "declined" }])] }
+          : { items: Array.from({ length: 50 }, (_, i) => event(`e${i}`, [{ email: "arpit@gmail.example", self: true, responseStatus: "accepted" }, { email: "x@y.example", responseStatus: "declined" }])), nextPageToken: "p2" },
+    })
+    const events = await ws(f).listEvents({ from: "2026-09-27T00:00", to: "2026-09-27T23:59" })
+    expect(calls).toHaveLength(2)
+    expect(events).toHaveLength(51)
+    expect(events.at(-1)?.id).toBe("last")
+    expect(events.some((e) => e.id === "declined")).toBe(false) // someone else declining doesn't hide it
+  })
+
+  it("stops paging after a few pages", async () => {
+    const { f, calls } = fakeGoogle({ "GET /calendar/v3/calendars/primary/events": () => ({ items: [], nextPageToken: "more" }) })
+    await ws(f).listEvents({ from: "2026-09-27T00:00", to: "2026-09-27T23:59" })
+    expect(calls.length).toBe(5)
+  })
+
   it("creates events in the user's timezone without emailing attendees", async () => {
     const { f, calls } = fakeGoogle({
       "POST /calendar/v3/calendars/primary/events": () => ({

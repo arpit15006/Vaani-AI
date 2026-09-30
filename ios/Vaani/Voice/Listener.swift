@@ -7,6 +7,14 @@ import Speech
 @MainActor
 @Observable
 final class Listener {
+    enum Outcome: Equatable {
+        case heard(String)
+        /// Nothing said in time, or listening was cut short (a tap).
+        case silence
+        /// No microphone or recognizer right now: the question needs its buttons.
+        case unavailable
+    }
+
     /// What's been heard so far, live.
     private(set) var transcript = ""
     /// Microphone level, 0...1, for the listening ring.
@@ -16,7 +24,8 @@ final class Listener {
     private var engine: AVAudioEngine?
     private var task: SFSpeechRecognitionTask?
     private var feed: SpeechFeed?
-    private var cancelled = false
+    /// Bumped by every listen and every cancel: a listen carries on only while it's the latest.
+    private var generation = 0
 
     static var isAuthorized: Bool {
         SFSpeechRecognizer.authorizationStatus() == .authorized && AVAudioApplication.shared.recordPermission == .granted
@@ -35,14 +44,17 @@ final class Listener {
         return mic && speech
     }
 
-    /// The words said, or nil if nothing was said within `timeout` (or listening isn't possible).
+    /// The words said, silence if nothing was said within `timeout`, or unavailable when listening isn't possible.
     /// Ends 1.2 seconds after the speaker stops, or after `maxLength`.
-    func listen(timeout: Double = 6, maxLength: Double = 14, hints: [String] = []) async -> String? {
-        guard Self.isAuthorized else { return nil }
+    func listen(timeout: Double = 6, maxLength: Double = 14, hints: [String] = []) async -> Outcome {
+        generation += 1
+        let mine = generation
+        guard Self.isAuthorized else { return .unavailable }
         // A previous answer that was cut short (a tap) finishes tidying up first.
-        while isListening { try? await Task.sleep(for: .milliseconds(40)) }
+        await idle()
+        guard mine == generation else { return .silence }
         let locale = Locale.current.language.languageCode == .english ? Locale.current : Locale(identifier: "en-US")
-        guard let recognizer = SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US")), recognizer.isAvailable else { return nil }
+        guard let recognizer = SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US")), recognizer.isAvailable else { return .unavailable }
 
         let feed = SpeechFeed()
         feed.request.shouldReportPartialResults = true
@@ -53,24 +65,23 @@ final class Listener {
         let engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else { return nil }
+        guard format.sampleRate > 0, format.channelCount > 0 else { return .unavailable }
         input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.tap(feed))
         engine.prepare()
         do { try engine.start() } catch {
             input.removeTap(onBus: 0)
-            return nil
+            return .unavailable
         }
         self.engine = engine
         self.feed = feed
         task = recognizer.recognitionTask(with: feed.request, resultHandler: Self.handler(feed))
         transcript = ""
         level = 0
-        cancelled = false
         isListening = true
         defer { finish() }
 
         let began = Date()
-        while !cancelled {
+        while mine == generation {
             try? await Task.sleep(for: .milliseconds(80))
             let now = feed.snapshot()
             transcript = now.text
@@ -84,12 +95,17 @@ final class Listener {
             }
         }
         let heard = feed.snapshot().text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return cancelled || heard.isEmpty ? nil : heard
+        return mine != generation || heard.isEmpty ? .silence : .heard(heard)
     }
 
-    /// Stops listening now (a button was tapped instead).
+    /// Stops listening now (a button was tapped instead, or the call ended).
     func cancel() {
-        cancelled = true
+        generation += 1
+    }
+
+    /// Returns once the microphone is off.
+    func idle() async {
+        while isListening { try? await Task.sleep(for: .milliseconds(40)) }
     }
 
     private func finish() {

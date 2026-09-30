@@ -5,6 +5,11 @@ import { CLIENT_OPTIONS, collections, ensureIndexes } from "@/lib/db/mongo"
 import { createSession, touchSession } from "@/lib/db/sessions"
 import type { SessionDoc } from "@/lib/db/schema"
 import { approveProposal, propose, ProposalError, rejectProposal } from "./proposals"
+import { createProposal } from "@/lib/db/proposals"
+import { proposingTools } from "@/lib/agent/proposals"
+import { createTools } from "@/lib/agent/tools"
+import { DemoWorkspace } from "@/lib/workspace/demo"
+import { addMinutes, nowLocal } from "@/lib/time"
 
 let server: MongoMemoryServer
 let client: MongoClient
@@ -26,12 +31,14 @@ beforeEach(async () => {
 const NOW = new Date() // the sandbox is seeded relative to now
 const fresh = async (id: string) => (await touchSession(db, id)) as SessionDoc
 const day = (s: SessionDoc) => s.workspace.events[0].start.slice(0, 10)
+// Proposals for today could already be in the past, depending on when the tests run.
+const tomorrow = (s: SessionDoc) => s.workspace.events.find((e) => e.id === "evt_mentor")!.start.slice(0, 10)
 
 describe("proposals", () => {
   it("does nothing until approved, then runs once through the normal tool (with undo)", async () => {
     const s = await createSession(db, "Asia/Kolkata", NOW)
-    const p = await propose(db, s, { source: "mcp", sourceLabel: "Cursor (MCP)", tool: "create_event", input: { title: "Deep work", date: day(s), startTime: "06:00", durationMinutes: 45 } })
-    expect(p.summary).toBe(`Create "Deep work" on ${day(s)} at 06:00 (45 min)`)
+    const p = await propose(db, s, { source: "mcp", sourceLabel: "Cursor (MCP)", tool: "create_event", input: { title: "Deep work", date: tomorrow(s), startTime: "06:00", durationMinutes: 45 } })
+    expect(p.summary).toBe(`Create "Deep work" on ${tomorrow(s)} at 06:00 (45 min)`)
     expect((await fresh(s._id)).workspace.events.some((e) => e.title === "Deep work")).toBe(false)
 
     const [a, b] = await Promise.all([approveProposal(db, await fresh(s._id), p._id), approveProposal(db, await fresh(s._id), p._id)])
@@ -60,7 +67,7 @@ describe("proposals", () => {
     const s = await createSession(db, "Asia/Kolkata", NOW)
     const ev = s.workspace.events[0]
     const p = await propose(db, s, { source: "mcp", sourceLabel: "x", tool: "delete_event", input: { eventId: ev.id } })
-    expect(p.summary).toBe(`Delete "${ev.title}"`)
+    expect(p.summary).toBe(`Delete "${ev.title}" (${ev.start.replace("T", " ")})`)
     expect((await rejectProposal(db, s, p._id)).status).toBe("rejected")
     expect((await approveProposal(db, s, p._id)).status).toBe("rejected")
     expect((await fresh(s._id)).workspace.events.some((e) => e.id === ev.id)).toBe(true)
@@ -91,5 +98,70 @@ describe("proposal warnings", () => {
     expect(known.warning).toBeUndefined()
     const unknown = await propose(db, s, { source: "mcp", sourceLabel: "x", tool: "send_email", input: { to: "someone@elsewhere.test", subject: "Hi", body: "Hi" } })
     expect(unknown.warning).toContain("doesn't appear in your inbox")
+  })
+})
+
+describe("proposals approved later", () => {
+  const TZ = "Asia/Kolkata"
+  const yesterday = () => addMinutes(nowLocal(TZ), -24 * 60).slice(0, 10)
+
+  it("warns when the time has already passed, and approving it then fails", async () => {
+    const s = await createSession(db, TZ, NOW)
+    const p = await propose(db, s, { source: "routine", sourceLabel: "Routine", tool: "create_event", input: { title: "Late", date: yesterday(), startTime: "09:00" } })
+    expect(p.warning).toContain("That time has already passed")
+    await expect(approveProposal(db, await fresh(s._id), p._id)).rejects.toThrow("That time has already passed")
+    expect((await collections(db).proposals.findOne({ _id: p._id }))?.status).toBe("failed")
+    expect((await fresh(s._id)).workspace.events.some((e) => e.title === "Late")).toBe(false)
+  })
+
+  it("a clash that appeared after the card was shown sends it back for another look", async () => {
+    const s = await createSession(db, TZ, NOW)
+    const p = await propose(db, s, { source: "routine", sourceLabel: "Routine", tool: "create_event", input: { title: "Planning", date: tomorrow(s), startTime: "08:00", durationMinutes: 30 } })
+    expect(p.warning).toBeUndefined()
+    // Meanwhile the user booked something at the same time.
+    await collections(db).sessions.updateOne({ _id: s._id }, { $push: { "workspace.events": { id: "evt_new", title: "Breakfast", start: `${tomorrow(s)}T08:00`, end: `${tomorrow(s)}T09:00` } } })
+    await expect(approveProposal(db, await fresh(s._id), p._id)).rejects.toThrow("Clashes with Breakfast (08:00-09:00)")
+    const back = await collections(db).proposals.findOne({ _id: p._id })
+    expect(back).toMatchObject({ status: "pending", warning: "Clashes with Breakfast (08:00-09:00)" })
+    // Seen now: approving again goes through.
+    expect((await approveProposal(db, await fresh(s._id), p._id)).status).toBe("approved")
+  })
+
+  it("names the occurrence and checks clashes when moving an event", async () => {
+    const s = await createSession(db, TZ, NOW)
+    const gym = s.workspace.events.find((e) => e.id === "evt_gym")!
+    const p = await propose(db, s, { source: "mcp", sourceLabel: "x", tool: "update_event", input: { eventId: "evt_gym", newDate: tomorrow(s), newStartTime: "19:00" } })
+    expect(p.summary).toBe(`Change "Gym - leg day" (${gym.start.replace("T", " ")}): move to ${tomorrow(s)} 19:00`)
+    expect(p.warning).toContain("Clashes with Dinner with Ananya")
+  })
+
+  it("refuses a proposal made for another Google account", async () => {
+    const s = await createSession(db, TZ, NOW)
+    const google = { sub: "sub-b", email: "b@gmail.example", name: "B", refreshToken: "x", scopes: [], connectedAt: NOW }
+    const doc = await createProposal(db, { sessionId: s._id, mode: "google", account: "sub-a", source: "mcp", sourceLabel: "x", tool: "delete_event", input: { eventId: "e1" }, summary: "Delete" })
+    await expect(approveProposal(db, { ...s, google }, doc._id)).rejects.toThrow("different workspace")
+    expect((await collections(db).proposals.findOne({ _id: doc._id }))?.status).toBe("failed")
+  })
+
+  it("records the account a proposal was made for", async () => {
+    const s = await createSession(db, TZ, NOW)
+    const p = await propose(db, s, { source: "mcp", sourceLabel: "x", tool: "delete_event", input: { eventId: "evt_gym" } })
+    expect(p.account).toBeUndefined() // the sandbox has no Google account
+  })
+
+  it("checks every recipient of a multi-recipient email", async () => {
+    const s = await createSession(db, TZ, NOW)
+    const p = await propose(db, s, { source: "mcp", sourceLabel: "x", tool: "send_email", input: { to: "priya@acme.example, stranger@elsewhere.test", subject: "Hi", body: "Hi" } })
+    expect(p.warning).toBe("stranger@elsewhere.test doesn't appear in your inbox. Check the address before sending.")
+  })
+})
+
+describe("proposingTools", () => {
+  it("leaves out memory and routine tools: nothing unattended may create or delete a routine", async () => {
+    const s = await createSession(db, "Asia/Kolkata", NOW)
+    const tools = proposingTools(createTools(new DemoWorkspace(s.workspace, s.timeZone)), async () => ({ id: "p", summary: "x" }))
+    for (const name of ["remember", "forget", "create_routine", "delete_routine"]) expect(tools[name], name).toBeUndefined()
+    expect(tools.list_routines).toBeDefined()
+    expect(tools.create_event).toBeDefined()
   })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { HistoryError, mergeIncoming } from "./history"
+import { answeredApprovals, HistoryError, mergeIncoming } from "./history"
 import type { VaaniUIMessage } from "./types"
 
 const user = (id: string, text: string): VaaniUIMessage => ({ id, role: "user", parts: [{ type: "text", text }] })
@@ -73,5 +73,15 @@ describe("mergeIncoming: spoken messages", () => {
     expect(mergeIncoming([], spoken).at(-1)?.metadata).toEqual({ voice: true })
     const typed = { id: "u_typed", role: "user", parts: [{ type: "text", text: "hi" }], metadata: { model: "fake" } } as unknown as VaaniUIMessage
     expect(mergeIncoming([], typed).at(-1)?.metadata).toBeUndefined()
+  })
+})
+
+describe("answeredApprovals", () => {
+  it("lists the approvals the merge just answered", () => {
+    const stored = [user("u1", "Email Rahul"), assistant]
+    const merged = mergeIncoming(stored, decide(assistant, true))
+    expect(answeredApprovals(stored, merged)).toEqual(["appr_1"])
+    // Nothing new was answered: the stored copy had no waiting approval.
+    expect(answeredApprovals(merged, merged)).toEqual([])
   })
 })

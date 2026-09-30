@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { AlertTriangle, Bot, Check, Pencil, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import type { DemoState } from "@/lib/workspace/types"
@@ -23,10 +23,38 @@ export interface Proposal {
 /** Pending requests, refreshed on demand and every 30 s while the tab is visible. */
 export function useProposals(version: number, sessionReady = true) {
   const [proposals, setProposals] = useState<Proposal[] | null>(null)
+  // While a decision is in flight, a poll mustn't overwrite its optimistic status;
+  // `epoch` also drops a poll that started before the decision and lands after it.
+  const deciding = useRef(0)
+  const epoch = useRef(0)
   const refresh = useCallback(async () => {
+    const started = epoch.current
     const res = await fetch("/api/proposals").catch(() => null)
-    if (res?.ok) setProposals(await res.json())
+    const list = res?.ok ? ((await res.json().catch(() => null)) as Proposal[] | null) : null
+    if (list && deciding.current === 0 && epoch.current === started) setProposals(list)
   }, [])
+  /** Runs a decision with polls held off until it settles, then refreshes. */
+  const hold = useCallback(
+    async <T,>(work: () => Promise<T>): Promise<T> => {
+      const release = () => {
+        deciding.current--
+        epoch.current++
+        if (deciding.current === 0) void refresh()
+      }
+      deciding.current++
+      epoch.current++
+      let result: T
+      try {
+        result = await work()
+      } catch (err) {
+        release()
+        throw err
+      }
+      release()
+      return result
+    },
+    [refresh],
+  )
   useEffect(() => {
     if (!sessionReady) return // the API needs the session cookie, set on first visit
     // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on mount / when a turn ends
@@ -34,7 +62,7 @@ export function useProposals(version: number, sessionReady = true) {
     const t = setInterval(() => document.visibilityState === "visible" && void refresh(), 30_000)
     return () => clearInterval(t)
   }, [refresh, version, sessionReady])
-  return { proposals, refresh, setProposals, pending: proposals?.filter((p) => p.status === "pending").length ?? 0 }
+  return { proposals, refresh, setProposals, hold, pending: proposals?.filter((p) => p.status === "pending").length ?? 0 }
 }
 
 const STATUS: Record<Proposal["status"], string> = {
@@ -50,26 +78,39 @@ const STATUS: Record<Proposal["status"], string> = {
  * runs until you approve it here; email drafts can be edited first.
  */
 export function ProposalsPanel({ state, onWorkspace }: { state: ReturnType<typeof useProposals>; onWorkspace?: (w: DemoState) => void }) {
-  const { proposals, setProposals, refresh } = state
+  const { proposals, setProposals, hold } = state
   const [editing, setEditing] = useState<{ id: string; subject: string; body: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   async function decide(p: Proposal, op: "approve" | "reject") {
     setError(null)
-    setProposals((prev) => prev?.map((x) => (x.id === p.id ? { ...x, status: op === "approve" ? "running" : "rejected" } : x)) ?? null)
+    const before = p.status
     const edits = editing?.id === p.id ? { subject: editing.subject, body: editing.body } : undefined
-    const res = await fetch(`/api/proposals/${p.id}/${op}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ edits }) })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) setError(data.error ?? "That didn't work.")
-    setEditing(null)
-    if (data.workspace && onWorkspace) onWorkspace(data.workspace)
-    await refresh()
+    const setStatus = (status: Proposal["status"]) => setProposals((prev) => prev?.map((x) => (x.id === p.id ? { ...x, status } : x)) ?? null)
+    setStatus(op === "approve" ? "running" : "rejected")
+    await hold(async () => {
+      try {
+        const res = await fetch(`/api/proposals/${p.id}/${op}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ edits }) })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          setStatus(before)
+          setError(data.error ?? "That didn't work.")
+          return
+        }
+        setEditing((e) => (e?.id === p.id ? null : e))
+        if (data.workspace && onWorkspace) onWorkspace(data.workspace)
+      } catch {
+        setStatus(before)
+        setError("That didn't go through. Check your connection and try again.")
+      }
+    })
   }
 
   // Approved requests keep the chat's safety net: Undo for calendar changes, Cancel during an email's send window.
   const [undone, setUndone] = useState<Record<string, string>>({})
   async function undo(p: Proposal) {
-    const res = await fetch(`/api/actions/${p.actionId}/undo`, { method: "POST" })
+    const res = await fetch(`/api/actions/${p.actionId}/undo`, { method: "POST" }).catch(() => null)
+    if (!res) return setError("That didn't go through. Check your connection and try again.")
     const data = await res.json().catch(() => ({}))
     setUndone((u) => ({ ...u, [p.id]: res.ok ? (data.status === "cancelled" ? "cancelled, not sent" : data.status === "undone" ? "undone" : data.status) : (data.error ?? "can't undo") }))
     if (data.workspace && onWorkspace) onWorkspace(data.workspace)

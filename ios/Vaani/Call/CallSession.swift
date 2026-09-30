@@ -64,8 +64,19 @@ final class CallSession {
 
     private var run: Task<Void, Never>?
     private var pending: CheckedContinuation<String?, Never>?
+    /// The question being asked: a late answer (a timer, the microphone) to an earlier one is ignored.
+    private var question = 0
     private var ended = false
+    /// The briefing itself is being read (the only time the mic button can interrupt).
+    private var reading = false
+    /// A question asked over the paused briefing, from the mic button.
+    private var interrupting = false
+    /// The microphone or the recognizer failed on this call: questions take taps instead.
+    private var micUnavailable = false
     private let activity = CallActivityController()
+    #if DEBUG
+    private static var scripted: [String]?
+    #endif
 
     /// A saved briefing played again (from the history): no network, no snooze question.
     let replay: Briefing?
@@ -81,7 +92,11 @@ final class CallSession {
     }
 
     var isReady: Bool { briefing != nil }
-    var canListen: Bool { Listener.isAuthorized }
+    var canListen: Bool { Listener.isAuthorized && !micUnavailable }
+    /// The mic button: only while she reads the briefing, never over a question or one of her lines.
+    var canInterrupt: Bool { canListen && reading && !interrupting && stage == .talking && pending == nil && (api != nil || demo) && !ended }
+    /// Chapters and skipping: only while the briefing is being read.
+    var canSkip: Bool { reading && !interrupting && stage == .talking && !ended }
     var isSnoozeCallback: Bool { callID?.contains("~") == true }
 
     private var firstName: String {
@@ -90,9 +105,15 @@ final class CallSession {
 
     // MARK: Connecting
 
+    /// Every stage change goes through here: once the call has ended, it stays ended.
+    private func setStage(_ new: Stage) {
+        guard !ended else { return }
+        stage = new
+    }
+
     /// Fetches the briefing; if the network doesn't answer, plays the copy kept on the phone.
     func connect() async {
-        stage = .connecting
+        setStage(.connecting)
         if let replay {
             briefing = replay
             return
@@ -102,21 +123,23 @@ final class CallSession {
             return
         }
         guard let api else {
-            stage = .failed("This iPhone isn't paired. Open Vaani to pair it.")
+            setStage(.failed("This iPhone isn't paired. Open Vaani to pair it."))
             return
         }
+        // A test call the server rang (Call mode) has its briefing ready: replay it. Otherwise a test makes a fresh one.
+        let fresh = test && callID != "test"
         do {
-            let b = try await api.briefing(test: test, date: test ? nil : callID, timeout: test ? 45 : 12)
+            let b = try await api.briefing(test: fresh, date: fresh ? nil : callID, timeout: fresh ? 45 : isSnoozeCallback ? 30 : 20)
             BriefingStore.shared.keep(b)
             briefing = b
         } catch VaaniAPI.Failure.notPaired {
-            stage = .failed(VaaniAPI.Failure.notPaired.localizedDescription)
+            setStage(.failed(VaaniAPI.Failure.notPaired.localizedDescription))
         } catch {
             if let saved = BriefingStore.shared.offline(for: callID, test: test) {
                 offline = true
                 briefing = saved
             } else {
-                stage = .failed(error.localizedDescription)
+                setStage(.failed(error.localizedDescription))
             }
         }
     }
@@ -130,9 +153,9 @@ final class CallSession {
     // MARK: The conversation
 
     private func conversation() async {
-        guard let b = briefing else { return }
+        guard let b = briefing, !ended else { return }
         startedAt = .now
-        stage = .talking
+        setStage(.talking)
         CallControl.current = self
         player.prepare(inCall: callKit, listening: canListen)
         activity.start(message: test ? "Test call" : RingPreferences.message)
@@ -142,7 +165,8 @@ final class CallSession {
         let hello = b.sections.first(where: { $0.id == "hello" })
         if hello != nil { sectionsHeard.append("hello") }
         if isSnoozeCallback {
-            await player.say("Hi again, \(firstName). As promised, here's your briefing, fresh as of now.")
+            let hi = firstName.isEmpty ? "Hi again." : "Hi again, \(firstName)."
+            await player.say(offline ? "\(hi) I couldn't get a fresh update, so here's the one I had." : "\(hi) As promised, here's your briefing, fresh as of now.")
         } else if CallPreferences.askSnooze, replay == nil {
             await player.say("\(greeting). Is this a good time for your briefing?")
             switch Replies.goodTime(await ask(.goodTime, timeout: 7)) {
@@ -151,8 +175,16 @@ final class CallSession {
                 return
             case .no:
                 await player.say("No problem. When should I call you back?")
+                let answer = await ask(.when, timeout: 8)
+                // Hung up without saying when: no call-back.
+                if ended, answer == nil { return }
+                if Replies.noCallBack(answer) {
+                    await player.say("Okay, I won't call back. Your briefing is in the app whenever you want it.")
+                    end()
+                    return
+                }
                 let fallback = Date.now.addingTimeInterval(Double(CallPreferences.snoozeMinutes) * 60)
-                await callBack(at: Replies.callBack(await ask(.when, timeout: 8)) ?? fallback)
+                await callBack(at: Replies.callBack(answer, bareMinutes: true) ?? fallback)
                 return
             case .yes:
                 await player.say(["Great.", "Lovely.", "Perfect."].randomElement()!)
@@ -180,9 +212,14 @@ final class CallSession {
         if !ended, !body.isEmpty {
             player.load(sections: body)
             sectionsHeard += body.map(\.id)
-            stage = .talking
+            said = nil // the answer bubble goes once she starts reading
+            setStage(.talking)
             updateActivity()
+            reading = true
             await player.play()
+            reading = false
+            // A question asked over the last sentence finishes first.
+            while interrupting, !ended { try? await Task.sleep(for: .milliseconds(100)) }
         }
 
         // 5. Anything to do?
@@ -209,19 +246,24 @@ final class CallSession {
     /// Waits for an answer: spoken, or a tap on screen. Nil when nothing comes in time.
     private func ask(_ question: Question, timeout: Double) async -> String? {
         guard !ended else { return nil }
-        stage = .listening(question)
+        setStage(.listening(question))
         said = nil
+        self.question += 1
+        let token = self.question
         questionEnds = canListen ? nil : .now.addingTimeInterval(timeout)
         updateActivity()
         let answer: String? = await withCheckedContinuation { c in
+            // Never leave an earlier question waiting forever.
+            pending?.resume(returning: nil)
             pending = c
             #if DEBUG
             // Screenshots: "-answers 'not now|'" answers the questions in order ("" waits).
-            if demo, var script = UserDefaults.standard.string(forKey: "answers")?.components(separatedBy: "|"), !script.isEmpty {
-                let next = script.removeFirst()
-                UserDefaults.standard.set(script.joined(separator: "|"), forKey: "answers")
+            if demo {
+                // Launch arguments can't be rewritten, so the script is consumed in memory.
+                if Self.scripted == nil { Self.scripted = UserDefaults.standard.string(forKey: "answers")?.components(separatedBy: "|") ?? [] }
+                let next = Self.scripted?.isEmpty == false ? Self.scripted!.removeFirst() : ""
                 if !next.isEmpty {
-                    Task { try? await Task.sleep(for: .seconds(1.5)); self.resolve(next) }
+                    Task { try? await Task.sleep(for: .seconds(1.5)); self.resolve(next, token: token) }
                     return
                 }
             }
@@ -229,19 +271,30 @@ final class CallSession {
             let hints = hintWords(for: question)
             if canListen {
                 Task {
-                    let heard = await listener.listen(timeout: timeout, hints: hints)
-                    self.resolve(heard)
+                    // Answered with a tap before the microphone even opened.
+                    guard token == self.question, self.pending != nil else { return }
+                    switch await listener.listen(timeout: timeout, hints: hints) {
+                    case .heard(let text): self.resolve(text, token: token)
+                    case .silence: self.resolve(nil, token: token)
+                    case .unavailable:
+                        // No recognizer right now: the buttons, with the usual countdown.
+                        guard token == self.question, !self.ended else { return }
+                        self.micUnavailable = true
+                        self.questionEnds = .now.addingTimeInterval(timeout)
+                        try? await Task.sleep(for: .seconds(timeout))
+                        self.resolve(nil, token: token)
+                    }
                 }
             } else {
                 Task {
                     try? await Task.sleep(for: .seconds(timeout))
-                    self.resolve(nil)
+                    self.resolve(nil, token: token)
                 }
             }
         }
         questionEnds = nil
         if let answer { said = answer }
-        if !ended { stage = .talking }
+        setStage(.talking)
         return answer
     }
 
@@ -252,7 +305,9 @@ final class CallSession {
         resolve(reply)
     }
 
-    private func resolve(_ answer: String?) {
+    /// Answers the question on screen; `token` (from a timer or the microphone) must be that question's.
+    private func resolve(_ answer: String?, token: Int? = nil) {
+        if let token, token != question { return }
         pending?.resume(returning: answer)
         pending = nil
     }
@@ -272,7 +327,7 @@ final class CallSession {
 
     /// Talking back: "reply to Priya that I'll send it by noon".
     private func handle(_ text: String) async {
-        stage = .thinking
+        setStage(.thinking)
         said = text
         updateActivity()
         if demo {
@@ -281,7 +336,7 @@ final class CallSession {
             let draft = Proposal(id: "demo\(drafts.count)", tool: "send_email", summary: "Email Priya: \"Re: Onboarding screens\"", warning: nil, status: "pending", draft: .init(to: "priya@acme.example", subject: "Re: Onboarding screens", body: "Hi Priya, I'll send it by noon. Arpit"))
             drafts.append(draft)
             exchanges.append(.init(said: text, reply: "I've drafted a reply to Priya for your OK."))
-            stage = .talking
+            setStage(.talking)
             await player.say("I've drafted a reply to Priya for your OK.")
             return
         }
@@ -292,10 +347,12 @@ final class CallSession {
             let r = try await result
             drafts += r.proposals
             exchanges.append(.init(said: text, reply: r.reply))
-            stage = .talking
+            // Hung up while she was working on it: the drafts still reach the history.
+            if ended, !r.proposals.isEmpty { saveDrafts() }
+            setStage(.talking)
             await player.say(r.reply)
         } catch {
-            stage = .talking
+            setStage(.talking)
             let message = (error as? VaaniAPI.Failure) == .offline ? "I can't reach Vaani right now, so try that in the app after the call." : (error.localizedDescription.count < 140 ? error.localizedDescription : "Sorry, I couldn't do that one.")
             await player.say(message)
         }
@@ -303,14 +360,24 @@ final class CallSession {
 
     /// Mid-briefing: tap the mic, say what you need, and she carries on after.
     func interrupt() {
-        guard canListen, pending == nil, stage == .talking, api != nil || demo, !ended else { return }
+        guard canInterrupt else { return }
+        interrupting = true
+        player.holding = true
+        let wasPaused = player.state == .paused
+        player.pause()
         Task {
-            player.pause()
+            defer {
+                interrupting = false
+                player.holding = false
+            }
             await player.say("Yes?")
+            guard !ended else { return }
             let text = await ask(.anything, timeout: 6)
-            if let text, !Replies.isDone(text) { await handle(text) }
-            stage = .talking
-            player.resume()
+            if let text, !Replies.isDone(text), !ended { await handle(text) }
+            guard !ended else { return }
+            setStage(.talking)
+            player.holding = false
+            if !wasPaused { player.resume() }
         }
     }
 
@@ -333,13 +400,16 @@ final class CallSession {
         let api = demo ? nil : self.api
         let from = briefing?.id ?? callID
         let server = Task { try? await api?.snooze(from: from, minutes: minutes) }
+        // Set now, so hanging up while she says it still shows (and keeps) the call-back.
+        snoozedTo = spoken
         await player.say("Okay. I'll call you back at \(spoken)\(soon). Talk soon.")
         let callback = await server.value
         do {
-            if !demo { try await AlarmBook.scheduleSnooze(at: at, callID: callback?.id) }
-            snoozedTo = spoken
+            if !demo { try await AlarmBook.scheduleSnooze(at: at, callID: callback?.id, test: test) }
         } catch {
+            snoozedTo = nil
             callBackFailed = true
+            if ended, let id = briefing?.id, !demo, replay == nil { BriefingStore.shared.clearCallBack(for: id) }
             await player.say("Actually, I couldn't set that. Allow alarms for Vaani in Settings, and I'll call when you ask.")
         }
         end()
@@ -350,17 +420,34 @@ final class CallSession {
     /// Ends the call (from the End button, the system call ending, or the conversation finishing).
     func end() {
         guard !ended else { return }
-        ended = true
         listener.cancel()
         resolve(nil)
+        ended = true
+        reading = false
         endedAfter = startedAt.map { Date().timeIntervalSince($0) } ?? 0
-        player.stop(inCall: callKit)
+        // The audio goes once the microphone is off, so other apps don't stay quiet.
+        player.stop(inCall: callKit, releasing: false)
+        let player = player, listener = listener
+        Task {
+            await listener.idle()
+            player.releaseAudio()
+        }
         stage = .ended
         activity.end(snoozedTo: snoozedTo)
-        if let b = briefing, startedAt != nil, !demo, replay == nil {
-            BriefingStore.shared.record(b, length: length, heard: sectionsHeard, duration: endedAfter, drafts: drafts, exchanges: exchanges, snoozedTo: snoozedTo)
-        }
+        record()
         onEnd?()
+    }
+
+    /// The call in the history: what was heard, for how long, and what was drafted.
+    private func record() {
+        guard let b = briefing, startedAt != nil, !demo, replay == nil else { return }
+        BriefingStore.shared.record(b, length: length, heard: sectionsHeard, duration: endedAfter, drafts: drafts, exchanges: exchanges, snoozedTo: snoozedTo)
+    }
+
+    /// Drafts decided (or added) in the recap, after the call was saved.
+    private func saveDrafts() {
+        guard ended, let b = briefing, startedAt != nil, !demo, replay == nil else { return }
+        BriefingStore.shared.saveDrafts(drafts, for: b.id)
     }
 
     /// The call screen failed to connect and the user tried again.
@@ -379,7 +466,9 @@ final class CallSession {
         }
         guard let api else { return }
         let updated = try await api.decide(draft, approve: approve)
-        drafts[i].status = updated.status
+        guard let j = drafts.firstIndex(where: { $0.id == draft.id }) else { return }
+        drafts[j].status = updated.status
+        saveDrafts()
     }
 
     /// "Draft a reply" on an email after the call.
@@ -391,6 +480,7 @@ final class CallSession {
         guard let api else { return }
         let r = try await api.ask("Draft a short reply to the email from \(email.from) about \"\(email.subject)\".", callID: briefing?.id)
         drafts += r.proposals
+        saveDrafts()
         if r.proposals.isEmpty { throw VaaniAPI.Failure.server(r.reply) }
     }
 

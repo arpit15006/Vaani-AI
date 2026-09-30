@@ -423,6 +423,8 @@ function ChatPane({
   language: LangCode
 }) {
   const [input, setInput] = useState("")
+  /** What was last typed and sent, until the reply comes back. */
+  const lastTyped = useRef<string | null>(null)
   const [openTrace, setOpenTrace] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
@@ -450,7 +452,16 @@ function ChatPane({
     onData: (part) => {
       if (part.type === "data-workspace") onWorkspace(part.data)
     },
-    onFinish: () => onTurnEnd(),
+    onFinish: ({ isError }) => {
+      if (!isError) lastTyped.current = null
+      onTurnEnd()
+    },
+    // The request failed (e.g. rate limited): give the typed text back so it isn't lost.
+    onError: () => {
+      const text = lastTyped.current
+      lastTyped.current = null
+      if (text) setInput((current) => (current.trim() ? current : text))
+    },
   })
 
   // Follow new text only while the reader is at the bottom; scrolling up to read stays put.
@@ -486,18 +497,39 @@ function ChatPane({
       .catch(() => {})
   }, [idsKey, status])
 
+  const actionsRef = useRef(actions)
+  useEffect(() => {
+    actionsRef.current = actions
+  }, [actions])
   const onAction = useCallback(
     async (op: ActionOp, id: string) => {
       setActionError(null)
+      const before = actionsRef.current[id]
       if (op === "cancel") setActions((prev) => ({ ...prev, [id]: "cancelled" })) // optimistic; the server has the last word
-      const res = await fetch(`/api/actions/${id}/${op}`, { method: "POST" })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        setActionError(data.error ?? "That didn't work.")
-        return
+      // A failed cancel must not leave "cancelled, not sent" showing while the email still goes out.
+      const restore = () =>
+        op === "cancel" &&
+        setActions((prev) => {
+          if (prev[id] !== "cancelled") return prev
+          const next = { ...prev }
+          if (before === undefined) delete next[id]
+          else next[id] = before
+          return next
+        })
+      try {
+        const res = await fetch(`/api/actions/${id}/${op}`, { method: "POST" })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          restore()
+          setActionError(data.error ?? (op === "cancel" ? "Couldn't cancel. The email may still send." : "That didn't work."))
+          return
+        }
+        setActions((prev) => ({ ...prev, [id]: data.status }))
+        if (data.workspace) onWorkspace(data.workspace)
+      } catch {
+        restore()
+        setActionError(op === "cancel" ? "Couldn't cancel. Check your connection; the email may still send." : "That didn't go through. Check your connection.")
       }
-      setActions((prev) => ({ ...prev, [id]: data.status }))
-      if (data.workspace) onWorkspace(data.workspace)
     },
     [onWorkspace],
   )
@@ -507,6 +539,7 @@ function ChatPane({
     if (!trimmed || busy) return
     clearError()
     atBottom.current = true
+    lastTyped.current = text
     sendMessage({ text: trimmed })
     setInput("")
   }
@@ -944,6 +977,8 @@ function ChatPane({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
+              // Enter that confirms an IME composition (Hindi, Japanese, ...) isn't a send.
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault()
                 send(input)

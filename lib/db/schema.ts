@@ -74,6 +74,8 @@ export interface ActionDoc {
   mode: WorkspaceMode
   tool: ActionTool
   status: ActionStatus
+  /** The Google account (sub) it was made in, so a switched account can't undo or send it. */
+  account?: string
   before?: CalendarEvent
   after?: CalendarEvent
   email?: { to: string; subject: string; body: string }
@@ -152,6 +154,8 @@ export interface ProposalDoc {
   source: ProposalSource
   /** Who asked, e.g. "Cursor (MCP)", "Routine: Friday summary", "Inbox triage". */
   sourceLabel: string
+  /** The Google account (sub) it was proposed for; approving from another account is refused. */
+  account?: string
   tool: ActionTool
   input: Record<string, unknown>
   /** One line a person can judge, built by code (not the model). */
@@ -196,6 +200,10 @@ export interface TriageDoc {
   by: "code" | "model"
   /** The drafted reply waiting in Requests, if any. */
   proposalId?: string
+  /** Failed attempts to triage it; after a few it's filed as fyi so one bad email can't block the rest. */
+  failures?: number
+  /** Set after a failed attempt: the next run may claim it again. */
+  retry?: boolean
   createdAt: Date
   expiresAt: Date
 }
@@ -312,6 +320,8 @@ export interface CallBriefingDoc {
   followUps?: CallFollowUps
   /** Set on a snoozed call's briefing: the call it came from. */
   snoozeOf?: string
+  /** A queued call-back: when the scheduler should prepare it. */
+  prepareAt?: Date
   /** Today's events when it was prepared, to tell the user what changed since. */
   eventsSeen: { id: string; title: string; start: string }[]
   /** "model" when an LLM wrote the script and it passed the checks, "template" otherwise. */
@@ -321,6 +331,8 @@ export interface CallBriefingDoc {
   /** When the iPhone was rung as a call (VoIP push). */
   callRungAt?: Date
   answeredAt?: Date
+  /** Declined on purpose (no missed-call nudge). */
+  declinedAt?: Date
   missedAt?: Date
   createdAt: Date
   expiresAt: Date

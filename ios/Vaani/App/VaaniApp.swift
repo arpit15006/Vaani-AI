@@ -16,8 +16,10 @@ struct VaaniApp: App {
                     if now == .background { app.scheduleBriefingDownload() }
                     guard now == .active else { return }
                     app.takeCallRequest()
+                    BriefingStore.shared.prune()
                     Task {
                         await app.refresh()
+                        await app.replanIfStale()
                         AppState.publishWidget()
                         await app.downloadBriefingIfDue()
                     }
@@ -25,6 +27,7 @@ struct VaaniApp: App {
         }
         // Just before the call: download the briefing so it plays at once, even offline.
         .backgroundTask(.appRefresh(AppState.prefetchTask)) {
+            await app.replanIfStale()
             await app.downloadBriefingIfDue()
             await app.scheduleBriefingDownload()
         }

@@ -47,8 +47,9 @@ export function nameWords(text: string): Set<string> {
   return new Set([...t.matchAll(NAME_AFTER), ...t.matchAll(NAME_BEFORE)].map((m) => m[1]))
 }
 
-// A place in a weather question: "in Pune", "for new delhi tomorrow", "Pune mein".
-const PLACE_AFTER = /\b(?:in|at|for)\s+([a-z][a-z .-]{1,40}?)(?=\s+(?:today|tonight|tomorrow|this|next|on|right now|now|later|aaj|kal|parso|ka|ki|ke|mein|me)\b|\s*[?.!,]|\s*$)/i
+// A place in a weather question: "in Pune", "for new delhi tomorrow", "Pune mein", "in Paris, Texas".
+const PLACE_AFTER =
+  /\b(?:in|at|for)\s+([a-z][a-z .-]{1,40}?(?:,\s*[a-z][a-z .-]{1,30}?)?)(?=\s+(?:today|tonight|tomorrow|this|next|on|right now|now|later|aaj|kal|parso|ka|ki|ke|mein|me)\b|\s*[?.!,]|\s*$)/i
 const PLACE_BEFORE = /^\W*(?:(?:aaj|aj|kal|parso)\s+)?([a-z][a-z .-]{1,30}?)\s+(?:mein|me|mai|ka|ki|ke)\b/i
 // "Pune me" is Hinglish for "in Pune"; "give me the weather" is not. Only Hinglish questions use PLACE_BEFORE.
 const HINGLISH_WEATHER = /\b(mausam|kaisa|kaisi|kya|hai|hoga|hogi|rahega|barish|baarish|thand|garmi|batao)\b/i
@@ -56,15 +57,18 @@ const NOT_PLACES = /^(the|my|a|an|today|tomorrow|aaj|kal|parso|weather|mausam|th
 // Hindi words that mean the "place" is a phrase ("Luke jaha hai waha ka mausam"), not a city.
 const NOT_PLACE_WORDS = /\b(hai|hain|jaha|jahan|waha|wahan|yaha|yahan|kaha|kahan|mera|meri|mere|apne|uske|iske|hamare|tumhare|ghar|office)\b/i
 
-/** The city a weather question names, if any. */
+/** The city a weather question names, if any, with its region when one is given ("Paris, Texas"). */
 export function placeIn(text: string): string | undefined {
   for (const re of HINGLISH_WEATHER.test(text) ? [PLACE_AFTER, PLACE_BEFORE] : [PLACE_AFTER]) {
     const m = re.exec(text.trim())
-    const place = m?.[1]
-      ?.trim()
-      .replace(/\s+(today|tomorrow|aaj|kal)$/i, "")
+    const [city, rawRegion] = (m?.[1] ?? "")
       .trim()
-    if (!place || place.split(/\s+/).length > 3 || NOT_PLACES.test(place) || NOT_PLACE_WORDS.test(place)) continue
+      .replace(/[\s,]+(today|tomorrow|aaj|kal)$/i, "")
+      .split(/\s*,\s*/)
+    // "in Pune, will it rain" has no region; "in Paris, Texas" does.
+    const region = rawRegion && rawRegion.split(/\s+/).length <= 3 && !NOT_PLACES.test(rawRegion) && !NOT_PLACE_WORDS.test(rawRegion) && !/\b(and|or|what|how|will|is|it|any|weather|mausam)\b/i.test(rawRegion) ? rawRegion : undefined
+    const place = region ? `${city}, ${region}` : city
+    if (!city || city.split(/\s+/).length > 3 || NOT_PLACES.test(city) || NOT_PLACE_WORDS.test(city)) continue
     if (!/^(the|my|a|an|this|next)\b/i.test(place) && !/\b(weather|mausam|rain|barish|baarish|temperature)\b/i.test(place)) return place
   }
   return undefined
@@ -143,21 +147,38 @@ const SMALL: Record<string, number> = {
 const SCALE: Record<string, number> = { hundred: 100, thousand: 1000, lakh: 100000, lakhs: 100000, million: 1000000, crore: 10000000 }
 const NUMBER_RUN = new RegExp(`\\b(?:${[...Object.keys(SMALL), ...Object.keys(SCALE)].join("|")})(?:[\\s-]+(?:${[...Object.keys(SMALL), ...Object.keys(SCALE)].join("|")}))*\\b`, "g")
 
-/** "seventeen" -> "17", "two hundred fifty" -> "250", "1.5 lakh" stays as is. Speech often writes numbers as words. */
+/**
+ * "seventeen" -> "17", "two hundred fifty" -> "250", "1.5 lakh" stays as is. Speech often writes numbers as words.
+ * A run that isn't one number ("twenty twenty", "one two three") is left as words, so it doesn't parse.
+ */
 function numberWords(s: string): string {
   return s.replace(NUMBER_RUN, (run) => {
     let total = 0
     let current = 0
+    // What came before: a word may follow a scale, or be a unit after a tens ("twenty five").
+    let last: "none" | "tens" | "small" | "scale" = "none"
     for (const w of run.split(/[\s-]+/)) {
-      if (w in SMALL) current += SMALL[w]
-      else if (w === "hundred") current = (current || 1) * 100
-      else {
+      if (w in SMALL) {
+        const unitAfterTens = last === "tens" && SMALL[w] >= 1 && SMALL[w] <= 9
+        if (last !== "none" && last !== "scale" && !unitAfterTens) return run
+        current += SMALL[w]
+        last = SMALL[w] >= 20 && SMALL[w] % 10 === 0 ? "tens" : "small"
+      } else if (w === "hundred") {
+        current = (current || 1) * 100
+        last = "scale"
+      } else {
         total += (current || 1) * SCALE[w]
         current = 0
+        last = "scale"
       }
     }
     return String(total + current)
   })
+}
+
+/** Commas only as thousands separators: "12,450" or the Indian "1,20,000". "2,5" is a decimal comma or a list, not 25. */
+function validGrouping(n: string): boolean {
+  return !n.includes(",") || /^\d{1,3}(,\d{3})+(\.\d+)?$/.test(n) || /^\d{1,2}(,\d{2})*,\d{3}(\.\d+)?$/.test(n)
 }
 
 function tokenizeMath(input: string): Tok[] | null {
@@ -186,6 +207,7 @@ function tokenizeMath(input: string): Tok[] | null {
     const m = re.exec(s)
     if (!m || m.index !== i || m[0].length === 0) return null
     if (m[1] !== undefined) {
+      if (!validGrouping(m[1])) return null
       const clean = m[1].replace(/,/g, "")
       if (!/^\d*\.?\d+$/.test(clean)) return null
       out.push({ t: "num", v: Number(clean) })
@@ -200,8 +222,10 @@ export function parseMath(text: string): MathAnswer | null {
   let q = numberWords(text.trim().toLowerCase().replace(/[’`]/g, "'").replace(/[?!.]+$/, ""))
   for (let i = 0; i < 3; i++) q = q.replace(POLITE, "").replace(MATH_PREFIX, "").replace(MATH_SUFFIX, "").trim()
   if (!/\d/.test(q) || q.length > 80) return null
-  // "10-4" on its own is slang, a range or a score, not a subtraction.
+  // "10-4", "50-50", "24/7", "9/11" or "25/12/2026" on their own are slang, a
+  // score, a name or a date, not a sum; "0x10" is hex.
   if (/^\d+\s*-\s*\d+$/.test(text.trim()) && !/\s-\s/.test(text)) return null
+  if (/^\d+(?:[-/]\d+)+$/.test(q) || /\b0x[0-9a-f]/i.test(q)) return null
   const toks = tokenizeMath(q)
   if (!toks || !toks.some((t) => t.t === "op" && t.v !== "(" && t.v !== ")")) return null
   let pos = 0
@@ -224,33 +248,37 @@ export function parseMath(text: string): MathAnswer | null {
     }
     throw 0
   }
+  // A minus sign binds looser than a power: "-2 squared" is -(2²) = -4.
   function unary(): number {
     if (isOp("-")) {
       pos++
       return -unary()
     }
+    return power()
+  }
+  function root(): number {
     if (isOp("√")) {
       pos++
-      const v = unary()
+      const v = root()
       if (v < 0) throw 0
       return Math.sqrt(v)
     }
     return primary()
   }
   function power(): number {
-    const base = unary()
+    const base = root()
     if (isOp("^")) {
       pos++
-      return base ** power()
+      return base ** unary()
     }
     return base
   }
   function term(): number {
-    let v = power()
+    let v = unary()
     while (isOp("*") || isOp("/") || isOp("%of")) {
       const op = peek()!.v
       pos++
-      const r = power()
+      const r = unary()
       if (op === "/" && r === 0) throw 0
       v = op === "*" ? v * r : op === "/" ? v / r : (v / 100) * r
     }
@@ -269,8 +297,12 @@ export function parseMath(text: string): MathAnswer | null {
   try {
     const value = expr()
     if (pos !== toks.length || !Number.isFinite(value) || Math.abs(value) > 1e15) return null
-    for (const t of toks) parts.push(t.t === "num" ? fmt(t.v) : t.v === "%of" ? "% of" : t.v === "*" ? "×" : t.v === "/" ? "÷" : t.v)
-    const expression = parts.join(" ").replace(/\( /g, "(").replace(/ \)/g, ")").replace(/√ /g, "√").replace(/ % of/g, "% of")
+    for (const [i, t] of toks.entries()) {
+      // A minus with no number or ")" before it is a sign: written against its number ("-2", not "- 2").
+      const sign = t.t === "op" && t.v === "-" && (i === 0 || (toks[i - 1].t === "op" && toks[i - 1].v !== ")"))
+      parts.push(t.t === "num" ? fmt(t.v) : sign ? "−" : t.v === "%of" ? "% of" : t.v === "*" ? "×" : t.v === "/" ? "÷" : t.v)
+    }
+    const expression = parts.join(" ").replace(/\( /g, "(").replace(/ \)/g, ")").replace(/√ /g, "√").replace(/− /g, "-").replace(/ % of/g, "% of")
     return { expression, value }
   } catch {
     return null
@@ -278,8 +310,11 @@ export function parseMath(text: string): MathAnswer | null {
 }
 
 export function fmt(n: number): string {
-  const rounded = Math.abs(n) >= 1 ? Math.round(n * 1e4) / 1e4 : Number(n.toPrecision(4))
-  return rounded.toLocaleString("en-IN", { maximumFractionDigits: 4 })
+  if (n === 0) return "0"
+  // Below 1, four significant digits, so 0.00001234 isn't shown as 0; very small numbers in scientific notation.
+  if (Math.abs(n) < 1e-9) return n.toPrecision(4).replace(/\.?0+e/, "e")
+  if (Math.abs(n) < 1) return n.toLocaleString("en-IN", { maximumSignificantDigits: 4 })
+  return (Math.round(n * 1e4) / 1e4).toLocaleString("en-IN", { maximumFractionDigits: 4 })
 }
 
 // ---- Units ----
@@ -340,6 +375,7 @@ export interface UnitAnswer {
 function toNumber(s: string | undefined): number | null {
   if (!s) return 1
   if (/^(a|an|one)$/i.test(s)) return 1
+  if (!validGrouping(s.replace(/^-/, ""))) return null
   const n = Number(s.replace(/,/g, ""))
   return Number.isFinite(n) ? n : null
 }
@@ -378,7 +414,12 @@ const PERSONAL = /\b(vaani|i|me|my|mine|myself|we|us|our|you|your|yours|yourself
 const LIVE =
   /\b(time|date|day|today|tomorrow|tonight|now|current|currently|latest|recent|new|next|last|weather|temperature|forecast|rain|mausam|news|score|price|prices|rate|rates|traffic|status|update|updates|schedule|calendar|meeting|meetings|email|emails|mail|inbox|plan|plans|agenda|event|events|reminder|alarm|timer|balance|order|deal|answer|problem|matter|point|difference|best|worst|top|cheapest|nearest|open|closed|happening|going on|up|plural|synonym|opposite|antonym|spelling|clock|say|says|plus|minus|times|divided|multiplied|percent|sum|square|root|squared|cubed)\b/i
 
+// "What's cooking", "what's good", "what is sup": greetings, not topics.
+const IDIOMS =
+  /^(cooking|good|gud|popping|poppin|sup|crackin|cracking|shaking|shakin|good with you|new with you|wrong|wrong with you|the move|the deal|the word|the story|the buzz|the scene|the vibe|the tea|the haps|the craic|the plan|the game plan|the 411|going down|the good word)$/i
+
 function cleanEntity(raw: string): string | null {
+  if (IDIOMS.test(raw.trim().replace(/[?!.,]+$/, ""))) return null
   const e = raw
     .trim()
     .replace(/[?!.,]+$/, "")

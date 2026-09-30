@@ -38,13 +38,14 @@ export function shortDate(date: string): string {
   return new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })
 }
 
-/** How to say a single day relative to today. */
+/** How to say a single day relative to today. Another year's date says the year. */
 export function dayLabel(date: string, today: string): { en: string; hi: string } {
   if (date === today) return { en: "today", hi: "aaj" }
   if (date === addDays(today, 1)) return { en: "tomorrow", hi: "kal" }
   if (date === addDays(today, -1)) return { en: "yesterday", hi: "kal" }
-  if (date === addDays(today, 2)) return { en: `on ${longDate(date)}`, hi: "parso" }
-  return { en: `on ${longDate(date)}`, hi: `${longDate(date)} ko` }
+  const long = date.slice(0, 4) === today.slice(0, 4) ? longDate(date) : `${longDate(date)} ${date.slice(0, 4)}`
+  if (date === addDays(today, 2)) return { en: `on ${long}`, hi: "parso" }
+  return { en: `on ${long}`, hi: `${long} ko` }
 }
 
 const day = (date: string, today: string): DateRange => ({ from: date, to: date, ...dayLabel(date, today) })
@@ -56,6 +57,12 @@ const day = (date: string, today: string): DateRange => ({ from: date, to: date,
  */
 export function parseDateRange(input: string, today: string): DateRange | null | undefined {
   let t = ` ${input.toLowerCase().replace(/[’']/g, "").replace(/[^a-z0-9\s]/g, " ")} `
+  // Looking back ("last Friday", "pichle hafte", "the past week") or ahead by an
+  // amount this doesn't count ("next weekend", "the coming days"): not guessed.
+  if (/\b(last|previous|past|prior|pichle|pichhle|pichla|pichli)\b/.test(t)) return null
+  if (/\b(next|agle|agla|agli|coming|upcoming|following)\s+(weekends?|months?|years?|days|few|couple|mahine|mahina|saal)\b/.test(t)) return null
+  // Tense decides which year a bare date means: "what day was 5 January" is this year's.
+  const pastTense = /\b(was|were|did|had|went|happened|tha|thi|hua|hui|gaya|gayi)\b/.test(t)
   const found: DateRange[] = []
   const take = (re: RegExp, range: () => DateRange) => {
     if (re.test(t)) {
@@ -73,8 +80,8 @@ export function parseDateRange(input: string, today: string): DateRange | null |
     const month = MONTHS.indexOf((i === 0 ? m[2] : m[1]).slice(0, 3)) + 1
     let year = Number(today.slice(0, 4))
     const candidate = (y: number) => `${y}-${String(month).padStart(2, "0")}-${String(dayOfMonth).padStart(2, "0")}`
-    // A date long past means next year's ("5 January" asked in December).
-    if (candidate(year) < addDays(today, -180)) year++
+    // A date long past means next year's ("5 January" asked in December), unless asked in the past tense.
+    if (!pastTense && candidate(year) < addDays(today, -180)) year++
     const date = candidate(year)
     if (Number.isNaN(new Date(`${date}T00:00:00Z`).getTime()) || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) return null
     found.push(day(date, today))
@@ -102,15 +109,19 @@ export function parseDateRange(input: string, today: string): DateRange | null |
     return { from, to: w === 0 ? today : addDays(from, 1), en: "this weekend", hi: "weekend pe" }
   })
   for (const [re, target] of WEEKDAYS) {
-    if (!re.test(t)) continue
-    // "Friday" and "next Friday" both mean the coming one.
-    const offset = (target - weekday(today) + 7) % 7
+    const m = re.exec(t)
+    if (!m) continue
+    // "Friday" and "next Friday" both mean the coming one, but "next Friday" asked on a Friday is a week away.
+    const next = /\b(next|agle|agla|agli)\s+$/.test(t.slice(0, m.index))
+    const offset = (target - weekday(today) + 7) % 7 || (next ? 7 : 0)
     found.push(day(addDays(today, offset), today))
     t = t.replace(re, " ")
   }
 
   // Leftover numbers are times or dates this parser doesn't handle ("at 5", "the 12th").
   if (/\d/.test(t)) return null
+  // A period that wasn't one of the phrases above ("rest of the week", "next month", "weekends").
+  if (/\b(weeks?|weekends?|months?|years?|fortnight|hafte|hafta|hafton|mahine|mahina|saal)\b/.test(t.replace(/\bday of the (week|month)\b/g, " "))) return null
   if (found.length > 1) return null
   return found[0]
 }

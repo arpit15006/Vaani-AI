@@ -53,17 +53,37 @@ export function ConnectPanel() {
     void load()
   }, [load])
 
+  // One request at a time: a double-click mustn't mint two tokens.
+  const [busy, setBusy] = useState<string | null>(null)
   async function create() {
+    if (busy) return
     setError(null)
-    const res = await fetch("/api/mcp/tokens", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) return setError(data.error ?? "Couldn't create a token.")
-    setCreated({ name: data.name, token: data.token })
-    await load()
+    setBusy("create")
+    try {
+      const res = await fetch("/api/mcp/tokens", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok) {
+        setCreated({ name: data.name, token: data.token })
+        await load()
+      } else setError(data.error ?? "Couldn't create a token.")
+    } catch {
+      setError("Couldn't create a token. Check your connection.")
+    }
+    setBusy(null)
   }
-  async function revoke(id: string) {
-    setTokens((prev) => prev?.filter((t) => t.id !== id) ?? null)
-    await fetch(`/api/mcp/tokens/${id}`, { method: "DELETE" })
+  async function revoke(token: Token) {
+    if (busy) return
+    setError(null)
+    setBusy(token.id)
+    const before = tokens
+    setTokens((prev) => prev?.filter((t) => t.id !== token.id) ?? null)
+    const res = await fetch(`/api/mcp/tokens/${token.id}`, { method: "DELETE" }).catch(() => null)
+    // 404: it was already gone.
+    if (!res || (!res.ok && res.status !== 404)) {
+      setTokens(before)
+      setError(`Couldn't revoke ${token.name}. It still works; try again.`)
+    }
+    setBusy(null)
   }
 
   const url = typeof window === "undefined" ? "/api/mcp" : `${window.location.origin}/api/mcp`
@@ -78,7 +98,7 @@ export function ConnectPanel() {
           </span>
           <span className="flex items-center gap-2 text-xs text-muted-foreground">
             {t.lastUsedAt ? "used" : "unused"}
-            <button aria-label={`Revoke ${t.name}`} className="hover:text-destructive" onClick={() => void revoke(t.id)}>
+            <button aria-label={`Revoke ${t.name}`} className="hover:text-destructive disabled:opacity-50" disabled={busy !== null} onClick={() => void revoke(t)}>
               <Trash2 className="size-3.5" />
             </button>
           </span>
@@ -105,7 +125,7 @@ export function ConnectPanel() {
           }}
         >
           <input aria-label="App name" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} className="min-h-9 min-w-0 flex-1 rounded-full border border-border/70 bg-background px-3 text-sm" />
-          <Button size="sm" type="submit" disabled={!name.trim()}>
+          <Button size="sm" type="submit" disabled={!name.trim() || busy !== null}>
             Connect an app
           </Button>
         </form>

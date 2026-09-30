@@ -81,7 +81,8 @@ const RelatedBlogSection = ({ posts }: { posts: PostMetadata[] }) => {
                       {new Date(post.publishedAt ?? '').toLocaleDateString('en-US', {
                         year: 'numeric',
                         month: 'long',
-                        day: '2-digit'
+                        day: '2-digit',
+                        timeZone: 'UTC'
                       })}
                     </div>
 

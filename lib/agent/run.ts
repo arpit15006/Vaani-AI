@@ -19,13 +19,13 @@ import { selectTools } from "./router"
 import { contextNote, INSTRUCTIONS, VOICE_NOTE } from "./instructions"
 import { APPROVAL_REQUIRED, createTools, validateChange, type ToolDeps } from "./tools"
 import type { VaaniMetadata, VaaniTrace, VaaniUIMessage } from "./types"
-import { WorkspaceError, type DemoState, type Workspace } from "@/lib/workspace/types"
-import { findConflicts } from "@/lib/scheduling"
+import { WorkspaceError, type CalendarEvent, type DemoState, type Workspace } from "@/lib/workspace/types"
+import { findConflicts, startsInPast } from "@/lib/scheduling"
 import { isHinglish } from "@/lib/voice/speech"
 import { splitRecipients } from "@/lib/email/recipients"
 import { misheardNames } from "@/lib/voice/names"
 import { vocabularyFrom } from "@/lib/voice/streaming"
-import { addMinutes, minutesBetween } from "@/lib/time"
+import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
 import { quickAnswer, type QuickAnswer } from "@/lib/offline/answer"
 
 /** Demo workspaces can snapshot their state for the client; real accounts can't. */
@@ -68,26 +68,63 @@ const memoryApproval = (_input: unknown, { messages }: { messages: ModelMessage[
     ? { type: "user-approval" as const, reason: "Vaani read an email or web page this turn. Confirm this memory really comes from you." }
     : undefined
 
+const ADDRESS = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi
+
 /**
  * Flags a recipient that appears nowhere in the conversation: not typed by the
- * user, not in any email or event the tools returned. That's how a model
- * "guesses" addresses like rahul@example.com.
+ * user, not in any email header, contact or event the tools returned. That's
+ * how a model "guesses" addresses like rahul@example.com. Email bodies and web
+ * snippets don't count: anyone can write an address into those. Addresses
+ * are compared whole, so "a@x.co" isn't vouched for by "ba@x.com".
  */
 export function unverifiedRecipient(to: string, messages: ModelMessage[], ownerEmail: string): boolean {
-  const seen = JSON.stringify(messages).toLowerCase()
+  const trusted = JSON.stringify(messages, (key, value) => (key === "body" || key === "snippet" ? undefined : value))
+  const seen = new Set((trusted.match(ADDRESS) ?? []).map((a) => a.toLowerCase()))
   return splitRecipients(to).valid.some((a) => {
     const addr = a.toLowerCase()
-    return addr !== "me" && addr !== ownerEmail.toLowerCase() && !seen.includes(addr)
+    return addr !== "me" && addr !== ownerEmail.toLowerCase() && !seen.has(addr)
   })
 }
 
-async function clashApproval(workspace: Workspace, start: string, durationMinutes: number, excludeId?: string) {
+const at = (local: string) => local.replace("T", " ")
+
+/** Which occurrence an update or delete is about, e.g. "Daily standup" on 2026-10-01 at 10:00. */
+export const occurrence = (e: Pick<CalendarEvent, "title" | "start">) => `"${e.title}" on ${e.start.slice(0, 10)} at ${e.start.slice(11)}`
+
+type Slot = Pick<CalendarEvent, "title" | "start" | "end">
+
+/**
+ * Code-computed checks for putting an event at `start`: a time that has
+ * already passed is refused (the model asks the user again), and clashes with
+ * the calendar, or with other changes in the same batch, become a warning.
+ * If the calendar can't be read the change still goes ahead, with a warning.
+ */
+async function calendarCheck(
+  workspace: Workspace,
+  now: string,
+  start: string,
+  durationMinutes: number,
+  opts: { exclude?: string[]; planned?: Slot[]; checkPast?: boolean } = {},
+): Promise<{ denied?: string; warnings: string[] }> {
+  if (opts.checkPast !== false && startsInPast(start, now)) {
+    return { denied: `${at(start)} has already passed: it's now ${at(now)} in the user's time zone. Nothing was created or changed. Ask the user which day or time they meant.`, warnings: [] }
+  }
   const end = addMinutes(start, durationMinutes)
-  const sameDay = await workspace.listEvents({ from: `${start.slice(0, 10)}T00:00`, to: `${start.slice(0, 10)}T23:59` }).catch(() => [])
-  const clashes = findConflicts(sameDay, start, end, excludeId)
-  return clashes.length
-    ? { type: "user-approval" as const, reason: `Clashes with ${clashes.map((c) => `${c.title} (${c.start.slice(11)}-${c.end.slice(11)})`).join(", ")}` }
-    : ("user-approval" as const)
+  let sameDay: CalendarEvent[]
+  try {
+    sameDay = await workspace.listEvents({ from: `${start.slice(0, 10)}T00:00`, to: `${start.slice(0, 10)}T23:59` })
+  } catch {
+    return { warnings: ["Couldn't check your calendar for clashes"] }
+  }
+  const planned = (opts.planned ?? []).map((p, i) => ({ ...p, id: `planned_${i}` }))
+  const clashes = findConflicts([...sameDay.filter((e) => !opts.exclude?.includes(e.id)), ...planned], start, end)
+  return { warnings: clashes.length ? [`Clashes with ${clashes.map((c) => `${c.title} (${c.start.slice(11)}-${c.end.slice(11)})`).join(", ")}`] : [] }
+}
+
+function approvalFor(check: { denied?: string; warnings: string[] }, note?: string) {
+  if (check.denied) return { type: "denied" as const, reason: check.denied }
+  const reasons = [note, ...check.warnings].filter(Boolean)
+  return reasons.length ? { type: "user-approval" as const, reason: reasons.join(". ") } : ("user-approval" as const)
 }
 
 const CORRECTION_EN = "Heads-up: I haven't actually done that yet, so nothing was scheduled, changed, sent or saved. Say \"go ahead\" and I'll do it properly."
@@ -243,6 +280,7 @@ export async function runVaani(opts: {
   const { workspace, timeZone } = opts
   const tools = createTools(workspace, { ...opts.toolDeps, timeZone })
   const owner = workspace.owner()
+  const localNow = () => nowLocal(timeZone, opts.toolDeps?.now?.() ?? new Date())
 
   // Keep free-tier token usage bounded: recent history only, no old reasoning or tool chatter.
   // What no longer fits is kept as a short digest, so the conversation doesn't lose its thread.
@@ -367,29 +405,60 @@ export async function runVaani(opts: {
           // first (the model fixes invalid ones), and warnings are computed by code.
           propose_changes: async (input: { changes: { tool: string; input: Record<string, unknown> }[] }, { messages }: { messages: ModelMessage[] }) => {
             const warnings: string[] = []
+            // Events the batch creates or moves, so its changes are checked against each other too.
+            const planned: Slot[] = []
+            const moved: string[] = []
+            const now = localNow()
             for (const [i, change] of input.changes.entries()) {
               const valid = await validateChange(tools as unknown as Record<string, Tool>, change)
               if (!valid.success) return { type: "denied" as const, reason: `Change ${i + 1} (${change.tool}) is invalid: ${valid.error}. Fix it and call propose_changes again.` }
               const v = valid.value
+              let slot: (Slot & { checkPast: boolean }) | null = null
               if (change.tool === "create_event") {
-                const clash = await clashApproval(workspace, `${v.date}T${v.startTime}`, Number(v.durationMinutes ?? 60))
-                if (typeof clash === "object") warnings.push(clash.reason)
+                const start = `${v.date}T${v.startTime}`
+                slot = { title: String(v.title), start, end: addMinutes(start, Number(v.durationMinutes ?? 60)), checkPast: true }
+              }
+              if (change.tool === "update_event" || change.tool === "delete_event") {
+                const existing = await workspace.getEvent(String(v.eventId)).catch(() => null)
+                if (existing) {
+                  warnings.push(`Change ${i + 1} is about ${occurrence(existing)}`)
+                  moved.push(existing.id)
+                }
+                if (existing && change.tool === "update_event" && (v.newDate || v.newStartTime || v.newDurationMinutes)) {
+                  const start = `${v.newDate ?? existing.start.slice(0, 10)}T${v.newStartTime ?? existing.start.slice(11)}`
+                  const duration = Number(v.newDurationMinutes ?? minutesBetween(existing.start, existing.end))
+                  slot = { title: String(v.newTitle ?? existing.title), start, end: addMinutes(start, duration), checkPast: Boolean(v.newDate || v.newStartTime) }
+                }
+              }
+              if (slot) {
+                const check = await calendarCheck(workspace, now, slot.start, minutesBetween(slot.start, slot.end), { exclude: moved, planned, checkPast: slot.checkPast })
+                if (check.denied) return { type: "denied" as const, reason: `Change ${i + 1} (${change.tool}): ${check.denied} Then call propose_changes again.` }
+                warnings.push(...check.warnings)
+                planned.push(slot)
               }
               if (change.tool === "send_email" && unverifiedRecipient(String(v.to), messages, owner.email)) warnings.push(`${v.to} doesn't appear in your inbox, calendar or this chat`)
             }
-            return warnings.length ? { type: "user-approval" as const, reason: warnings.join(". ") } : ("user-approval" as const)
+            return warnings.length ? { type: "user-approval" as const, reason: [...new Set(warnings)].join(". ") } : ("user-approval" as const)
           },
           // A routine acts on its own later, so setting one up always needs a person.
           create_routine: "user-approval" as const,
           delete_routine: "user-approval" as const,
-          // The approval card warns about clashes, computed by code, not the model.
+          // The approval card warns about clashes, computed by code, not the model; a time
+          // that has passed goes back to the model. Updates and deletes name the occurrence.
           create_event: async (input: { date: string; startTime: string; durationMinutes?: number }) =>
-            clashApproval(workspace, `${input.date}T${input.startTime}`, input.durationMinutes ?? 60),
+            approvalFor(await calendarCheck(workspace, localNow(), `${input.date}T${input.startTime}`, input.durationMinutes ?? 60)),
           update_event: async (input: { eventId: string; newDate?: string; newStartTime?: string; newDurationMinutes?: number }) => {
             const existing = await workspace.getEvent(input.eventId).catch(() => null)
-            if (!existing || (!input.newDate && !input.newStartTime && !input.newDurationMinutes)) return "user-approval" as const
+            if (!existing) return "user-approval" as const
+            const which = `Changes ${occurrence(existing)}`
+            if (!input.newDate && !input.newStartTime && !input.newDurationMinutes) return { type: "user-approval" as const, reason: which }
             const start = `${input.newDate ?? existing.start.slice(0, 10)}T${input.newStartTime ?? existing.start.slice(11)}`
-            return clashApproval(workspace, start, input.newDurationMinutes ?? minutesBetween(existing.start, existing.end), existing.id)
+            const duration = input.newDurationMinutes ?? minutesBetween(existing.start, existing.end)
+            return approvalFor(await calendarCheck(workspace, localNow(), start, duration, { exclude: [existing.id], checkPast: Boolean(input.newDate || input.newStartTime) }), which)
+          },
+          delete_event: async (input: { eventId: string }) => {
+            const existing = await workspace.getEvent(input.eventId).catch(() => null)
+            return existing ? { type: "user-approval" as const, reason: `Deletes ${occurrence(existing)}` } : ("user-approval" as const)
           },
         },
         experimental_toolApprovalSecret: opts.approvalSecret,

@@ -2,18 +2,18 @@ import { createUIMessageStreamResponse, validateUIMessages } from "ai"
 import { directoryAliases, directoryNames } from "@/lib/people/directory"
 import { learnSpellings } from "@/lib/server/people"
 import { z } from "zod"
-import { HistoryError, mergeIncoming } from "@/lib/agent/history"
+import { answeredApprovals, HistoryError, mergeIncoming } from "@/lib/agent/history"
 import { getModel, LIGHT_MODEL, MODEL_LABELS, PRIMARY_MODEL } from "@/lib/agent/model"
 import { routeTurn, routerEnabled } from "@/lib/agent/router"
 import { runVaani } from "@/lib/agent/run"
 import { createTools } from "@/lib/agent/tools"
 import type { VaaniUIMessage } from "@/lib/agent/types"
-import { ChatOwnershipError, getChat, saveChat } from "@/lib/db/chats"
+import { ChatOwnershipError, claimApprovals, getChat, saveChat } from "@/lib/db/chats"
 import { getDb } from "@/lib/db/mongo"
 import { hitLimit } from "@/lib/db/rate-limit"
 import { recordRun } from "@/lib/db/runs"
 import { saveWorkspace, touchSession } from "@/lib/db/sessions"
-import { clientIp, isCrossSite, jsonError, readSessionId, safeTimeZone } from "@/lib/server/http"
+import { clientIp, isCrossSite, isValidTimeZoneOrNull, jsonError, readSessionId } from "@/lib/server/http"
 import { googleConfigured } from "@/lib/google/oauth"
 import { agentContext, annotateReversals, contextNotes } from "@/lib/server/agent-context"
 import { drainScheduledEmails } from "@/lib/server/actions"
@@ -63,9 +63,11 @@ export async function POST(req: Request) {
     return jsonError(503, "Vaani's database is unavailable. Please try again shortly.")
   }
 
-  const timeZone = safeTimeZone(body.timezone)
-  const session = await touchSession(db, sessionId, timeZone)
+  // No (or a bad) time zone from the browser: keep the session's, never overwrite it with UTC.
+  const sentTimeZone = isValidTimeZoneOrNull(body.timezone) ?? undefined
+  const session = await touchSession(db, sessionId, sentTimeZone)
   if (!session) return jsonError(401, "Your demo session expired. Reload the page to start a new one.")
+  const timeZone = sentTimeZone ?? session.timeZone
 
   // Cost guardrails, enforced atomically in MongoDB so they hold across instances.
   const limits = await Promise.all([
@@ -87,11 +89,14 @@ export async function POST(req: Request) {
   const tools = createTools(workspace, toolDeps)
 
   let messages: VaaniUIMessage[]
+  let answered: string[] = []
   try {
     const [incoming] = await validateUIMessages<VaaniUIMessage>({ messages: [body.message], tools })
     const chat = await getChat(db, sessionId, body.id)
     if (chat && (chat.mode ?? "demo") !== mode) return jsonError(409, "You switched workspaces. Start a new chat.")
-    messages = await validateUIMessages<VaaniUIMessage>({ messages: mergeIncoming(chat?.messages ?? [], incoming), tools })
+    const merged = mergeIncoming(chat?.messages ?? [], incoming)
+    if (incoming.role === "assistant") answered = answeredApprovals(chat?.messages ?? [], merged)
+    messages = await validateUIMessages<VaaniUIMessage>({ messages: merged, tools })
   } catch (err) {
     if (err instanceof ChatOwnershipError) return jsonError(404, "Chat not found.")
     if (err instanceof HistoryError) return jsonError(409, err.message)
@@ -122,6 +127,11 @@ export async function POST(req: Request) {
     model = getModel({ privateData: Boolean(google), route: route?.route })
   } catch {
     return jsonError(503, "No model that's safe for your Google data is configured. Disconnect Google to use the demo.")
+  }
+  // An approval answered twice (double tap, retry) would run the tool twice: only the first
+  // request continues. Claimed last, so an early return above leaves the approval answerable.
+  if (answered.length && !(await claimApprovals(db, sessionId, body.id, messages.at(-1)!.id, answered, messages))) {
+    return jsonError(409, "That approval was already answered.")
   }
   const stream = await runVaani({
     messages,

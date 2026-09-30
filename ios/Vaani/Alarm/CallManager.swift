@@ -24,6 +24,8 @@ final class CallManager: NSObject {
 
     /// Set by AppState: talking to the server with the paired token.
     var api: () -> VaaniAPI? = { nil }
+    /// Set by AppState: the phone can now ring as a call, so the daily alarm steps aside.
+    var onCanRingAsCall: (() -> Void)?
 
     private let provider: CXProvider
     private let controller = CXCallController()
@@ -31,7 +33,6 @@ final class CallManager: NSObject {
     private var audioActive = false
     private var unansweredTimer: Task<Void, Never>?
 
-    private static let backupKey = "vaani.backupAlarmID"
     private static let tokenKey = "vaani.voipToken"
 
     override private init() {
@@ -99,26 +100,23 @@ final class CallManager: NSObject {
     // MARK: Incoming
 
     private func reportIncoming(id: String, completion: PushCompletion) {
+        // Unpaired, or a second push while a call is on: iOS still needs a call shown, so it ends at once.
+        guard activeCall == nil, api() != nil else {
+            reportAndDrop(completion: completion)
+            return
+        }
         let uuid = UUID()
         activeCall = uuid
         callID = id
         session = nil
         answered = false
-        let update = CXCallUpdate()
-        update.remoteHandle = CXHandle(type: .generic, value: "Vaani")
-        update.localizedCallerName = "Vaani"
-        update.hasVideo = false
-        update.supportsHolding = false
-        update.supportsGrouping = false
-        update.supportsDTMF = false
-        provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
+        provider.reportNewIncomingCall(with: uuid, update: Self.incoming) { [weak self] error in
             // PushKit's completion may be called from any thread.
             completion.run()
             if error != nil { Task { @MainActor in self?.activeCall = nil } }
         }
         // Backup: if this call can't be heard (Silent, Focus), an alarm rings three minutes later.
-        let backup = Self.backupID
-        Task { try? await AlarmBook.scheduleTest(id: backup, at: Date().addingTimeInterval(180)) }
+        Task { try? await AlarmBook.scheduleBackup(at: Date().addingTimeInterval(180), callID: id) }
         // Unanswered after 45 seconds: a missed call in Recents, like any other.
         unansweredTimer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(45))
@@ -127,17 +125,37 @@ final class CallManager: NSObject {
         }
     }
 
-    private static var backupID: UUID {
-        if let s = UserDefaults.standard.string(forKey: backupKey), let id = UUID(uuidString: s) { return id }
-        let id = UUID()
-        UserDefaults.standard.set(id.uuidString, forKey: backupKey)
-        return id
+    private static var incoming: CXCallUpdate {
+        let update = CXCallUpdate()
+        update.remoteHandle = CXHandle(type: .generic, value: "Vaani")
+        update.localizedCallerName = "Vaani"
+        update.hasVideo = false
+        update.supportsHolding = false
+        update.supportsGrouping = false
+        update.supportsDTMF = false
+        return update
+    }
+
+    private func reportAndDrop(completion: PushCompletion) {
+        let uuid = UUID()
+        provider.reportNewIncomingCall(with: uuid, update: Self.incoming) { [weak self] error in
+            completion.run()
+            guard error == nil else { return }
+            Task { @MainActor in self?.provider.reportCall(with: uuid, endedAt: .now, reason: .failed) }
+        }
+    }
+
+    /// Declined on the call screen: no backup alarm, and no "you missed your call" nudge.
+    private func declined() {
+        AlarmBook.cancelBackup()
+        guard let id = callID, id != "today", let api = api() else { return }
+        Task { await api.markAnswered(id, declined: true) }
     }
 
     private func answer() {
         answered = true
         unansweredTimer?.cancel()
-        try? AlarmManager.shared.cancel(id: Self.backupID)
+        AlarmBook.cancelBackup()
         // A voice call's audio: CallKit activates it and routes it to the earpiece (Speaker is one tap away).
         try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP])
         CallRequest.post(test: callID == "test", callKit: true, callID: callID)
@@ -162,7 +180,9 @@ extension CallManager: PKPushRegistryDelegate {
         let token = credentials.token.map { String(format: "%02x", $0) }.joined()
         MainActor.assumeIsolated {
             UserDefaults.standard.set(token, forKey: Self.tokenKey)
+            let was = self.canRingAsCall
             self.canRingAsCall = true
+            if !was { self.onCanRingAsCall?() }
             Task { await self.uploadToken() }
         }
     }
@@ -188,7 +208,11 @@ extension CallManager: CXProviderDelegate {
     }
 
     nonisolated func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
-        MainActor.assumeIsolated { self.finishCall(reason: nil) }
+        let call = action.callUUID
+        MainActor.assumeIsolated {
+            if !self.answered, self.activeCall == call { self.declined() }
+            self.finishCall(reason: nil)
+        }
         action.fulfill()
     }
 

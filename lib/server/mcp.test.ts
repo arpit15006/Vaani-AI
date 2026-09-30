@@ -62,7 +62,9 @@ describe("MCP server", () => {
     const session = await createSession(db, "Asia/Kolkata")
     const client = await connect(session)
     const r = json(await client.callTool({ name: "delete_event", arguments: { eventId: "evt_gym" } }))
-    expect(r).toMatchObject({ status: "waiting_for_user_approval", summary: 'Delete "Gym - leg day"' })
+    const gym = session.workspace.events.find((e) => e.id === "evt_gym")!
+    // The summary names the occurrence, so the user knows which one goes.
+    expect(r).toMatchObject({ status: "waiting_for_user_approval", summary: `Delete "Gym - leg day" (${gym.start.replace("T", " ")})` })
     expect((await collections(db).sessions.findOne({ _id: session._id }))?.workspace.events.some((e) => e.id === "evt_gym")).toBe(true)
     expect((await collections(db).proposals.findOne({ _id: r.requestId }))?.sourceLabel).toBe("Cursor (MCP)")
 

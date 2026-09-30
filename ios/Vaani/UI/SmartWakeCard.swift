@@ -31,7 +31,7 @@ struct SmartWakeCard: View {
                 .font(Theme.sans(18, .semibold))
                 .foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("I'd call at \(spoken(String(plan.callAt.suffix(5)))), which leaves you \(gap) before it. Call you at \(spoken(plan.suggest ?? "")) instead, just \(dayWord)?")
+            Text(explanation)
                 .font(Theme.sans(14))
                 .foregroundStyle(Theme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -87,13 +87,16 @@ struct SmartWakeCard: View {
         return "\(first.title) is at \(first.at) \(dayWord)"
     }
 
-    /// Minutes between the call and the first meeting, in words.
-    private var gap: String {
-        let call = (Int(plan.callAt.dropFirst(11).prefix(2)) ?? 0) * 60 + (Int(plan.callAt.suffix(2)) ?? 0)
-        guard let first = plan.first else { return "little time" }
-        let start = (Int(first.start.dropFirst(11).prefix(2)) ?? 0) * 60 + (Int(first.start.suffix(2)) ?? 0)
-        let m = start - call
-        return m <= 0 ? "no time at all" : m == 1 ? "a minute" : "\(m) minutes"
+    /// Why she's asking: the meeting starts too soon after the call, or before it.
+    private var explanation: String {
+        let call = spoken(String(plan.callAt.suffix(5)))
+        let earlier = spoken(plan.suggest ?? "")
+        let callMinutes = (Int(plan.callAt.dropFirst(11).prefix(2)) ?? 0) * 60 + (Int(plan.callAt.suffix(2)) ?? 0)
+        guard let first = plan.first else { return "Call you at \(earlier) instead, just \(dayWord)?" }
+        let startMinutes = (Int(first.start.dropFirst(11).prefix(2)) ?? 0) * 60 + (Int(first.start.suffix(2)) ?? 0)
+        let gap = startMinutes - callMinutes
+        if gap <= 0 { return "That's before I'd call at \(call). Call you at \(earlier) instead, just \(dayWord), so you're briefed before it starts?" }
+        return "I'd call at \(call), only \(gap == 1 ? "a minute" : "\(gap) minutes") before it. Call you at \(earlier) instead, just \(dayWord)?"
     }
 
     private func spoken(_ hhmm: String) -> String { HomeView.spoken(hhmm) }

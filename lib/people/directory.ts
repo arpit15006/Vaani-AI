@@ -24,6 +24,9 @@ export interface PersonMatch {
   score: number
 }
 
+/** Automated senders nobody reads replies to. */
+export const isNoReply = (email: string) => /no-?reply|notifications?@|mailer-daemon/i.test(email)
+
 // A saved contact's name beats one guessed from an address.
 const RANK: Record<string, number> = { memory: 0, contacts: 1, other: 2, sent: 3, calendar: 4, inbox: 5 }
 
@@ -50,7 +53,7 @@ export function buildDirectory(input: {
   const owner = input.ownerEmail?.toLowerCase()
   for (const c of [...contactsFromMemories(input.memories ?? []), ...input.contacts]) {
     const email = c.email.toLowerCase()
-    if (email === owner || /no-?reply|notifications?@|mailer-daemon/i.test(email)) continue
+    if (email === owner || isNoReply(email)) continue
     // A name only guessed from the address ("rahul@..." -> "Rahul") loses to any real display name.
     const guessed = c.name.toLowerCase().replace(/[^a-z]/g, "") === email.split("@")[0].replace(/[^a-z]/g, "")
     const rank = (RANK[c.source] ?? 9) + (guessed ? 10 : 0)
@@ -86,7 +89,9 @@ const words = (s: string): string[] => s.toLowerCase().match(/[a-z]+/g) ?? []
 /**
  * People matching a spoken or typed name, best first: exact name or learned
  * alias, then first/last name, then prefix, then names that sound alike
- * ("Udkars" -> Utkarsh). An address matches itself.
+ * ("Udkars" -> Utkarsh). An address matches itself. One match per address:
+ * two "Priya Sharma"s (or one with two addresses) both show, so the caller
+ * can see the choice instead of silently getting the first.
  */
 export function findPeople(directory: Person[], query: string, limit = 5): PersonMatch[] {
   const q = query.trim().toLowerCase().replace(/['’]s\b/g, "")
@@ -114,7 +119,8 @@ export function findPeople(directory: Person[], query: string, limit = 5): Perso
         if (s >= 0.75) consider(0.6 + 0.3 * s, "sounds like")
       }
     }
-    if (best.score >= 0.6) matches.push({ name: p.name, email: p.emails[0], via: best.via, score: Math.round(best.score * 100) / 100 })
+    if (best.score < 0.6) continue
+    for (const email of q.includes("@") ? [q] : p.emails) matches.push({ name: p.name, email, via: best.via, score: Math.round(best.score * 100) / 100 })
   }
   return matches.sort((a, b) => b.score - a.score).slice(0, limit)
 }

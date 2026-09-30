@@ -25,6 +25,13 @@ export function CategoryChip({ category }: { category: Category }) {
   return <span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium", c.tone)}>{c.label}</span>
 }
 
+/** "at 15:00" today, "on Thu at 15:00" on another day (the start is wall time, "YYYY-MM-DDTHH:mm"). */
+function briefWhen(start: string) {
+  const [date, time] = start.split("T")
+  if (date === new Date().toLocaleDateString("en-CA")) return `at ${time}`
+  return `on ${new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })} at ${time}`
+}
+
 export function useTriage(version: number) {
   const [data, setData] = useState<TriageData | null>(null)
   const load = useCallback(async () => {
@@ -50,12 +57,17 @@ export function TriagePanel({ state, onDone }: { state: ReturnType<typeof useTri
   async function run() {
     setBusy(true)
     setError(null)
-    const res = await fetch("/api/triage", { method: "POST" })
-    const body = await res.json().catch(() => ({}))
-    setBusy(false)
-    if (!res.ok) return setError(body.error ?? "Triage failed.")
-    setData({ triage: body.triage, briefs: body.briefs })
-    onDone?.()
+    try {
+      const res = await fetch("/api/triage", { method: "POST" })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) return setError(body.error ?? "Triage failed.")
+      setData({ triage: body.triage, briefs: body.briefs })
+      onDone?.()
+    } catch {
+      setError("Triage failed. Check your connection and try again.")
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -78,7 +90,7 @@ export function TriagePanel({ state, onDone }: { state: ReturnType<typeof useTri
         <div key={b.id} className="space-y-1 rounded-2xl border border-border/60 bg-background/70 px-3.5 py-3 text-sm">
           <p className="flex items-center gap-1.5 font-medium">
             <CalendarClock className="size-3.5 text-muted-foreground" />
-            Prep: {b.title} at {b.start.slice(11)}
+            Prep: {b.title} {briefWhen(b.start)}
           </p>
           <ul className="list-inside list-disc text-xs text-muted-foreground">
             {b.bullets.map((x) => (

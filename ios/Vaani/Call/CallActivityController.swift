@@ -56,6 +56,18 @@ final class CallActivityController {
         Task { await Self.send(id, state, end: true, dismissAfter: snoozedTo == nil ? 4 : 600) }
     }
 
+    /// A call's Live Activity left on the lock screen (the app was closed mid-call): ended at launch.
+    static func endStale() {
+        let ids = Activity<CallActivityAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale }.map(\.id)
+        guard !ids.isEmpty else { return }
+        Task { for id in ids { await endNow(id) } }
+    }
+
+    private nonisolated static func endNow(_ id: String) async {
+        guard let activity = Activity<CallActivityAttributes>.activities.first(where: { $0.id == id }) else { return }
+        await activity.end(nil, dismissalPolicy: .immediate)
+    }
+
     private nonisolated static func send(_ id: String, _ state: CallActivityAttributes.ContentState, end: Bool, dismissAfter: TimeInterval = 0) async {
         guard let activity = Activity<CallActivityAttributes>.activities.first(where: { $0.id == id }) else { return }
         if end {

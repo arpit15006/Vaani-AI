@@ -9,6 +9,8 @@ struct HomeView: View {
     @State private var testMessage: String?
     @State private var appeared = false
     @State private var tick = 0
+    /// Moves on every half minute, so the smart-wake card goes once its time is too close.
+    @State private var clock = Date.now
     /// The chosen voice, observed so the card updates the moment it changes.
     @AppStorage("vaani.voice") private var voiceID: String?
     /// Bumped when the app comes back, so newly downloaded voices appear.
@@ -28,7 +30,7 @@ struct HomeView: View {
                     greeting
                         .padding(.bottom, 4)
                     if app.usesSampleData { sampleData }
-                    if let plan = app.suggestion, settings.enabled {
+                    if let plan = app.suggestion(at: clock), settings.enabled {
                         SmartWakeCard(plan: plan)
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     }
@@ -48,7 +50,7 @@ struct HomeView: View {
                 .padding(.bottom, 48)
                 .opacity(appeared ? 1 : 0)
                 .offset(y: appeared ? 0 : 20)
-                .animation(.spring(response: 0.5, dampingFraction: 0.85), value: app.suggestion)
+                .animation(.spring(response: 0.5, dampingFraction: 0.85), value: app.suggestion(at: clock))
             }
             .refreshable { await app.refresh() }
             #if DEBUG
@@ -78,6 +80,12 @@ struct HomeView: View {
                 .presentationCornerRadius(32)
         }
         .onAppear { withAnimation(.smooth(duration: 0.8)) { appeared = true } }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                clock = .now
+            }
+        }
         .onChange(of: phase) { _, now in if now == .active { voicesSeen += 1 } }
     }
 

@@ -1,7 +1,7 @@
 import { getDb } from "@/lib/db/mongo"
 import { hitLimit } from "@/lib/db/rate-limit"
 import { createSession, touchSession } from "@/lib/db/sessions"
-import { clientIp, isCrossSite, jsonError, readSessionId, safeTimeZone, writeSessionCookie } from "@/lib/server/http"
+import { clientIp, isCrossSite, isValidTimeZoneOrNull, jsonError, readSessionId, safeTimeZone, writeSessionCookie } from "@/lib/server/http"
 import { sessionPayload } from "@/lib/server/session-payload"
 import { sendDueEmails } from "@/lib/server/actions"
 import { after } from "next/server"
@@ -24,7 +24,8 @@ export async function POST(req: Request) {
   }
 
   const existingId = await readSessionId()
-  let session = existingId ? await touchSession(db, existingId, timeZone) : null
+  // A missing time zone keeps the session's (and its push subscriptions') rather than resetting them to UTC.
+  let session = existingId ? await touchSession(db, existingId, isValidTimeZoneOrNull(body?.timezone) ?? undefined) : null
 
   if (!session) {
     const limit = await hitLimit(db, "new-session", clientIp(req), 30, 60 * 60 * 1000)

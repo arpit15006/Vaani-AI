@@ -31,12 +31,20 @@ nonisolated struct NextCallProvider: TimelineProvider {
         completion(NextCallEntry(date: .now, snapshot: context.isPreview && !saved.paired ? .sample : saved))
     }
 
-    /// Now, then again when the call has rung (so "next" moves on) and at midnight (so yesterday's items go).
+    /// Now, then again after each call rings (so "next" moves on) and each midnight (so yesterday's items go).
     func getTimeline(in context: Context, completion: @escaping (Timeline<NextCallEntry>) -> Void) {
         let snapshot = WidgetSnapshot.load()
-        var dates = [Date.now]
-        if let next = snapshot.nextCall, next > .now { dates.append(next.addingTimeInterval(60)) }
-        if let midnight = Calendar.current.nextDate(after: .now, matching: DateComponents(hour: 0, minute: 1), matchingPolicy: .nextTime) { dates.append(midnight) }
+        let now = Date.now
+        var dates = [now]
+        let rings = (snapshot.upcoming ?? snapshot.nextCall.map { [$0] } ?? []).filter { $0 > now }
+        dates += rings.map { $0.addingTimeInterval(60) }
+        var midnight = now
+        let last = rings.last ?? now
+        repeat {
+            guard let next = Calendar.current.nextDate(after: midnight, matching: DateComponents(hour: 0, minute: 1), matchingPolicy: .nextTime) else { break }
+            dates.append(next)
+            midnight = next
+        } while midnight < last
         let entries = dates.sorted().map { NextCallEntry(date: $0, snapshot: snapshot) }
         completion(Timeline(entries: entries, policy: .after(dates.max()!.addingTimeInterval(60))))
     }
@@ -48,7 +56,7 @@ struct NextCallView: View {
 
     private var s: WidgetSnapshot { entry.snapshot }
     /// The call time, if it's still ahead at this entry's moment.
-    private var next: Date? { s.enabled ? s.nextCall.flatMap { $0 > entry.date ? $0 : nil } : nil }
+    private var next: Date? { s.enabled ? s.firstCall(after: entry.date) : nil }
     private var items: [WidgetSnapshot.Item] { s.hasToday(now: entry.date) ? s.attention : [] }
 
     var body: some View {

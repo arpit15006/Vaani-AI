@@ -28,6 +28,27 @@ function titleFrom(messages: VaaniUIMessage[]): string {
   return text.length > 60 ? `${text.slice(0, 57)}...` : text
 }
 
+/**
+ * Records the user's answers to approvals before the approved tools run, but
+ * only if those approvals are still waiting in the stored chat. Atomic, so of
+ * two requests carrying the same approval (a double tap, a retry) only one
+ * gets true and the tool runs once.
+ */
+export async function claimApprovals(
+  db: Db,
+  sessionId: string,
+  chatId: string,
+  messageId: string,
+  approvalIds: string[],
+  messages: VaaniUIMessage[],
+  now = new Date(),
+): Promise<boolean> {
+  if (approvalIds.length === 0) return false
+  const waiting = approvalIds.map((id) => ({ messages: { $elemMatch: { id: messageId, parts: { $elemMatch: { "approval.id": id, state: "approval-requested" } } } } }))
+  const res = await collections(db).chats.updateOne({ _id: chatId, sessionId, $and: waiting }, { $set: { messages, updatedAt: now } })
+  return res.modifiedCount === 1
+}
+
 export async function saveChat(
   db: Db,
   sessionId: string,

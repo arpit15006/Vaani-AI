@@ -37,24 +37,52 @@ export function RoutinesPanel({ version, onRan }: { version: number; onRan?: () 
     void load()
   }, [load, version])
 
+  // A routine whose next run has come round shows as "due" until the scheduler
+  // picks it up; look again shortly after each one is due, then every minute while any are.
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const times = (routines ?? []).filter((r) => r.enabled && r.nextRunAt).map((r) => Date.parse(r.nextRunAt!))
+    if (!times.length) return
+    const due = times.some((t) => t <= Date.now())
+    const soonest = Math.min(...times.filter((t) => t > Date.now()))
+    const wait = due ? 60_000 : Math.min(soonest - Date.now() + 1_000, 2_147_000_000)
+    const t = setTimeout(() => {
+      setNow(Date.now())
+      void load()
+    }, wait)
+    return () => clearTimeout(t)
+  }, [routines, load])
+
   async function runNow(id: string) {
     setError(null)
     setRunning(id)
-    const res = await fetch(`/api/routines/${id}/run`, { method: "POST" })
-    const data = await res.json().catch(() => ({}))
+    try {
+      const res = await fetch(`/api/routines/${id}/run`, { method: "POST" })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) setError(data.error ?? "Couldn't run it.")
+    } catch {
+      setError("Couldn't run it. Check your connection.")
+    }
     setRunning(null)
-    if (!res.ok) setError(data.error ?? "Couldn't run it.")
     await load()
     onRan?.()
   }
   async function toggle(r: Routine) {
+    setError(null)
     setRoutines((prev) => prev?.map((x) => (x.id === r.id ? { ...x, enabled: !r.enabled } : x)) ?? null)
-    await fetch(`/api/routines/${r.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: !r.enabled }) })
+    const res = await fetch(`/api/routines/${r.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: !r.enabled }) }).catch(() => null)
+    if (!res?.ok) setError(r.enabled ? "Couldn't pause it." : "Couldn't resume it.")
     await load()
   }
   async function remove(id: string) {
+    setError(null)
+    const before = routines
     setRoutines((prev) => prev?.filter((x) => x.id !== id) ?? null)
-    await fetch(`/api/routines/${id}`, { method: "DELETE" })
+    const res = await fetch(`/api/routines/${id}`, { method: "DELETE" }).catch(() => null)
+    if (!res?.ok) {
+      setRoutines(before)
+      setError("Couldn't delete it. Try again.")
+    }
   }
 
   if (routines === null) return <p className="rounded-2xl border border-dashed border-border/80 px-4 py-4 text-center text-xs leading-relaxed text-muted-foreground">Loading…</p>
@@ -90,7 +118,9 @@ export function RoutinesPanel({ version, onRan }: { version: number; onRan?: () 
           <p className="text-xs text-muted-foreground">
             {r.when}
             {!r.enabled && " · paused"}
-            {r.enabled && r.nextRunAt && ` · next ${new Date(r.nextRunAt).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}`}
+            {r.enabled &&
+              r.nextRunAt &&
+              (Date.parse(r.nextRunAt) <= now ? " · due now" : ` · next ${new Date(r.nextRunAt).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}`)}
           </p>
           <p className="text-xs">{r.instruction}</p>
           {r.lastResult && (

@@ -13,6 +13,8 @@ nonisolated struct WidgetSnapshot: Codable, Equatable, Sendable {
     var paired = false
     var enabled = false
     var nextCall: Date?
+    /// The next few calls in order (the first is `nextCall`), so the widget moves on after each rings.
+    var upcoming: [Date]?
     var ringStyle = "alarm"
     /// The date ("yyyy-MM-dd") the briefing below is for.
     var briefingDate: String?
@@ -41,6 +43,11 @@ nonisolated struct WidgetSnapshot: Codable, Equatable, Sendable {
     static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    /// The first call after `date`.
+    func firstCall(after date: Date) -> Date? {
+        (upcoming ?? nextCall.map { [$0] } ?? []).first { $0 > date }
     }
 
     /// Today's briefing is the one the phone has.

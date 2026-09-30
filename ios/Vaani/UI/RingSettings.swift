@@ -69,10 +69,12 @@ struct RingCard: View {
         }
     }
 
+    /// Runs on Done and again as the field loses focus: the alarms are rescheduled only for a real change.
     private func save() {
-        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        RingPreferences.message = trimmed
+        let before = RingPreferences.message
+        RingPreferences.message = message.trimmingCharacters(in: .whitespacesAndNewlines)
         message = RingPreferences.message
+        guard RingPreferences.message != before else { return }
         Task { await app.ringPreferencesChanged() }
     }
 }

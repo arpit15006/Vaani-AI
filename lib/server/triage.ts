@@ -5,11 +5,15 @@ import { senderAddress, triageEmail } from "@/lib/agent/triage"
 import { collections } from "@/lib/db/mongo"
 import type { SessionDoc, TriageDoc } from "@/lib/db/schema"
 import { SESSION_TTL_MS } from "@/lib/db/sessions"
+import { isNoReply } from "@/lib/people/directory"
+import { GoogleAuthExpiredError } from "@/lib/workspace/google"
 import { agentContext } from "./agent-context"
 import { propose } from "./proposals"
 import { backgroundBudget } from "./routines"
 
 const MAX_PER_RUN = 5
+/** Attempts before an email that keeps failing is filed as fyi, so it can't block the rest forever. */
+export const MAX_TRIAGE_FAILURES = 3
 
 /**
  * Triages this session's unread mail that hasn't been triaged yet: one
@@ -20,31 +24,34 @@ export async function triageSession(db: Db, session: SessionDoc, opts: { model?:
   const now = opts.now ?? new Date()
   const { workspace } = agentContext(db, session)
   const unread = await workspace.listEmails({ unreadOnly: true, limit: 10 })
-  const done = new Set((await collections(db).triage.find({ sessionId: session._id, emailId: { $in: unread.map((m) => m.id) } }, { projection: { emailId: 1 } }).toArray()).map((t) => t.emailId))
+  const done = new Set(
+    (await collections(db).triage.find({ sessionId: session._id, emailId: { $in: unread.map((m) => m.id) }, retry: { $ne: true } }, { projection: { emailId: 1 } }).toArray()).map((t) => t.emailId),
+  )
   const todo = unread.filter((m) => !done.has(m.id)).slice(0, MAX_PER_RUN)
   const model = opts.model ?? getModel({ privateData: Boolean(session.google), route: "light" })
   const owner = workspace.owner()
-  const stats = { triaged: 0, drafts: 0, urgent: 0, phishing: 0, skipped: 0 }
+  const stats = { triaged: 0, drafts: 0, urgent: 0, phishing: 0, skipped: 0, failed: 0 }
 
   for (const summary of todo) {
     if (!(await backgroundBudget(db, session._id))) {
       stats.skipped = todo.length - stats.triaged
       break
     }
-    // Claim the email first (atomic upsert): overlapping runs can't draft twice.
+    // Claim the email first (atomic upsert, or taking over a failed attempt): overlapping runs can't draft twice.
     const _id = `${session._id}:${summary.id}`
-    const claim = await collections(db).triage.updateOne(
+    const c = collections(db).triage
+    const claim = await c.updateOne(
       { _id },
       { $setOnInsert: { _id, sessionId: session._id, emailId: summary.id, from: summary.from, subject: summary.subject, category: "fyi", summary: "", by: "model", createdAt: now, expiresAt: new Date(now.getTime() + SESSION_TTL_MS) } satisfies TriageDoc },
       { upsert: true },
     )
-    if (claim.upsertedCount === 0) continue
+    if (claim.upsertedCount === 0 && (await c.updateOne({ _id, retry: true }, { $unset: { retry: "" } })).modifiedCount === 0) continue
     try {
       const email = await workspace.readEmail(summary.id)
       const t = await triageEmail(model, email, owner)
       let proposalId: string | undefined
       const to = senderAddress(email.from)
-      if (t.reply && to && to !== owner.email.toLowerCase()) {
+      if (t.reply && to && to !== owner.email.toLowerCase() && !isNoReply(to)) {
         const p = await propose(db, session, {
           source: "triage",
           sourceLabel: "Inbox triage",
@@ -61,9 +68,21 @@ export async function triageSession(db: Db, session: SessionDoc, opts: { model?:
       if (t.category === "urgent") stats.urgent++
       if (t.category === "phishing") stats.phishing++
     } catch (err) {
-      // Release the claim so the next run retries this email.
-      await collections(db).triage.deleteOne({ _id })
-      throw err
+      // An expired Google connection fails every email alike: release the claim and stop.
+      if (err instanceof GoogleAuthExpiredError) {
+        await c.deleteOne({ _id })
+        throw err
+      }
+      // Anything else may be this one email: count it, let the next run retry, and move on.
+      stats.failed++
+      console.error("[vaani] triage failed for an email:", err instanceof Error ? err.message : err)
+      const failed = await c.findOneAndUpdate({ _id }, { $inc: { failures: 1 } }, { returnDocument: "after" })
+      await c.updateOne(
+        { _id },
+        (failed?.failures ?? 0) >= MAX_TRIAGE_FAILURES
+          ? { $set: { category: "fyi", summary: "Vaani couldn't sort this email.", by: "code" } }
+          : { $set: { retry: true } },
+      )
     }
   }
   return stats

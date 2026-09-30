@@ -26,6 +26,8 @@ export async function runHeadless(opts: {
   now?: Date
   /** "call": spoken on the morning call, rather than a notification. */
   style?: "notification" | "call"
+  /** Stops the run (e.g. a timeout on the call). */
+  abortSignal?: AbortSignal
 }) {
   const owner = opts.workspace.owner()
   const context = [contextNote({ timeZone: opts.timeZone, ownerName: owner.name, ownerEmail: owner.email, demo: opts.workspace.kind === "demo" }, opts.now), ...(opts.notes ?? [])].join(" ")
@@ -38,6 +40,7 @@ export async function runHeadless(opts: {
     maxOutputTokens: 800,
     maxRetries: 1,
     providerOptions: opts.providerOptions,
+    abortSignal: opts.abortSignal,
   })
   return {
     text: result.text.trim(),

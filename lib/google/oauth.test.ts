@@ -1,6 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { randomBytes } from "node:crypto"
-import { GOOGLE_SCOPES, googleConfigured, redirectUriFor, startGoogleAuth, statesMatch } from "./oauth"
+import { OAuth2Client } from "google-auth-library"
+import { encryptSecret } from "@/lib/server/crypto"
+import { GOOGLE_SCOPES, googleAccessToken, googleConfigured, redirectUriFor, startGoogleAuth, statesMatch } from "./oauth"
 
 describe("Google OAuth", () => {
   beforeEach(() => {
@@ -40,6 +42,21 @@ describe("Google OAuth", () => {
     expect(googleConfigured()).toBe(true)
     delete process.env.TOKEN_ENCRYPTION_KEY
     expect(googleConfigured()).toBe(false)
+  })
+
+  it("caches access tokens per refresh token: reconnecting never reuses the old account's token", async () => {
+    let n = 0
+    const spy = vi.spyOn(OAuth2Client.prototype, "getAccessToken").mockImplementation(async function (this: OAuth2Client) {
+      this.credentials.expiry_date = Date.now() + 3600_000
+      return { token: `access-${++n}`, res: null }
+    } as never)
+    const sid = `s_${randomBytes(4).toString("hex")}`
+    const first = encryptSecret("refresh-account-a")
+    expect(await googleAccessToken(sid, first)).toBe("access-1")
+    expect(await googleAccessToken(sid, first)).toBe("access-1") // cached
+    // Same session, reconnected (maybe to another Google account): a fresh token.
+    expect(await googleAccessToken(sid, encryptSecret("refresh-account-b"))).toBe("access-2")
+    spy.mockRestore()
   })
 
   it("derives the callback URL from the request origin", () => {

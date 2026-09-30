@@ -162,14 +162,21 @@ export function EmailCountdown({ id, sendAt, status, onAction }: { id: string; s
   const [left, setLeft] = useState(() => Math.max(0, Math.ceil((Date.parse(sendAt) - Date.now()) / 1000)))
   const current = status ?? "scheduled"
   useEffect(() => {
-    if (current !== "scheduled") return
+    if (current !== "scheduled" && current !== "sending") return
+    // If this device's clock runs ahead of the server's, the first commit can come
+    // back still "scheduled" (or "sending" while another worker sends it); keep
+    // asking, backing off, until it's sent or failed.
+    const RETRY_MS = [0, 1_500, 3_000, 5_000, 8_000, 13_000, 20_000]
+    let tries = 0
+    let nextAt = 0
     const tick = setInterval(() => {
       const secs = Math.max(0, Math.ceil((Date.parse(sendAt) - Date.now()) / 1000))
       setLeft(secs)
-      if (secs === 0) {
-        clearInterval(tick)
-        onAction("commit", id) // server sends too; both paths are idempotent
-      }
+      if (secs > 0 || Date.now() < nextAt) return
+      if (tries >= RETRY_MS.length) return clearInterval(tick)
+      onAction("commit", id) // server sends too; all paths are idempotent
+      tries++
+      nextAt = Date.now() + (RETRY_MS[tries] ?? 0)
     }, 250)
     return () => clearInterval(tick)
   }, [current, sendAt, id, onAction])
@@ -234,10 +241,11 @@ export function ToolCall({
         <div className="space-y-1.5 rounded-xl border border-border/60 bg-background/70 p-3">
           <ApprovalDetails name={name} input={input} titleOf={titleOf} sender={sender} />
         </div>
-        {part.approval.requestReason && (
+        {occurrenceNote(part.approval.requestReason) && <p className="px-1 text-xs text-muted-foreground">{occurrenceNote(part.approval.requestReason)}</p>}
+        {warningOf(part.approval.requestReason) && (
           <p className="flex items-start gap-1.5 rounded-xl bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
             <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
-            {part.approval.requestReason}
+            {warningOf(part.approval.requestReason)}
           </p>
         )}
         <div className="flex gap-2">
@@ -337,3 +345,9 @@ export function ToolCall({
     </div>
   )
 }
+
+// An update or delete names the occurrence first ("Deletes "Daily standup", Thu 1 Oct 10:00-10:15"):
+// that's information, not a warning, so only what follows it is shown in amber.
+const OCCURRENCE = /^(Changes|Deletes) [^\n]*?(?=\. |$)/
+const occurrenceNote = (reason?: string) => reason?.match(OCCURRENCE)?.[0] ?? null
+const warningOf = (reason?: string) => (reason ? reason.replace(OCCURRENCE, "").replace(/^\.\s*/, "").trim() || null : null)

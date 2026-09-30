@@ -5,7 +5,7 @@ import { MockLanguageModelV4 } from "ai/test"
 import { CLIENT_OPTIONS, collections, ensureIndexes } from "@/lib/db/mongo"
 import { createSession, saveWorkspace } from "@/lib/db/sessions"
 import type { SessionDoc } from "@/lib/db/schema"
-import { briefingForCaller, changesSince, createPairCode, getCallSettings, markAnswered, nextCallPlan, prepareCall, redeemDeviceToken, redeemPairCode, runCallPass, saveCallSettings, snoozeCall } from "./calls"
+import { briefingForCaller, CallError, changesSince, createPairCode, getCallSettings, markAnswered, markDeclined, nextCallPlan, prepareCall, redeemDeviceToken, redeemPairCode, runCallPass, saveCallSettings, snoozeCall } from "./calls"
 import type { PushPayload, Sender } from "./push"
 
 // Offline: no weather, and triage (a model call per email) is tested elsewhere.
@@ -152,7 +152,7 @@ describe("serving the briefing", () => {
       { id: "a", title: "Standup", start: "2026-09-25T10:00" },
       { id: "b", title: "Design review", start: "2026-09-25T16:00" },
     ]
-    expect(changesSince(seen, [{ id: "a", title: "Standup", start: "2026-09-25T10:30" }])).toBe("One update since I prepared this: Design review was cancelled, Standup moved to 10:30 AM.")
+    expect(changesSince(seen, [{ id: "a", title: "Standup", start: "2026-09-25T10:30" }])).toBe("A few updates since I prepared this: Design review is no longer on today's calendar and Standup moved to 10:30 AM.")
     expect(changesSince(seen, seen)).toBeNull()
   })
 })
@@ -246,11 +246,111 @@ describe("per-day times and smart wake", () => {
     expect(got.overrides).toEqual({ "2099-01-01": "05:30" })
   })
 
+  it("ignores meetings that have already started or ended", async () => {
+    // It's 19:45, the call is at 19:49, and the day's 10 AM standup is long over.
+    const s = await setup("19:49")
+    const plan = await nextCallPlan(db, s.session, ist("19:45"))
+    expect(plan?.callAt).toBe("2026-09-25T19:49")
+    expect(plan?.suggest).toBeNull()
+  })
+
+  it("never suggests a time that has passed or leaves no time to prepare", async () => {
+    // At 09:45 the 10:00 standup is 15 minutes away: calling earlier can't help.
+    const s = await setup("09:55")
+    expect((await nextCallPlan(db, s.session, ist("09:45")))?.suggest).toBeNull()
+    // At 08:50 an hour before (09:00) has passed, but 09:10 still leaves 50 minutes.
+    expect((await nextCallPlan(db, s.session, ist("08:50")))?.suggest).toBe("09:10")
+  })
+
   it("suggests an earlier call when the first meeting is too close", async () => {
     const s = await setup("09:30") // the demo's standup is at 10:00
     const plan = await nextCallPlan(db, s.session, ist("05:00"))
     expect(plan).toMatchObject({ callAt: "2026-09-25T09:30", first: { title: "Daily standup", at: "10 AM" }, suggest: "09:00" })
     await saveCallSettings(db, s.session, { enabled: true, time: "06:00", days: EVERY_DAY, timeZone: TZ })
     expect((await nextCallPlan(db, s.session, ist("05:00")))?.suggest).toBeNull()
+  })
+})
+
+describe("edge cases", () => {
+  it("answered hours late, it's a briefing as of now, not the stale morning one", async () => {
+    const s = await setup()
+    await simulate(s, "05:45", "05:46")
+    const b = await briefingForCaller(db, s.session, { timeZone: TZ, now: ist("11:30") })
+    expect(b.id).toBe("2026-09-25~1130")
+    const today = b.sections.find((x) => x.id === "today")!.text
+    // The 10 AM standup is over: it isn't read out, and nothing is "first" any more.
+    expect(today).not.toMatch(/10 AM/)
+    expect(b.sections[0].text).toMatch(/^Good morning/)
+  })
+
+  it("an evening briefing says good evening and only what's left of the day", async () => {
+    const s = await setup()
+    const b = await briefingForCaller(db, s.session, { timeZone: TZ, now: ist("19:45") })
+    expect(b.sections[0].text).toMatch(/^Good evening/)
+    expect(b.sections[0].title).toBe("Good evening")
+    expect(b.sections.find((x) => x.id === "today")!.text).toMatch(/That's all your meetings for today/)
+    expect(b.sections.at(-1)!.text).toMatch(/Have a good evening/)
+  })
+
+  it("refuses days far away and impossible dates", async () => {
+    const s = await setup()
+    await expect(briefingForCaller(db, s.session, { timeZone: TZ, date: "2020-01-01", now: ist("06:00") })).rejects.toBeInstanceOf(CallError)
+    await expect(briefingForCaller(db, s.session, { timeZone: TZ, date: "2026-02-30", now: ist("06:00") })).rejects.toBeInstanceOf(CallError)
+  })
+
+  it("keeps the settings alive while calls are in use", async () => {
+    const s = await setup()
+    await collections(db).callSettings.updateOne({ _id: s.session._id }, { $set: { expiresAt: ist("06:30") } })
+    await runCallPass(db, { now: ist("05:50"), model: null })
+    const after = await collections(db).callSettings.findOne({ _id: s.session._id })
+    expect(after!.expiresAt.getTime()).toBeGreaterThan(ist("06:30", "2026-10-30").getTime())
+  })
+
+  it("a declined call gets no missed-call nudge", async () => {
+    const s = await setup()
+    await simulate(s, "05:50", "06:20", async (hhmm) => {
+      if (hhmm === "06:01") await markDeclined(db, s.session, "2026-09-25")
+    })
+    expect(s.pushes.map((p) => p.payload.title)).toEqual(["Vaani is calling"])
+  })
+
+  it("the missed-call nudge opens the briefing, not another ring", async () => {
+    const s = await setup()
+    await simulate(s, "05:50", "06:05")
+    expect(s.pushes[1].payload.url).toBe("/call?id=2026-09-25&missed=1")
+  })
+
+  it("a call-back answered early is made at once", async () => {
+    const s = await setup()
+    await snoozeCall(db, s.session, { from: "2026-09-25", minutes: 30, now: ist("06:01") })
+    const b = await briefingForCaller(db, s.session, { timeZone: TZ, date: "2026-09-25~0631", now: ist("06:10") })
+    expect(b.sections.length).toBeGreaterThan(2)
+  })
+
+  it("changing the time after the phone rang as a call doesn't ring it again", async () => {
+    const s = await setup()
+    await simulate(s, "05:45", "05:46")
+    const _id = `${s.session._id}:2026-09-25`
+    await collections(db).callBriefings.updateOne({ _id }, { $set: { callRungAt: ist("06:00") } })
+    await saveCallSettings(db, s.session, { enabled: true, time: "07:00", days: EVERY_DAY, timeZone: TZ }, ist("06:04"))
+    expect(await collections(db).callBriefings.findOne({ _id })).not.toBeNull()
+  })
+
+  it("a changed time drops the briefing prepared for the old one", async () => {
+    const s = await setup()
+    await simulate(s, "05:45", "05:46")
+    await saveCallSettings(db, s.session, { enabled: true, time: "07:00", days: EVERY_DAY, timeZone: TZ }, ist("05:50"))
+    expect(await collections(db).callBriefings.findOne({ _id: `${s.session._id}:2026-09-25` })).toBeNull()
+  })
+
+  it("rings the next day's 00:05 call even right after a 23:50 one", async () => {
+    const s = await setup("23:50")
+    await saveCallSettings(db, s.session, { enabled: true, time: "23:50", days: EVERY_DAY, timeZone: TZ, webPush: true, perDay: { "6": "00:05" } }, ist("23:00"))
+    await simulate(s, "23:35", "23:59")
+    for (let t = new Date("2026-09-26T00:00:00+05:30").getTime(); t <= new Date("2026-09-26T00:07:00+05:30").getTime(); t += 60_000) {
+      s.setClock(new Date(t))
+      await runCallPass(db, { send: s.send, now: new Date(t), model: null })
+    }
+    expect(s.pushes.filter((p) => p.payload.title === "Vaani is calling").map((p) => p.payload.url)).toEqual(["/call?id=2026-09-25", "/call?id=2026-09-26"])
   })
 })

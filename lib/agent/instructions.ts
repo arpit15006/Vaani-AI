@@ -45,7 +45,10 @@ export function contextNote(opts: { timeZone: string; ownerName: string; ownerEm
   const workspace = opts.demo
     ? "sandboxed demo with fictional data (actions are real inside the sandbox only)"
     : "the user's real Google Calendar and Gmail (be precise with names, dates and recipients)"
-  return `[Context] Now: ${describeNow(opts.timeZone, now)} (${nowLocal(opts.timeZone, now)}), ${opts.timeZone}. Next 7 days: ${upcomingDays(opts.timeZone, now)}. User: ${opts.ownerName} <${opts.ownerEmail}>. Workspace: ${workspace}.`
+  const local = nowLocal(opts.timeZone, now)
+  // Just after midnight, people still mean the day that is starting when they say "tomorrow".
+  const lateNight = Number(local.slice(11, 13)) < 4 ? ` It's after midnight: "tomorrow"/"kal" may mean later today (${local.slice(0, 10)}); confirm which date before changing anything.` : ""
+  return `[Context] Now: ${describeNow(opts.timeZone, now)} (${local}), ${opts.timeZone}. Next 7 days: ${upcomingDays(opts.timeZone, now)}. User: ${opts.ownerName} <${opts.ownerEmail}>. Workspace: ${workspace}.${lateNight}`
 }
 
 /**

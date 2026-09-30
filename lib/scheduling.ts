@@ -10,7 +10,13 @@ export interface Slot {
 }
 
 /** All-day or multi-day blocks (holidays, trips) mark a day but don't block meeting times. */
-const isAllDay = (e: CalendarEvent) => e.start.endsWith("T00:00") && minutesBetween(e.start, e.end) >= 24 * 60
+export const isAllDay = (e: Pick<CalendarEvent, "start" | "end">) => e.start.endsWith("T00:00") && minutesBetween(e.start, e.end) >= 24 * 60
+
+/** Minutes a start may lie behind "now" and still count as now (a meeting that just began). */
+export const PAST_GRACE_MIN = 15
+
+/** True if a local start time has already passed (beyond the grace), e.g. "gym at 7" said at 20:30. */
+export const startsInPast = (start: string, now: string) => start < addMinutes(now, -PAST_GRACE_MIN)
 
 const overlaps = (aStart: string, aEnd: string, bStart: string, bEnd: string) => aStart < bEnd && bStart < aEnd
 

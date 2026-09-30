@@ -10,8 +10,11 @@ const s = (v: unknown) => (typeof v === "string" ? v : "")
 /**
  * The one-line description on an approval card. Built by code from the exact
  * input that will run, so a model (or an MCP client) can't word its way past it.
+ * With the event's start, an update or delete names the occurrence (a weekly
+ * standup has one per week).
  */
-export function describeProposal(tool: ActionTool, input: Record<string, unknown>, eventTitle?: string): string {
+export function describeProposal(tool: ActionTool, input: Record<string, unknown>, eventTitle?: string, eventStart?: string): string {
+  const when = eventStart ? ` (${eventStart.slice(0, 10)} ${eventStart.slice(11, 16)})` : ""
   switch (tool) {
     case "create_event":
       return `Create "${s(input.title)}" on ${s(input.date)} at ${s(input.startTime)} (${Number(input.durationMinutes ?? 60)} min)${input.location ? ` at ${s(input.location)}` : ""}`
@@ -22,10 +25,10 @@ export function describeProposal(tool: ActionTool, input: Record<string, unknown
         input.newDurationMinutes && `make it ${Number(input.newDurationMinutes)} min`,
         input.newLocation && `set location to ${s(input.newLocation)}`,
       ].filter(Boolean)
-      return `Change "${eventTitle ?? s(input.eventId)}": ${changes.join(", ") || "no changes"}`
+      return `Change "${eventTitle ?? s(input.eventId)}"${when}: ${changes.join(", ") || "no changes"}`
     }
     case "delete_event":
-      return `Delete "${eventTitle ?? s(input.eventId)}"`
+      return `Delete "${eventTitle ?? s(input.eventId)}"${when}`
     case "send_email":
       return `Email ${s(input.to)}: "${s(input.subject)}"`
   }
