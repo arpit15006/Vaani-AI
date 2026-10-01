@@ -164,10 +164,13 @@ export function endFor(start: string, meeting?: { start: string; end: string }):
 }
 
 /** What she tells the user afterwards, and the one question if a change is waiting. */
-export function callbackFor(call: Pick<OutboundCallDoc, "contact" | "outcome" | "status" | "meeting" | "summary" | "purpose">, today: string): { say: string; question?: string } {
+export function callbackFor(call: Pick<OutboundCallDoc, "contact" | "outcome" | "status" | "meeting" | "summary" | "purpose"> & { provider?: OutboundCallDoc["provider"]; error?: string }, today: string): { say: string; question?: string } {
   const who = firstName(call.contact.name)
   const o = call.outcome ?? { kind: "unknown" as const }
   const notes = o.notes ? ` ${o.notes.replace(/\s+/g, " ").trim().replace(/[.!?]?$/, ".")}` : ""
+  // Reached through a WhatsApp link: nobody "picked up", they opened it or didn't.
+  if (call.provider === "link" && call.status === "no_answer") return { say: `I sent ${who} a WhatsApp link to talk to me, but they haven't opened it. Want me to try again, or email instead?` }
+  if (call.provider === "link" && call.status === "failed") return { say: `My WhatsApp message to ${who} didn't go through.${call.error ? ` ${call.error.replace(/[.!?]?$/, ".")}` : ""}` }
   switch (call.status === "done" || call.status === "voicemail" ? o.kind : call.status) {
     case "no_answer":
       return { say: `I called ${who}, but there was no answer. Want me to try again later, or send a message instead?` }

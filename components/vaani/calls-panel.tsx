@@ -24,7 +24,10 @@ interface PublicCall {
   summary: string | null
   outcome: { kind: OutcomeKind; proposedStart?: string; proposedEnd?: string; free?: boolean; notes?: string } | null
   transcript: { role: "agent" | "user"; text: string; at: number }[]
-  followUp: { proposalId?: string; callbackId?: string; status: "none" | "waiting" | "approved" | "rejected" | "told"; toldBy?: "email" | "call" } | null
+  followUp: { proposalId?: string; callbackId?: string; status: "none" | "waiting" | "approved" | "rejected" | "told"; toldBy?: "email" | "call" | "whatsapp" } | null
+  /** "link": a WhatsApp link they talk to Vaani through in the browser. */
+  via?: "phone" | "link"
+  openedAt?: string | null
   confirms: string | null
   error: string | null
   createdAt: string
@@ -125,8 +128,10 @@ function Transcript({ turns, name }: { turns: PublicCall["transcript"]; name: st
 }
 
 function CallRow({ call }: { call: PublicCall }) {
-  const chip = STATUS_CHIP[call.status]
   const running = isRunning(call)
+  // A link waits to be opened, then they're talking: no "Calling…".
+  const linkChip = call.via === "link" && running ? { ...STATUS_CHIP.calling, text: call.openedAt ? "Talking…" : "Link sent" } : call.via === "link" && call.status === "no_answer" ? { ...STATUS_CHIP.no_answer, text: "Not opened" } : null
+  const chip = linkChip ?? STATUS_CHIP[call.status]
   const line = outcomeLine(call)
   return (
     <li data-call={call.status} className="animate-rise space-y-2 rounded-2xl border border-border/60 bg-background/70 p-4 text-sm">
@@ -157,7 +162,7 @@ function CallRow({ call }: { call: PublicCall }) {
         <p className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-200">Waiting for your OK (see Requests)</p>
       )}
       {call.followUp?.status === "told" && (
-        <p className="text-xs text-muted-foreground">{call.contact.name} has been told{call.followUp.toldBy === "call" ? " by phone" : call.followUp.toldBy === "email" ? " by email" : ""}.</p>
+        <p className="text-xs text-muted-foreground">{call.contact.name} has been told{call.followUp.toldBy === "call" ? " by phone" : call.followUp.toldBy === "email" ? " by email" : call.followUp.toldBy === "whatsapp" ? " on WhatsApp" : ""}.</p>
       )}
       <Transcript turns={call.transcript} name={call.contact.name} />
     </li>

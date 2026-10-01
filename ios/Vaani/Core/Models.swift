@@ -382,12 +382,19 @@ nonisolated struct OutboundCall: Codable, Equatable, Identifiable, Sendable {
     var confirms: String? = nil
     var error: String? = nil
     let createdAt: String
+    /// "link": a WhatsApp link they talk to Vaani through in the browser; "phone": a call.
+    var via: String? = nil
+    var openedAt: String? = nil
 
     /// Still on the line, or about to be: worth polling.
     var isLive: Bool { status == "queued" || status == "calling" }
 
     var statusLabel: String {
-        switch status {
+        if via == "link" {
+            if isLive { return openedAt == nil ? "Link sent" : "Talking…" }
+            if status == "no_answer" { return "Not opened" }
+        }
+        return switch status {
         case "queued": "Calling soon"
         case "calling": "Calling…"
         case "done": "Done"

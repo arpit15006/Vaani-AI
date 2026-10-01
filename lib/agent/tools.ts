@@ -32,7 +32,7 @@ export interface ToolDeps {
   }
   /** Phone calls Vaani makes for the user (connected accounts with a phone line only). */
   outbound?: {
-    start: (input: { name: string; phone: string; purpose: "remind" | "message" | "reschedule" | "ask"; message: string; meetingId?: string; mayReschedule?: boolean }) => Promise<{ id: string; status: string; script: { opening: string; says: string; ifAsked: string } }>
+    start: (input: { name: string; phone: string; purpose: "remind" | "message" | "reschedule" | "ask"; message: string; meetingId?: string; mayReschedule?: boolean }) => Promise<{ id: string; status: string; via: "phone" | "link"; script: { opening: string; says: string; ifAsked: string } }>
   }
   /** User's timezone, for "now" in slot search. */
   timeZone?: string
@@ -331,12 +331,18 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
 
     call_contact: tool({
       description:
-        "Phone someone for the user: remind them about a meeting, pass on a message, ask to move a meeting, or ask a question. Vaani makes the call in her own voice, reports back, and never agrees to anything without the user (user approves the script first). Get the number from find_contact.",
+        "Talk to someone for the user by voice (a phone call, or a WhatsApp link to talk to Vaani in their browser): remind them about a meeting, pass on a message, ask to move a meeting, or ask a question. Vaani talks in her own voice, reports back, and never agrees to anything without the user (user approves the script first). Get the number from find_contact.",
       inputSchema: callContactInput,
       execute: async (input) => {
         if (!deps.outbound) return { unavailable: "Phone calls need a connected Google account with a phone line set up. Offer to email instead." }
         const call = await deps.outbound.start(input)
-        return { calling: { id: call.id, status: call.status, name: input.name }, next: "Say you're calling them now and will report back when it's done; the user gets a call from you with the outcome." }
+        return {
+          calling: { id: call.id, status: call.status, name: input.name, via: call.via },
+          next:
+            call.via === "link"
+              ? "Say you've sent them a WhatsApp link to talk to you, and you'll let the user know how it went once they have."
+              : "Say you're calling them now and will report back when it's done; the user gets a call from you with the outcome.",
+        }
       },
     }),
 

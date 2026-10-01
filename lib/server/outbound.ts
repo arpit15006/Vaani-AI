@@ -11,7 +11,8 @@ import type { CallBriefingDoc, OutboundCallDoc, OutboundPurpose, PhoneContactDoc
 import { SESSION_TTL_MS } from "@/lib/db/sessions"
 import { findConflicts, findFreeSlots } from "@/lib/scheduling"
 import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
-import { agentsConfigured, AgentsError, getConversation, placeCall, placeSipCall, registerTwilioCall, type Conversation } from "@/lib/voice/eleven-agents"
+import { agentsConfigured, AgentsError, getConversation, placeCall, placeSipCall, registerTwilioCall, signedUrl, type Conversation } from "@/lib/voice/eleven-agents"
+import { confirmationMessage, isTalkToken, messageStatus, NOT_REACHABLE_CODES, SANDBOX_NUMBER, sendWhatsApp, talkMessage, talkToken, whatsappConfig, WhatsAppError } from "@/lib/voice/whatsapp"
 import { afterDialTwiml, callStatus, conferenceTwiml, dial, scriptToken, sipHandoverTwiml, sorryTwiml, twilioConfig, type TwilioCallStatus } from "@/lib/voice/twilio"
 import { variablesFor } from "@/lib/voice/agent-def"
 import { soundsAlike } from "@/lib/voice/names"
@@ -67,16 +68,21 @@ export async function unavailableReason(db: Db, session: SessionDoc): Promise<st
 }
 
 /** How calls go out: through ElevenLabs' imported number, or dialled by us with Twilio and handed over by SIP. */
-function lineOf(setup: VoiceSetupDoc | null): { kind: "eleven"; phoneNumberId: string } | { kind: "twilio_stream" } | { kind: "twilio_conf"; phoneNumberId: string } | { kind: "twilio_sip"; sipNumber: string } | null {
+type Line = { kind: "eleven"; phoneNumberId: string } | { kind: "link" } | { kind: "twilio_stream" } | { kind: "twilio_conf"; phoneNumberId: string } | { kind: "twilio_sip"; sipNumber: string }
+
+function lineOf(setup: VoiceSetupDoc | null): Line | null {
   if (!setup?.agentId) return null
   if (setup.phoneNumberId) return { kind: "eleven", phoneNumberId: setup.phoneNumberId }
   // Dialled by us with Twilio, for accounts without an importable number. Each needs a paid Twilio account
   // (a trial refuses streams, SIP and SIP domains), so it's only used when VOICE_LINE names it.
   const line = process.env.VOICE_LINE
-  if (!twilioConfig()) return null
-  if (line === "stream") return { kind: "twilio_stream" }
-  if (line === "conf" && setup.conf) return { kind: "twilio_conf", phoneNumberId: setup.conf.phoneNumberId }
-  if (line === "sip" && setup.sip) return { kind: "twilio_sip", sipNumber: setup.sip.number }
+  if (twilioConfig()) {
+    if (line === "stream") return { kind: "twilio_stream" }
+    if (line === "conf" && setup.conf) return { kind: "twilio_conf", phoneNumberId: setup.conf.phoneNumberId }
+    if (line === "sip" && setup.sip) return { kind: "twilio_sip", sipNumber: setup.sip.number }
+  }
+  // Free: a WhatsApp message with a link; they talk to the agent in their browser.
+  if (whatsappConfig() && (!line || line === "link")) return { kind: "link" }
   return null
 }
 
@@ -187,6 +193,7 @@ interface StartDeps {
   place?: typeof placeCall
   dial?: typeof dial
   joinSip?: typeof placeSipCall
+  whatsapp?: typeof sendWhatsApp
 }
 
 /** Vets the request, writes the call, and asks the provider to dial. Throws OutboundError with a sentence she can say. */
@@ -273,6 +280,7 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
   })
   // What the agent reads at the start of the call, kept so the SIP path can hand it over when ElevenLabs asks.
   await col.updateOne({ _id: doc._id }, { $set: { initiation: { variables, override } } })
+  if (line.kind === "link") return sendTalkLink(db, { ...doc, initiation: { variables, override } }, { userName: owner.name, today, baseUrl: setup.baseUrl, now, send: deps.whatsapp })
   try {
     let set: Partial<OutboundCallDoc>
     if (line.kind === "eleven") {
@@ -292,6 +300,99 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
     console.error("[vaani] outbound call failed to start:", error)
     throw new OutboundError(/verified/i.test(error) ? "The phone line can only call numbers verified with it (it's a trial line)." : "The call couldn't be placed right now.", 502)
   }
+}
+
+// ---- The link path: WhatsApp a link, they talk to the agent in the browser ----
+
+export const TALK_HOURS = 24
+/** Starts allowed per link (a dropped connection can be reopened, a link can't be farmed). */
+const TALK_STARTS = 6
+
+/** What the message says it's about: "the Design review tomorrow at 4 pm", "a quick question". */
+function aboutLine(call: Pick<OutboundCallDoc, "meeting" | "purpose">, today: string): string {
+  if (call.meeting) return `the ${call.meeting.title} ${spokenWhen(call.meeting.start, today)}`
+  return call.purpose === "ask" ? "a quick question" : call.purpose === "reschedule" ? "moving a meeting" : "a quick message"
+}
+
+async function sendTalkLink(db: Db, doc: OutboundCallDoc, p: { userName: string; today: string; baseUrl: string; now: Date; send?: typeof sendWhatsApp }): Promise<OutboundCallDoc> {
+  const col = collections(db).outboundCalls
+  const wa = whatsappConfig()!
+  const token = talkToken()
+  const url = `${p.baseUrl}/talk/${token}`
+  const expiresAt = new Date(p.now.getTime() + TALK_HOURS * 60 * 60_000)
+  try {
+    const m = await (p.send ?? sendWhatsApp)(wa, { to: doc.contact.phone, body: talkMessage({ userName: p.userName, contactName: doc.contact.name, about: aboutLine(doc, p.today), url, hours: TALK_HOURS }) })
+    const talk = { token, url, messageSid: m.sid, sentAt: p.now, expiresAt }
+    await col.updateOne({ _id: doc._id }, { $set: { provider: "link", talk, status: "calling", startedAt: p.now, updatedAt: p.now } })
+    return { ...doc, provider: "link", talk, status: "calling", startedAt: p.now }
+  } catch (err) {
+    const error = err instanceof Error ? err.message : "The message couldn't be sent."
+    await col.updateOne({ _id: doc._id }, { $set: { provider: "link", status: "failed", error: error.slice(0, 300), updatedAt: new Date() } })
+    console.error("[vaani] talk link failed to send:", error)
+    const join = process.env.TWILIO_WHATSAPP_JOIN
+    throw new OutboundError(
+      err instanceof WhatsAppError && err.code !== undefined && NOT_REACHABLE_CODES.has(err.code)
+        ? `${firstName(doc.contact.name)} can't get WhatsApp messages from me yet. On this free line they first send ${join ? `"${join}"` : "the join code"} to ${SANDBOX_NUMBER} on WhatsApp.`
+        : "The WhatsApp message couldn't be sent right now.",
+      502,
+    )
+  }
+}
+
+/** The talk page's view of a link: who's asking, about what, and whether it can still be used. */
+export async function talkFor(db: Db, token: string, now = new Date()) {
+  if (!isTalkToken(token)) return null
+  const call = await collections(db).outboundCalls.findOne({ "talk.token": token })
+  if (!call?.talk) return null
+  const session = await collections(db).sessions.findOne({ _id: call.sessionId }, { projection: { "google.name": 1 } })
+  const userName = firstName(session?.google?.name?.trim() || "Your contact")
+  const today = nowLocal(call.timeZone, now).slice(0, 10)
+  const state = call.status === "calling" || call.status === "queued" ? (call.talk.expiresAt < now ? "expired" : "open") : "done"
+  return { state: state as "open" | "expired" | "done", userName, contactName: firstName(call.contact.name), about: aboutLine(call, today), expiresAt: call.talk.expiresAt.toISOString() }
+}
+
+export class TalkError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+  }
+}
+
+/** A browser asks to start talking: a one-time URL to the agent, with this call's variables. */
+export async function startTalk(db: Db, token: string, deps: { signed?: typeof signedUrl; conversation?: typeof getConversation } = {}, now = new Date()) {
+  if (!isTalkToken(token)) throw new TalkError("This link isn't valid.", 404)
+  const col = collections(db).outboundCalls
+  const call = await col.findOne({ "talk.token": token })
+  if (!call?.talk) throw new TalkError("This link isn't valid.", 404)
+  if (call.status !== "calling" && call.status !== "queued") throw new TalkError("This conversation is already over. Thank you!", 410)
+  if (call.talk.expiresAt < now) throw new TalkError("This link has expired.", 410)
+  if ((call.talk.starts ?? 0) >= TALK_STARTS) throw new TalkError("This link has been used too many times.", 429)
+  // A conversation already on it: still going (another tab), or over (then the sweep settles it).
+  if (call.conversationId) {
+    const conv = await (deps.conversation ?? getConversation)(call.conversationId).catch(() => null)
+    if (conv && (conv.status === "in-progress" || conv.status === "initiated" || conv.status === "processing")) throw new TalkError("You're already talking to Vaani in another window.", 409)
+    if (conv && conv.status === "done" && (conv.transcript ?? []).some((t) => t.role === "user" && t.message?.trim())) throw new TalkError("This conversation is already over. Thank you!", 410)
+    await col.updateOne({ _id: call._id }, { $unset: { conversationId: 1 } })
+  }
+  const setup = await voiceSetup(db)
+  if (!setup?.agentId) throw new TalkError("Vaani isn't available right now.", 503)
+  const { signed_url } = await (deps.signed ?? signedUrl)(setup.agentId)
+  await col.updateOne({ _id: call._id }, { $inc: { "talk.starts": 1 }, $set: { "talk.openedAt": call.talk.openedAt ?? now, updatedAt: now } })
+  const override = call.initiation?.override as { tts?: { voice_id?: string } } | undefined
+  return {
+    signedUrl: signed_url,
+    dynamicVariables: call.initiation?.variables ?? { call_id: call._id },
+    ...(override?.tts?.voice_id && { overrides: { tts: { voiceId: override.tts.voice_id } } }),
+  }
+}
+
+/** The browser is connected: the conversation id, so the sweep and the webhook can settle the call. */
+export async function talkStarted(db: Db, token: string, conversationId: unknown, now = new Date()): Promise<boolean> {
+  if (!isTalkToken(token) || typeof conversationId !== "string" || !/^conv_[A-Za-z0-9]{8,64}$/.test(conversationId)) return false
+  const r = await collections(db).outboundCalls.updateOne({ "talk.token": token, status: { $in: ["calling", "queued"] } }, { $set: { conversationId, agentJoinedAt: now, updatedAt: now } })
+  return r.matchedCount === 1
 }
 
 // ---- Tools the agent calls while on the line ----
@@ -478,6 +579,18 @@ export async function afterProposalDecided(db: Db, session: SessionDoc, proposal
       console.error("[vaani] confirmation email failed:", err instanceof Error ? err.message : err)
     }
   }
+  // Reached by WhatsApp: the confirmation goes the same way, as a message.
+  const wa = whatsappConfig()
+  if (call.provider === "link" && wa) {
+    try {
+      await sendWhatsApp(wa, { to: call.contact.phone, body: confirmationMessage({ userName, contactName: call.contact.name, text: `Hi ${who}, ${firstName(userName)} is fine with ${spokenWhen(start, today)}, so the ${call.meeting.title} is moved to then. It's in the calendar. Thanks!` }) })
+      await col.updateOne({ _id: call._id }, { $set: { "followUp.status": "told", "followUp.toldBy": "whatsapp", updatedAt: now } })
+      return `I've messaged ${who} on WhatsApp to confirm.`
+    } catch (err) {
+      console.error("[vaani] confirmation WhatsApp failed:", err instanceof Error ? err.message : err)
+      return `I couldn't message ${who} on WhatsApp. You might want to tell them yourself.`
+    }
+  }
   try {
     const confirm = await startCall(
       db,
@@ -499,7 +612,25 @@ export async function afterProposalDecided(db: Db, session: SessionDoc, proposal
 export async function checkCall(db: Db, call: OutboundCallDoc, now = new Date()): Promise<OutboundCallDoc> {
   if (call.status !== "calling" && call.status !== "queued") return call
   const col = collections(db).outboundCalls
-  const age = now.getTime() - (call.startedAt ?? call.createdAt).getTime()
+  const age = now.getTime() - (call.talk?.openedAt ?? call.startedAt ?? call.createdAt).getTime()
+  if (call.provider === "link" && !call.conversationId) {
+    const talk = call.talk
+    if (!talk) return call
+    // Never opened in time: like a call nobody picked up.
+    if (talk.expiresAt < now) return (await finishCall(db, call, { conversation_id: "", status: "done", transcript: [], metadata: { call_duration_secs: 0 } }, now)) ?? call
+    // Once, shortly after sending: did WhatsApp deliver it? (Not joined the sandbox, a wrong number.)
+    const wa = whatsappConfig()
+    if (wa && talk.messageSid && !talk.deliveryCheckedAt && now.getTime() - talk.sentAt.getTime() > 20_000) {
+      await col.updateOne({ _id: call._id }, { $set: { "talk.deliveryCheckedAt": now } })
+      const m = await messageStatus(wa, talk.messageSid).catch(() => null)
+      if (m && (m.status === "failed" || m.status === "undelivered")) {
+        const why = m.error_code && NOT_REACHABLE_CODES.has(m.error_code) ? `${firstName(call.contact.name)} hasn't joined Vaani's WhatsApp yet` : `WhatsApp said: ${m.error_message ?? m.status}`
+        await col.updateOne({ _id: call._id, status: { $in: ["queued", "calling"] } }, { $set: { error: why, updatedAt: now } })
+        return (await finishCall(db, { ...call, error: why }, { conversation_id: "", status: "failed", transcript: [], metadata: { call_duration_secs: 0 } }, now)) ?? call
+      }
+    }
+    return (await col.findOne({ _id: call._id })) ?? call
+  }
   if (!call.conversationId) {
     // Dialled by us: until the person answers there's no conversation, so Twilio's word is what there is.
     if (call.provider?.startsWith("twilio_") && call.callSid && !(call.checkedAt && now.getTime() - call.checkedAt.getTime() < CHECK_EVERY_MS)) {
@@ -515,6 +646,11 @@ export async function checkCall(db: Db, call: OutboundCallDoc, now = new Date())
   await col.updateOne({ _id: call._id }, { $set: { checkedAt: now } })
   try {
     const conv = await getConversation(call.conversationId)
+    // A link opened but nobody spoke (a dropped connection, a closed tab): the link stays usable.
+    if (call.provider === "link" && (conv.status === "done" || conv.status === "failed") && !(conv.transcript ?? []).some((t) => t.role === "user" && t.message?.trim()) && call.talk && call.talk.expiresAt > now) {
+      await col.updateOne({ _id: call._id, conversationId: call.conversationId }, { $unset: { conversationId: 1 }, $set: { updatedAt: now } })
+      return (await col.findOne({ _id: call._id })) ?? call
+    }
     if (conv.status === "done" || conv.status === "failed") return (await finishCall(db, call, conv, now)) ?? ((await col.findOne({ _id: call._id })) ?? call)
     if (age > STALE_MIN * 60_000) return (await finishCall(db, call, { ...conv, status: "failed" }, now)) ?? call
   } catch (err) {
@@ -698,6 +834,9 @@ export function publicCall(c: OutboundCallDoc) {
     confirms: c.confirms ?? null,
     error: c.error ?? null,
     createdAt: c.createdAt.toISOString(),
+    /** "link": a WhatsApp link they talk through in the browser; "phone": a phone call. */
+    via: c.provider === "link" ? "link" : "phone",
+    openedAt: c.talk?.openedAt?.toISOString() ?? null,
   }
 }
 

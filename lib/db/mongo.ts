@@ -100,6 +100,7 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.outboundCalls.createIndex({ sessionId: 1, createdAt: -1 }),
     c.outboundCalls.createIndex({ status: 1, startedAt: 1 }),
     c.outboundCalls.createIndex({ conversationId: 1 }),
+    c.outboundCalls.createIndex({ "talk.token": 1 }, { sparse: true }),
   ])
 }
 

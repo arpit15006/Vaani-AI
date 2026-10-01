@@ -32,7 +32,7 @@ export function describeProposal(tool: ActionTool, input: Record<string, unknown
     case "send_email":
       return `Email ${s(input.to)}: "${s(input.subject)}"`
     case "call_contact":
-      return `Call ${s(input.name)} (${s(input.phone)}) and say: "${s(input.message).slice(0, 160)}${s(input.message).length > 160 ? "…" : ""}"`
+      return `Talk to ${s(input.name)} (${s(input.phone)}) for you and say: "${s(input.message).slice(0, 160)}${s(input.message).length > 160 ? "…" : ""}"`
   }
 }
 

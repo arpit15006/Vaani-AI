@@ -134,6 +134,9 @@ export async function registerTwilioCall(p: { agentId: string; from: string; to:
   return { twiml: text, conversationId: text.match(/name="conversation_id" value="([^"]+)"/)?.[1] ?? null }
 }
 
+/** A one-time URL a browser opens to talk to the agent (valid for a few minutes). */
+export const signedUrl = (agentId: string) => call<{ signed_url: string }>(`/v1/convai/conversation/get-signed-url?agent_id=${encodeURIComponent(agentId)}`, {}, 10_000)
+
 export interface Conversation {
   conversation_id: string
   status: "initiated" | "in-progress" | "processing" | "done" | "failed"

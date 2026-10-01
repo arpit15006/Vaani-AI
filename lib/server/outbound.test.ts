@@ -6,7 +6,8 @@ import { createSession } from "@/lib/db/sessions"
 import type { SessionDoc } from "@/lib/db/schema"
 import { DemoWorkspace } from "@/lib/workspace/demo"
 import type { Conversation } from "@/lib/voice/eleven-agents"
-import { addContact, afterProposalDecided, callForCaller, carrierUpdate, carrierUpdateBySid, checkCall, finishCall, finishFromWebhook, initiationData, joinAgent, listContacts, matchPhones, OutboundError, removeContact, sipDomainTwiml, startCall, syncCalls, toolCheckTime, toolKeyOk, toolReportOutcome, twimlFor, unavailableReason, voiceStatus } from "./outbound"
+import { addContact, afterProposalDecided, callForCaller, carrierUpdate, carrierUpdateBySid, checkCall, finishCall, finishFromWebhook, initiationData, joinAgent, listContacts, matchPhones, OutboundError, removeContact, sipDomainTwiml, startCall, startTalk, syncCalls, talkFor, talkStarted, toolCheckTime, toolKeyOk, toolReportOutcome, twimlFor, unavailableReason, voiceStatus } from "./outbound"
+import { WhatsAppError } from "@/lib/voice/whatsapp"
 import { approveProposal, rejectProposal } from "./proposals"
 import { briefingForCaller } from "./calls"
 
@@ -529,5 +530,133 @@ describe("dialled by us, streamed to the agent (a Twilio trial)", () => {
     const xml = await twimlFor(db, call._id, {}, ist("10:00:20"), { register: async () => { throw new Error("down") } })
     expect(xml).toContain("<Say>")
     expect((await collections(db).outboundCalls.findOne({ _id: call._id }))?.error).toContain("down")
+  })
+})
+
+describe("a WhatsApp link they talk through in the browser (free)", () => {
+  const sent: { to: string; body: string }[] = []
+  const fakeSend = async (_c: unknown, p: { to: string; body: string }) => {
+    sent.push(p)
+    return { sid: `SM${sent.length}`, status: "queued" }
+  }
+  beforeEach(async () => {
+    sent.splice(0)
+    placed.splice(0)
+    await collections(db).voiceSetup.updateOne({ _id: "eleven" }, { $unset: { phoneNumberId: 1, phoneNumber: 1, conf: 1, sip: 1 } })
+    const { forgetSetupCache } = await import("./outbound")
+    forgetSetupCache()
+    process.env.TWILIO_ACCOUNT_SID = "AC1"
+    process.env.TWILIO_AUTH_TOKEN = "tok"
+    delete process.env.VOICE_LINE
+    vi.restoreAllMocks()
+  })
+  const signed = async () => ({ signed_url: "wss://agent.example/one-time" })
+  const tokenOf = async (id: string) => (await collections(db).outboundCalls.findOne({ _id: id }))!.talk!.token
+
+  it("sends a WhatsApp message in Vaani's voice with the link, and nothing is dialled", async () => {
+    const me = await owner()
+    const meeting = await meetingToday(me)
+    const call = await startCall(db, me, { name: "Priya Sharma", phone: "+919876543210", purpose: "remind", message: "Arpit is running late.", meetingId: meeting.id }, { workspace: workspaceOf(me), timeZone: TZ, now: ist("10:00"), place, whatsapp: fakeSend })
+    expect(call.provider).toBe("link")
+    expect(call.status).toBe("calling")
+    expect(placed).toHaveLength(0)
+    expect(sent[0].to).toBe("+919876543210")
+    const body = sent[0].body
+    expect(body.startsWith("*Vaani* · Arpit's assistant")).toBe(true)
+    expect(body).toContain(`Hi Priya, Arpit asked me to get in touch about the ${meeting.title} today at`)
+    expect(body).toContain(`https://v.example/talk/${call.talk!.token}`)
+    expect(body).toContain("_This link works for 24 hours.")
+    expect(call.talk!.token).toMatch(/^[A-Za-z0-9_-]{22}$/)
+  })
+
+  it("explains the sandbox when WhatsApp can't reach them", async () => {
+    const me = await owner()
+    process.env.TWILIO_WHATSAPP_JOIN = "join bright-tiger"
+    const refuse = async () => {
+      throw new WhatsAppError("Recipient not in sandbox", 400, 63015)
+    }
+    const err = await startCall(db, me, { name: "Priya", phone: "+919876543210", purpose: "message", message: "Hello there." }, { workspace: workspaceOf(me), timeZone: TZ, now: ist("10:00"), place, whatsapp: refuse }).catch((e) => e)
+    expect(err).toBeInstanceOf(OutboundError)
+    expect(err.message).toBe(`Priya can't get WhatsApp messages from me yet. On this free line they first send "join bright-tiger" to +14155238886 on WhatsApp.`)
+    expect((await collections(db).outboundCalls.findOne({}, { sort: { createdAt: -1 } }))?.status).toBe("failed")
+    delete process.env.TWILIO_WHATSAPP_JOIN
+  })
+
+  it("opens a conversation with the call's variables and voice, follows it, and lets a dropped one be reopened", async () => {
+    const me = await owner()
+    await collections(db).callSettings.insertOne({ _id: me._id, enabled: false, time: "07:00", days: [1], timeZone: TZ, webPush: false, voice: "voiceXYZ", updatedAt: new Date(), expiresAt: new Date(Date.now() + 86_400_000) })
+    const call = await startCall(db, me, { name: "Priya Sharma", phone: "+919876543210", purpose: "ask", message: "Can you make Friday?" }, { workspace: workspaceOf(me), timeZone: TZ, now: ist("10:00"), place, whatsapp: fakeSend })
+    const token = await tokenOf(call._id)
+
+    expect(await talkFor(db, token, ist("10:05"))).toMatchObject({ state: "open", userName: "Arpit", contactName: "Priya", about: "a quick question" })
+    expect(await talkFor(db, "nope")).toBeNull()
+
+    const s1 = await startTalk(db, token, { signed }, ist("10:05"))
+    expect(s1.signedUrl).toBe("wss://agent.example/one-time")
+    expect(s1.dynamicVariables).toMatchObject({ call_id: call._id, contact_name: "Priya", user_name: "Arpit Patel" })
+    expect(s1.overrides).toEqual({ tts: { voiceId: "voiceXYZ" } })
+    expect(await talkStarted(db, token, "conv_abcdefgh1")).toBe(true)
+    expect(await talkStarted(db, token, "not a conversation")).toBe(false)
+
+    // Still talking in another tab: no second conversation.
+    await expect(startTalk(db, token, { signed, conversation: async () => ({ conversation_id: "conv_abcdefgh1", status: "in-progress" }) }, ist("10:06"))).rejects.toThrow(/another window/)
+
+    // The connection dropped before they said anything: the link works again, and the call isn't over.
+    provider.getConversation.mockResolvedValueOnce({ conversation_id: "conv_abcdefgh1", status: "done", transcript: [{ role: "agent", message: "Hi, this is Vaani.", time_in_call_secs: 0 }] })
+    const after = await checkCall(db, (await collections(db).outboundCalls.findOne({ _id: call._id }))!, ist("10:07"))
+    expect(after.status).toBe("calling")
+    expect(after.conversationId).toBeUndefined()
+    await startTalk(db, token, { signed }, ist("10:08"))
+    await talkStarted(db, token, "conv_abcdefgh2")
+
+    // This time they talked: it ends like a call, and the call-back tells the user.
+    provider.getConversation.mockResolvedValueOnce(conversation({ conversation_id: "conv_abcdefgh2", analysis: { transcript_summary: "Priya can't make Friday.", data_collection_results: { outcome: { value: "declined" }, notes: { value: "She's away." } } } }))
+    const done = await checkCall(db, (await collections(db).outboundCalls.findOne({ _id: call._id }))!, ist("10:20"))
+    expect(done.status).toBe("done")
+    expect(done.outcome?.kind).toBe("declined")
+    expect(await talkFor(db, token, ist("10:21"))).toMatchObject({ state: "done" })
+    await expect(startTalk(db, token, { signed }, ist("10:21"))).rejects.toThrow(/already over/)
+  })
+
+  it("an unopened link expires like an unanswered call, and says so", async () => {
+    const me = await owner()
+    const call = await startCall(db, me, { name: "Priya", phone: "+919876543210", purpose: "message", message: "Hello there." }, { workspace: workspaceOf(me), timeZone: TZ, now: ist("10:00"), place, whatsapp: fakeSend })
+    await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { "talk.deliveryCheckedAt": ist("10:01") } })
+    const token = await tokenOf(call._id)
+    expect((await checkCall(db, (await collections(db).outboundCalls.findOne({ _id: call._id }))!, ist("20:00"))).status).toBe("calling")
+    await expect(startTalk(db, token, { signed }, ist("11:00", "2026-10-02"))).rejects.toThrow(/expired/)
+    const done = await checkCall(db, (await collections(db).outboundCalls.findOne({ _id: call._id }))!, ist("11:00", "2026-10-02"))
+    expect(done.status).toBe("no_answer")
+    const b = await briefingForCaller(db, me, { timeZone: TZ, date: done.followUp!.callbackId, now: ist("11:01", "2026-10-02") })
+    expect(b.callback?.say).toBe("I sent Priya a WhatsApp link to talk to me, but they haven't opened it. Want me to try again, or email instead?")
+  })
+
+  it("notices when WhatsApp didn't deliver it", async () => {
+    const me = await owner()
+    const call = await startCall(db, me, { name: "Priya", phone: "+919876543210", purpose: "message", message: "Hello there." }, { workspace: workspaceOf(me), timeZone: TZ, now: ist("10:00"), place, whatsapp: fakeSend })
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ sid: "SM1", status: "undelivered", error_code: 63016, error_message: "Outside the window" }), { status: 200 }))
+    const after = await checkCall(db, (await collections(db).outboundCalls.findOne({ _id: call._id }))!, ist("10:01"))
+    expect(after.status).toBe("failed")
+    expect(after.error).toBe("Priya hasn't joined Vaani's WhatsApp yet")
+  })
+
+  it("on the user's yes, tells them on WhatsApp", async () => {
+    const me = await owner()
+    const meeting = await meetingToday(me)
+    const call = await startCall(db, me, { name: "Priya Sharma", phone: "+919876543210", purpose: "remind", message: "Running late.", meetingId: meeting.id, mayReschedule: true }, { workspace: workspaceOf(me), timeZone: TZ, now: ist("10:00"), place, whatsapp: fakeSend })
+    const token = await tokenOf(call._id)
+    await talkStarted(db, token, "conv_abcdefgh3")
+    const done = await finishCall(db, (await collections(db).outboundCalls.findOne({ _id: call._id }))!, conversation({ conversation_id: "conv_abcdefgh3" }), ist("10:05"))
+    const proposal = (await collections(db).proposals.findOne({ _id: done!.followUp!.proposalId }))!
+    const posts: string[] = []
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      posts.push(String(init?.body ?? ""))
+      return new Response(JSON.stringify({ sid: "SM9", status: "queued" }), { status: 201 })
+    })
+    expect(await afterProposalDecided(db, me, proposal, true, ist("10:06"))).toBe("I've messaged Priya on WhatsApp to confirm.")
+    const body = new URLSearchParams(posts[0]).get("Body") ?? ""
+    expect(body).toContain("*Vaani* · Arpit's assistant")
+    expect(body).toContain("Arpit is fine with tomorrow at 4 pm")
+    expect((await collections(db).outboundCalls.findOne({ _id: call._id }))?.followUp).toMatchObject({ status: "told", toldBy: "whatsapp" })
   })
 })

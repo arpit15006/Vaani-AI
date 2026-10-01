@@ -189,7 +189,8 @@ private struct OutboundCallRow: View {
     }
 
     private var symbol: String {
-        switch call.status {
+        if call.via == "link", call.isLive { return call.openedAt == nil ? "link" : "waveform" }
+        return switch call.status {
         case "queued", "calling": "phone.fill"
         case "no_answer": "phone.down.fill"
         case "voicemail": "recordingtape"

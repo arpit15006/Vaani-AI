@@ -1,0 +1,85 @@
+// WhatsApp through Twilio: the message that carries a talk link. On a trial,
+// that's the sandbox number, and a contact joins it once by messaging it.
+// Server-side only.
+
+import { randomBytes } from "node:crypto"
+
+export interface WhatsAppConfig {
+  sid: string
+  token: string
+  /** "whatsapp:+14155238886" (Twilio's sandbox) unless TWILIO_WHATSAPP_FROM says otherwise. */
+  from: string
+}
+
+export const SANDBOX_NUMBER = "+14155238886"
+
+export function whatsappConfig(): WhatsAppConfig | null {
+  const sid = process.env.TWILIO_ACCOUNT_SID
+  const token = process.env.TWILIO_AUTH_TOKEN
+  if (!sid || !token) return null
+  const from = (process.env.TWILIO_WHATSAPP_FROM || SANDBOX_NUMBER).replace(/^whatsapp:/, "")
+  return { sid, token, from: `whatsapp:${from}` }
+}
+
+export class WhatsAppError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: number,
+  ) {
+    super(message)
+  }
+}
+
+/** Twilio's codes for "they haven't joined the sandbox" or "no open 24-hour window". */
+export const NOT_REACHABLE_CODES = new Set([63015, 63016, 63003, 63024, 21211, 21408, 21610, 21614])
+
+async function api<T>(c: WhatsAppConfig, path: string, form?: Record<string, string>): Promise<T> {
+  const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${c.sid}${path}`, {
+    method: form ? "POST" : "GET",
+    headers: { authorization: `Basic ${Buffer.from(`${c.sid}:${c.token}`).toString("base64")}`, ...(form && { "content-type": "application/x-www-form-urlencoded" }) },
+    ...(form && { body: new URLSearchParams(form).toString() }),
+    signal: AbortSignal.timeout(15_000),
+  })
+  const body = (await res.json().catch(() => null)) as (T & { message?: string; code?: number }) | null
+  if (!res.ok) throw new WhatsAppError((body?.message ?? `Twilio returned ${res.status}`).slice(0, 300), res.status, body?.code)
+  return body as T
+}
+
+export async function sendWhatsApp(c: WhatsAppConfig, p: { to: string; body: string }): Promise<{ sid: string; status: string }> {
+  return api(c, "/Messages.json", { From: c.from, To: `whatsapp:${p.to}`, Body: p.body })
+}
+
+export type MessageStatus = "queued" | "sending" | "sent" | "delivered" | "read" | "undelivered" | "failed" | "accepted" | "scheduled" | "canceled" | "receiving" | "received"
+
+export const messageStatus = (c: WhatsAppConfig, sid: string) => api<{ sid: string; status: MessageStatus; error_code: number | null; error_message: string | null }>(c, `/Messages/${sid}.json`)
+
+/** The link's secret part: 128 bits, URL-safe. */
+export const talkToken = () => randomBytes(16).toString("base64url")
+export const isTalkToken = (t: unknown): t is string => typeof t === "string" && /^[A-Za-z0-9_-]{22}$/.test(t)
+
+/**
+ * The WhatsApp message, in Vaani's voice: who she is, why she's writing, and
+ * the one thing to do. WhatsApp's own formatting (*bold*, _italic_); the link
+ * unfurls into the talk page's card.
+ */
+export function talkMessage(p: { userName: string; contactName: string; about: string; url: string; hours: number }): string {
+  const user = p.userName.trim().split(/\s+/)[0] || p.userName
+  const contact = p.contactName.trim().split(/\s+/)[0] || p.contactName
+  return [
+    `*Vaani* · ${user}'s assistant`,
+    "",
+    `Hi ${contact}, ${user} asked me to get in touch about ${p.about}.`,
+    "",
+    "It takes a minute. Tap the link and talk to me in your browser, no app needed:",
+    p.url,
+    "",
+    `_This link works for ${p.hours} hours. Vaani is an AI assistant; ${user} sees a summary of what we talk about._`,
+  ].join("\n")
+}
+
+/** A short confirmation once the user decided ("it's moved"). */
+export function confirmationMessage(p: { userName: string; contactName: string; text: string }): string {
+  const user = p.userName.trim().split(/\s+/)[0] || p.userName
+  return [`*Vaani* · ${user}'s assistant`, "", p.text].join("\n")
+}
