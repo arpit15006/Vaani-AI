@@ -210,7 +210,7 @@ describe("the agent definition", () => {
     expect(vars.options).toContain("none")
   })
   it("keeps calls short and the voice cheap", () => {
-    const def = agentDefinition({ toolIds: ["t1"], voiceId: "v", llm: { kind: "groq", model: "llama", secretId: "s" } })
+    const def = agentDefinition({ toolIds: ["t1"], voiceId: "v", llm: { kind: "groq", model: "llama", secretId: "s", url: "https://v.example/api/voice/llm" } })
     expect(def.conversation_config.conversation.max_duration_seconds).toBe(180)
     expect(def.conversation_config.tts.model_id).toBe("eleven_flash_v2")
     expect(def.conversation_config.agent.prompt.llm).toBe("custom-llm")

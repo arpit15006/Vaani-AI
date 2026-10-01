@@ -43,11 +43,7 @@ export async function runVoiceSetup(db: Db, input: SetupInput): Promise<{ setup:
     steps.push("stored the tool key")
   }
   const llm = input.llm ?? "groq"
-  if (llm === "groq" && !secretIds.groq) {
-    if (!groqKey) throw new Error("GROQ_API_KEY is not set")
-    secretIds.groq = byName("vaani-groq-") ?? (await createSecret(`vaani-groq-${Date.now()}`, groqKey)).secret_id
-    steps.push("stored the Groq key")
-  }
+  if (llm === "groq" && !groqKey) throw new Error("GROQ_API_KEY is not set")
   const made = (await listTools().catch(() => ({ tools: [] }))).tools
   for (const t of made) if (!toolIds[t.tool_config.name] && (t.tool_config.name === "check_time" || t.tool_config.name === "report_outcome")) toolIds[t.tool_config.name] = t.id
 
@@ -69,7 +65,8 @@ export async function runVoiceSetup(db: Db, input: SetupInput): Promise<{ setup:
     toolIds: Object.values(toolIds),
     voiceId: input.voiceId ?? DEFAULT_VOICE,
     initWebhook: { url: `${baseUrl}/api/voice/init`, secretId: secretIds.toolKey },
-    llm: llm === "groq" ? { kind: "groq", model: process.env.VOICE_AGENT_MODEL || "llama-3.3-70b-versatile", secretId: secretIds.groq } : { kind: "eleven", model: llm },
+    // Groq, through our own endpoint (the tool key is the bearer), so the request is trimmed and failures are recorded.
+    llm: llm === "groq" ? { kind: "groq", model: process.env.VOICE_AGENT_MODEL || "llama-3.3-70b-versatile", secretId: secretIds.toolKey, url: `${baseUrl}/api/voice/llm` } : { kind: "eleven", model: llm },
   })
   let agentId = existing?.agentId
   if (agentId) {

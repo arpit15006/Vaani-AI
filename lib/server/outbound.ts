@@ -576,7 +576,9 @@ export async function joinAgent(db: Db, callId: string, deps: { joinSip?: typeof
   const call = await col.findOneAndUpdate({ _id: callId, provider: "twilio_conf", status: "calling", agentJoinedAt: { $exists: false } }, { $set: { agentJoinedAt: now } }, { returnDocument: "after" })
   if (!call || !setup?.conf) return false
   try {
-    const r = await (deps.joinSip ?? placeSipCall)({ agentId: setup.agentId, phoneNumberId: setup.conf.phoneNumberId, to: setup.conf.number, variables: call.initiation?.variables ?? { call_id: call._id }, override: call.initiation?.override })
+    // Her leg is answered a moment before Twilio seats her in the room, so an opening line would be lost: she waits for the "hello".
+    const override = { ...(call.initiation?.override ?? {}), agent: { first_message: "" } }
+    const r = await (deps.joinSip ?? placeSipCall)({ agentId: setup.agentId, phoneNumberId: setup.conf.phoneNumberId, to: setup.conf.number, variables: call.initiation?.variables ?? { call_id: call._id }, override })
     if (!r.success) throw new AgentsError(r.message || "The agent couldn't dial in.", 502)
     await col.updateOne({ _id: call._id }, { $set: { conversationId: r.conversation_id ?? undefined, updatedAt: now } })
     return true

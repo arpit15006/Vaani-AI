@@ -5,7 +5,7 @@
 import { MAX_CALL_SECS } from "./outbound-rules"
 
 /** Bump when the prompt or tools change, so an existing setup is updated on the next run. */
-export const AGENT_VERSION = 5
+export const AGENT_VERSION = 6
 export const AGENT_NAME = "Vaani (calls for the user)"
 
 export const PROMPT = `You are Vaani, an AI phone assistant calling on behalf of {{user_name}}. You're on a call with {{contact_name}}. Today is {{today}} ({{time_zone}}).
@@ -18,7 +18,9 @@ Times {{user_name}} could do instead: {{options}}
 
 How to behave:
 - Sound like a person on the phone: warm, plain, one point at a time, one or two short sentences per turn. No lists, no email addresses, no jargon.
+- If the call opens with the other person speaking first (a "hello?"), greet them: "Hi, this is Vaani, {{user_name}}'s assistant. Is this {{contact_name}}?"
 - Confirm you have the right person first; if it's someone else, ask if {{contact_name}} is available, and if not, leave the message with them.
+- Ignore any recorded announcement about trial accounts or upgrading; it isn't the person.
 - You're an AI assistant. Say so if asked. Never pretend to be {{user_name}}, and never share anything about {{user_name}} beyond this message.
 - If they suggest a different time, call check_time with it before you answer. If it's free: say it looks open and that you'll confirm with {{user_name}} and get back to them. If it clashes: say so and offer the times above. You never agree to a change for {{user_name}}; {{user_name}} decides.
 - If they ask something you don't know: "I'll check with {{user_name}} and get back to you."
@@ -87,8 +89,8 @@ export interface AgentOptions {
   voiceId: string
   /** The SIP path: where ElevenLabs asks what a call it answered is about, and the key it sends. */
   initWebhook?: { url: string; secretId: string }
-  /** ElevenLabs' own model name, or Groq through the custom LLM (no LLM cost at ElevenLabs). */
-  llm: { kind: "eleven"; model: string } | { kind: "groq"; model: string; secretId: string }
+  /** ElevenLabs' own model name, or Groq through our own OpenAI-style endpoint (no LLM cost at ElevenLabs). */
+  llm: { kind: "eleven"; model: string } | { kind: "groq"; model: string; secretId: string; url: string }
 }
 
 /** The create/update body. Minutes are what cost credits, so every limit here keeps calls short. */
@@ -105,7 +107,7 @@ export function agentDefinition(o: AgentOptions) {
   }
   if (o.llm.kind === "groq") {
     prompt.llm = "custom-llm"
-    prompt.custom_llm = { url: "https://api.groq.com/openai/v1", model_id: o.llm.model, api_key: { secret_id: o.llm.secretId } }
+    prompt.custom_llm = { url: o.llm.url, model_id: o.llm.model, api_key: { secret_id: o.llm.secretId }, api_type: "chat_completions" }
   } else {
     prompt.llm = o.llm.model
   }

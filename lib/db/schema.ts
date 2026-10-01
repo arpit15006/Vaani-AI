@@ -481,6 +481,8 @@ export interface VoiceSetupDoc {
   toolIds: Record<string, string>
   secretIds: Record<string, string>
   baseUrl: string
+  /** The last thing the model endpoint had to say about a failure, for diagnosis. */
+  lastLlm?: { kind: string; detail: string; at: Date }
   /** Bumped when the agent definition changes, so an old setup is refreshed. */
   version: number
   updatedAt: Date

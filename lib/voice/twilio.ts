@@ -83,8 +83,10 @@ export function sipPassword(): string {
 export async function ensureSipDomain(c: TwilioConfig, p: { voiceUrl: string; password: string }): Promise<SipDomain> {
   const domains = (await call<{ domains: { sid: string; domain_name: string }[] }>(c, "/SIP/Domains.json")).domains
   let domain = domains.find((d) => d.domain_name.startsWith("vaani-"))
-  if (domain) await call(c, `/SIP/Domains/${domain.sid}.json`, { VoiceUrl: p.voiceUrl, VoiceMethod: "POST" })
-  else domain = await call<{ sid: string; domain_name: string }>(c, "/SIP/Domains.json", { DomainName: `vaani-${randomBytes(3).toString("hex")}.sip.twilio.com`, FriendlyName: "Vaani", VoiceUrl: p.voiceUrl, VoiceMethod: "POST" })
+  // Secure: the agent encrypts its audio (SRTP), which a domain refuses unless told to expect it.
+  const settings = { VoiceUrl: p.voiceUrl, VoiceMethod: "POST", Secure: "true" }
+  if (domain) await call(c, `/SIP/Domains/${domain.sid}.json`, settings)
+  else domain = await call<{ sid: string; domain_name: string }>(c, "/SIP/Domains.json", { DomainName: `vaani-${randomBytes(3).toString("hex")}.sip.twilio.com`, FriendlyName: "Vaani", ...settings })
 
   const lists = (await call<{ credential_lists: { sid: string; friendly_name: string }[] }>(c, "/SIP/CredentialLists.json")).credential_lists
   const list = lists.find((l) => l.friendly_name === "Vaani") ?? (await call<{ sid: string }>(c, "/SIP/CredentialLists.json", { FriendlyName: "Vaani" }))
