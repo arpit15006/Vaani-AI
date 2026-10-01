@@ -280,7 +280,7 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
     const error = err instanceof Error ? err.message : "The call couldn't be placed."
     await col.updateOne({ _id: doc._id }, { $set: { status: "failed", error: error.slice(0, 300), updatedAt: new Date() } })
     console.error("[vaani] outbound call failed to start:", error)
-    throw new OutboundError(/trial|verified/i.test(error) ? "The phone line can only call numbers verified with it (it's a trial line)." : "The call couldn't be placed right now.", 502)
+    throw new OutboundError(/verified/i.test(error) ? "The phone line can only call numbers verified with it (it's a trial line)." : "The call couldn't be placed right now.", 502)
   }
 }
 

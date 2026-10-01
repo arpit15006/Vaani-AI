@@ -49,7 +49,8 @@ export type TwilioCallStatus = "queued" | "ringing" | "in-progress" | "completed
  * are retried without.
  */
 export async function dial(c: TwilioConfig, p: { to: string; url: string; statusUrl?: string; ringSeconds?: number }): Promise<{ sid: string; status: TwilioCallStatus }> {
-  const base = { From: c.from, To: p.to, Url: p.url, Method: "POST" }
+  // A trial account accepts nothing beyond these three (Twilio POSTs to the URL by default).
+  const base = { From: c.from, To: p.to, Url: p.url }
   const extras = { ...(p.statusUrl && { StatusCallback: p.statusUrl, StatusCallbackMethod: "POST" }), ...(p.ringSeconds && { Timeout: String(p.ringSeconds) }) }
   try {
     return await call(c, "/Calls.json", { ...base, ...extras })
