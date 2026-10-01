@@ -1,5 +1,6 @@
+import { after } from "next/server"
 import { collections, getDb } from "@/lib/db/mongo"
-import { twimlFor } from "@/lib/server/outbound"
+import { joinAgent, twimlFor } from "@/lib/server/outbound"
 import { sorryTwiml, twilioConfig, validScriptToken, validTwilioSignature } from "@/lib/voice/twilio"
 
 export const maxDuration = 30
@@ -23,7 +24,10 @@ async function handle(req: Request, id: string) {
   }
   if (!ok) return new Response("Unauthorized.", { status: 401 })
   try {
-    return new Response(await twimlFor(db!, id, form), { headers: { "content-type": "text/xml" } })
+    const xml = await twimlFor(db!, id, form)
+    // The conference path: the person is in the room; the agent dials in right after this answer goes out.
+    if (xml.includes("<Conference")) after(() => joinAgent(db!, id))
+    return new Response(xml, { headers: { "content-type": "text/xml" } })
   } catch (err) {
     console.error("[vaani] twiml failed:", err instanceof Error ? err.message : err)
     return new Response(sorryTwiml(), { headers: { "content-type": "text/xml" } })

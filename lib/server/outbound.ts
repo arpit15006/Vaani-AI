@@ -11,8 +11,8 @@ import type { CallBriefingDoc, OutboundCallDoc, OutboundPurpose, PhoneContactDoc
 import { SESSION_TTL_MS } from "@/lib/db/sessions"
 import { findConflicts, findFreeSlots } from "@/lib/scheduling"
 import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
-import { agentsConfigured, AgentsError, getConversation, placeCall, type Conversation } from "@/lib/voice/eleven-agents"
-import { afterDialTwiml, callStatus, dial, scriptToken, sipHandoverTwiml, sorryTwiml, twilioConfig, type TwilioCallStatus } from "@/lib/voice/twilio"
+import { agentsConfigured, AgentsError, getConversation, placeCall, placeSipCall, type Conversation } from "@/lib/voice/eleven-agents"
+import { afterDialTwiml, callStatus, conferenceTwiml, dial, scriptToken, sipHandoverTwiml, sorryTwiml, twilioConfig, type TwilioCallStatus } from "@/lib/voice/twilio"
 import { variablesFor } from "@/lib/voice/agent-def"
 import { soundsAlike } from "@/lib/voice/names"
 import { callbackFor, CONFIRM_CALL_SECS, confirmMessage, endFor, firstName, MAX_CALL_SECS, MINUTES_PER_MONTH, purposeLine, scriptFor, settle, spokenWhen, startProblem, asOutcome, parseProposedTime } from "@/lib/voice/outbound-rules"
@@ -67,12 +67,16 @@ export async function unavailableReason(db: Db, session: SessionDoc): Promise<st
 }
 
 /** How calls go out: through ElevenLabs' imported number, or dialled by us with Twilio and handed over by SIP. */
-function lineOf(setup: VoiceSetupDoc | null): { kind: "eleven"; phoneNumberId: string } | { kind: "twilio_sip"; sipNumber: string } | null {
+function lineOf(setup: VoiceSetupDoc | null): { kind: "eleven"; phoneNumberId: string } | { kind: "twilio_conf"; phoneNumberId: string } | { kind: "twilio_sip"; sipNumber: string } | null {
   if (!setup?.agentId) return null
   if (setup.phoneNumberId) return { kind: "eleven", phoneNumberId: setup.phoneNumberId }
+  if (setup.conf && twilioConfig()) return { kind: "twilio_conf", phoneNumberId: setup.conf.phoneNumberId }
   if (setup.sip && twilioConfig()) return { kind: "twilio_sip", sipNumber: setup.sip.number }
   return null
 }
+
+/** The room both legs of a conference call meet in. */
+const roomOf = (callId: string) => `vaani-${callId}`
 
 /** Seconds of calls this calendar month (UTC), including a reservation for ones still running. */
 export async function monthSeconds(db: Db, now = new Date()): Promise<number> {
@@ -177,6 +181,7 @@ interface StartDeps {
   /** For tests: the providers. */
   place?: typeof placeCall
   dial?: typeof dial
+  joinSip?: typeof placeSipCall
 }
 
 /** Vets the request, writes the call, and asks the provider to dial. Throws OutboundError with a sentence she can say. */
@@ -272,7 +277,7 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
     } else {
       const base = setup.baseUrl
       const r = await (deps.dial ?? dial)(twilioConfig()!, { to: phone, url: `${base}/api/voice/twiml/${doc._id}?k=${scriptToken(doc._id, process.env.VOICE_TOOL_SECRET ?? "")}`, statusUrl: `${base}/api/voice/status`, ringSeconds: 25 })
-      set = { provider: "twilio_sip", callSid: r.sid, carrierStatus: r.status }
+      set = { provider: line.kind, callSid: r.sid, carrierStatus: r.status }
     }
     await col.updateOne({ _id: doc._id }, { $set: { ...set, status: "calling", startedAt: now, updatedAt: now } })
     return { ...doc, ...set, status: "calling", startedAt: now }
@@ -492,7 +497,7 @@ export async function checkCall(db: Db, call: OutboundCallDoc, now = new Date())
   const age = now.getTime() - (call.startedAt ?? call.createdAt).getTime()
   if (!call.conversationId) {
     // Dialled by us: until the person answers there's no conversation, so Twilio's word is what there is.
-    if (call.provider === "twilio_sip" && call.callSid && !(call.checkedAt && now.getTime() - call.checkedAt.getTime() < CHECK_EVERY_MS)) {
+    if ((call.provider === "twilio_sip" || call.provider === "twilio_conf") && call.callSid && !(call.checkedAt && now.getTime() - call.checkedAt.getTime() < CHECK_EVERY_MS)) {
       await col.updateOne({ _id: call._id }, { $set: { checkedAt: now } })
       const tw = twilioConfig()
       const st = tw ? await callStatus(tw, call.callSid).catch(() => null) : null
@@ -554,10 +559,46 @@ export async function twimlFor(db: Db, callId: string, form: Record<string, stri
     await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { dialResult: result, updatedAt: now } })
     return afterDialTwiml(form.DialCallStatus === "completed")
   }
-  if (!call || !setup?.sip || (call.status !== "calling" && call.status !== "queued")) return sorryTwiml()
+  if (!call || !setup || (call.status !== "calling" && call.status !== "queued")) return sorryTwiml()
   if (form.AnsweredBy?.startsWith("machine")) await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { carrierStatus: "machine" } })
   await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { answeredAt: now, updatedAt: now, ...(form.CallSid && !call.callSid && { callSid: form.CallSid }) } })
-  return sipHandoverTwiml({ sipNumber: setup.sip.number, callId: call._id, actionUrl: `${setup.baseUrl}/api/voice/twiml/${call._id}?k=${scriptToken(call._id, process.env.VOICE_TOOL_SECRET ?? "")}` })
+  const action = `${setup.baseUrl}/api/voice/twiml/${call._id}?k=${scriptToken(call._id, process.env.VOICE_TOOL_SECRET ?? "")}`
+  // The conference path: they wait in the room a moment while the agent dials in (the route schedules joinAgent).
+  if (call.provider === "twilio_conf" && setup.conf) return conferenceTwiml(roomOf(call._id), { greet: true })
+  if (!setup.sip) return sorryTwiml()
+  return sipHandoverTwiml({ sipNumber: setup.sip.number, callId: call._id, actionUrl: action })
+}
+
+/** The conference path: once the person is in the room, the agent dials into it with the call's variables. Once per call. */
+export async function joinAgent(db: Db, callId: string, deps: { joinSip?: typeof placeSipCall } = {}, now = new Date()): Promise<boolean> {
+  const col = collections(db).outboundCalls
+  const setup = await voiceSetup(db)
+  const call = await col.findOneAndUpdate({ _id: callId, provider: "twilio_conf", status: "calling", agentJoinedAt: { $exists: false } }, { $set: { agentJoinedAt: now } }, { returnDocument: "after" })
+  if (!call || !setup?.conf) return false
+  try {
+    const r = await (deps.joinSip ?? placeSipCall)({ agentId: setup.agentId, phoneNumberId: setup.conf.phoneNumberId, to: setup.conf.number, variables: call.initiation?.variables ?? { call_id: call._id }, override: call.initiation?.override })
+    if (!r.success) throw new AgentsError(r.message || "The agent couldn't dial in.", 502)
+    await col.updateOne({ _id: call._id }, { $set: { conversationId: r.conversation_id ?? undefined, updatedAt: now } })
+    return true
+  } catch (err) {
+    console.error("[vaani] agent couldn't join the call:", err instanceof Error ? err.message : err)
+    await col.updateOne({ _id: call._id }, { $set: { error: `The agent couldn't join: ${err instanceof Error ? err.message : "unknown"}`.slice(0, 300), updatedAt: now } })
+    return false
+  }
+}
+
+/** The SIP domain's script: the agent has dialled in; put it in the room named by the call id it carries. */
+export async function sipDomainTwiml(db: Db, form: Record<string, string>, now = new Date()): Promise<string> {
+  const header = form["SipHeader_X-Vaani-Call"] ?? form["SipHeader_X-VAANI-CALL"] ?? form["SipHeader_x-vaani-call"]
+  const col = collections(db).outboundCalls
+  let call = header && /^oc_[a-f0-9]{12}$/.test(header) ? await col.findOne({ _id: header, status: "calling" }) : null
+  if (!call) {
+    // No header came through: the one call whose agent was asked to dial in just now.
+    const recent = await col.find({ provider: "twilio_conf", status: "calling", agentJoinedAt: { $gte: new Date(now.getTime() - 2 * 60_000) } }).sort({ agentJoinedAt: -1 }).limit(2).toArray()
+    if (recent.length === 1) call = recent[0]
+  }
+  if (!call) return sorryTwiml()
+  return conferenceTwiml(roomOf(call._id))
 }
 
 /** Twilio's status callback (or a poll): nobody answered, busy, failed, or the call is over. */
@@ -592,7 +633,7 @@ export async function initiationData(db: Db, body: Record<string, unknown>, now 
   const hinted = [body.call_id, headers.sip_vaani_call, headers.vaani_call].find((v) => typeof v === "string" && /^oc_[a-f0-9]{12}$/.test(v)) as string | undefined
   let call = hinted ? await col.findOne({ _id: hinted, status: { $in: ["queued", "calling"] } }) : null
   if (!call) {
-    const recent = await col.find({ provider: "twilio_sip", status: "calling", conversationId: { $exists: false }, startedAt: { $gte: new Date(now.getTime() - 3 * 60_000) } }).sort({ startedAt: -1 }).limit(2).toArray()
+    const recent = await col.find({ provider: { $in: ["twilio_sip", "twilio_conf"] }, status: "calling", conversationId: { $exists: false }, startedAt: { $gte: new Date(now.getTime() - 3 * 60_000) } }).sort({ startedAt: -1 }).limit(2).toArray()
     if (recent.length === 1) call = recent[0]
   }
   if (!call) return null

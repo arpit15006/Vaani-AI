@@ -6,7 +6,7 @@ import { createSession } from "@/lib/db/sessions"
 import type { SessionDoc } from "@/lib/db/schema"
 import { DemoWorkspace } from "@/lib/workspace/demo"
 import type { Conversation } from "@/lib/voice/eleven-agents"
-import { addContact, afterProposalDecided, callForCaller, carrierUpdate, carrierUpdateBySid, checkCall, finishCall, finishFromWebhook, initiationData, listContacts, matchPhones, OutboundError, removeContact, startCall, syncCalls, toolCheckTime, toolKeyOk, toolReportOutcome, twimlFor, unavailableReason, voiceStatus } from "./outbound"
+import { addContact, afterProposalDecided, callForCaller, carrierUpdate, carrierUpdateBySid, checkCall, finishCall, finishFromWebhook, initiationData, joinAgent, listContacts, matchPhones, OutboundError, removeContact, sipDomainTwiml, startCall, syncCalls, toolCheckTime, toolKeyOk, toolReportOutcome, twimlFor, unavailableReason, voiceStatus } from "./outbound"
 import { approveProposal, rejectProposal } from "./proposals"
 import { briefingForCaller } from "./calls"
 
@@ -417,5 +417,70 @@ describe("dialled by us, handed over by SIP (a Twilio trial)", () => {
     const call = await startCall(db, me, { name: "Priya", phone: "+919876543210", purpose: "message", message: "Hello there." }, { workspace: workspaceOf(me), timeZone: TZ, now: ist("10:00"), place, dial: fakeDial })
     await carrierUpdate(db, call._id, "completed", ist("10:01"))
     expect((await collections(db).outboundCalls.findOne({ _id: call._id }))?.status).toBe("no_answer")
+  })
+})
+
+describe("dialled by us into a conference the agent joins (a Twilio trial)", () => {
+  const dialed: { to: string; url: string }[] = []
+  const joined: { to: string; variables: Record<string, unknown> }[] = []
+  const fakeDial = async (_c: unknown, p: { to: string; url: string }) => {
+    dialed.push(p)
+    return { sid: `CA${dialed.length}`, status: "queued" as const }
+  }
+  const fakeJoin = async (p: { to: string; variables: Record<string, string | number | boolean> }) => {
+    joined.push(p)
+    return { success: true, message: "ok", conversation_id: `conv_conf${joined.length}` }
+  }
+  async function confSetup() {
+    await collections(db).voiceSetup.updateOne({ _id: "eleven" }, { $unset: { phoneNumberId: 1, phoneNumber: 1 }, $set: { conf: { domain: "vaani-abc.sip.twilio.com", phoneNumberId: "ph_trunk", number: "+15550101234" } } })
+    const { forgetSetupCache } = await import("./outbound")
+    forgetSetupCache()
+    process.env.TWILIO_ACCOUNT_SID = "AC1"
+    process.env.TWILIO_AUTH_TOKEN = "tok"
+    process.env.TWILIO_FROM_NUMBER = "+17372508034"
+  }
+  beforeEach(() => {
+    dialed.splice(0)
+    joined.splice(0)
+    placed.splice(0)
+  })
+
+  it("puts the person in a room, has the agent dial in once with the variables, and seats the agent by its header", async () => {
+    await confSetup()
+    const me = await owner()
+    const call = await startCall(db, me, { name: "Priya Sharma", phone: "+919876543210", purpose: "message", message: "The deck is sent." }, { workspace: workspaceOf(me), timeZone: TZ, now: ist("10:00"), place, dial: fakeDial })
+    expect(call.provider).toBe("twilio_conf")
+    expect(dialed[0].to).toBe("+919876543210")
+
+    // They answer: the script parks them in the room, greeting first.
+    const xml = await twimlFor(db, call._id, { CallSid: "CA1" }, ist("10:00:20"))
+    expect(xml).toContain("One moment, connecting you")
+    expect(xml).toContain(`<Conference beep="false" waitUrl="" startConferenceOnEnter="true" endConferenceOnExit="true">vaani-${call._id}</Conference>`)
+
+    // The agent dials in, once, carrying everything the prompt reads.
+    expect(await joinAgent(db, call._id, { joinSip: fakeJoin }, ist("10:00:21"))).toBe(true)
+    expect(await joinAgent(db, call._id, { joinSip: fakeJoin }, ist("10:00:22"))).toBe(false)
+    expect(joined).toHaveLength(1)
+    expect(joined[0].to).toBe("+15550101234")
+    expect(joined[0].variables).toMatchObject({ call_id: call._id, contact_name: "Priya", user_name: "Arpit Patel" })
+    expect((await collections(db).outboundCalls.findOne({ _id: call._id }))?.conversationId).toBe("conv_conf1")
+
+    // Twilio's SIP domain asks where to put the agent: the room, by the header, or by the only call joining now.
+    expect(await sipDomainTwiml(db, { "SipHeader_X-Vaani-Call": call._id }, ist("10:00:23"))).toContain(`>vaani-${call._id}<`)
+    expect(await sipDomainTwiml(db, {}, ist("10:00:24"))).toContain(`>vaani-${call._id}<`)
+    expect(await sipDomainTwiml(db, {}, ist("10:30"))).toContain("<Say>")
+
+    // And it ends like any other call, by its conversation id.
+    expect(await finishFromWebhook(db, conversation({ conversation_id: "conv_conf1", analysis: { transcript_summary: "Told.", data_collection_results: { outcome: { value: "agreed" } } } }))).toBe(true)
+    expect((await collections(db).outboundCalls.findOne({ _id: call._id }))?.outcome?.kind).toBe("agreed")
+  })
+
+  it("keeps the failure when the agent can't dial in", async () => {
+    await confSetup()
+    const me = await owner()
+    const call = await startCall(db, me, { name: "Priya", phone: "+919876543210", purpose: "message", message: "Hello there." }, { workspace: workspaceOf(me), timeZone: TZ, now: ist("10:00"), place, dial: fakeDial })
+    await twimlFor(db, call._id, {}, ist("10:00:20"))
+    expect(await joinAgent(db, call._id, { joinSip: async () => ({ success: false, message: "No route" }) }, ist("10:00:21"))).toBe(false)
+    expect((await collections(db).outboundCalls.findOne({ _id: call._id }))?.error).toContain("No route")
   })
 })

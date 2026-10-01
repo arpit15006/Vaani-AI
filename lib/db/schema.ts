@@ -429,8 +429,13 @@ export interface OutboundCallDoc {
   script: { opening: string; says: string; ifAsked: string }
   status: OutboundStatus
   timeZone: string
-  /** "eleven": ElevenLabs dialled through its imported number; "twilio_sip": we dialled with Twilio and handed over by SIP. */
-  provider?: "eleven" | "twilio_sip"
+  /**
+   * "eleven": ElevenLabs dialled through its imported number; "twilio_conf": we dialled with Twilio into a
+   * conference the agent dials into over SIP; "twilio_sip": we dialled and handed over by SIP (paid accounts).
+   */
+  provider?: "eleven" | "twilio_conf" | "twilio_sip"
+  /** The conference path: when the agent was asked to dial in. */
+  agentJoinedAt?: Date
   conversationId?: string
   callSid?: string
   /** Twilio's word on the call (the SIP path), e.g. "no-answer". */
@@ -471,6 +476,8 @@ export interface VoiceSetupDoc {
   phoneNumber?: string
   /** The SIP-trunk record that receives calls we dial with Twilio ourselves (no imported number needed). */
   sip?: { phoneNumberId: string; number: string }
+  /** The conference path: our Twilio SIP domain and the ElevenLabs trunk that dials into it. */
+  conf?: { domain: string; phoneNumberId: string; number: string }
   toolIds: Record<string, string>
   secretIds: Record<string, string>
   baseUrl: string

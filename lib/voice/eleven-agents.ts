@@ -51,6 +51,38 @@ export const createSipTrunkNumber = (p: { phone_number: string; label: string; a
     method: "POST",
     json: { provider: "sip_trunk", phone_number: p.phone_number, label: p.label, agent_id: p.agent_id, inbound_trunk_config: { allowed_addresses: ["0.0.0.0/0"], ...(p.allowed_numbers && { allowed_numbers: p.allowed_numbers }), media_encryption: "allowed" } },
   })
+
+/** The trunk the agent dials out on: into our Twilio SIP domain, with the call id as a header. */
+export interface OutboundTrunk {
+  address: string
+  username: string
+  password: string
+}
+const outboundTrunkConfig = (t: OutboundTrunk) => ({ address: t.address, transport: "tls", media_encryption: "allowed", credentials: { username: t.username, password: t.password }, headers: {}, attributes_to_headers: { call_id: "X-Vaani-Call" } })
+export const createOutboundTrunkNumber = (p: { phone_number: string; label: string; agent_id: string; trunk: OutboundTrunk }) =>
+  call<{ phone_number_id: string }>("/v1/convai/phone-numbers", {
+    method: "POST",
+    json: { provider: "sip_trunk", phone_number: p.phone_number, label: p.label, agent_id: p.agent_id, outbound_trunk_config: outboundTrunkConfig(p.trunk) },
+  })
+export const updateOutboundTrunkNumber = (phoneNumberId: string, p: { agent_id: string; trunk: OutboundTrunk }) =>
+  call<unknown>(`/v1/convai/phone-numbers/${phoneNumberId}`, { method: "PATCH", json: { agent_id: p.agent_id, outbound_trunk_config: outboundTrunkConfig(p.trunk) } })
+
+/** The agent dials out over SIP (into our conference) with the call's variables, like a native outbound call. */
+export function placeSipCall(p: { agentId: string; phoneNumberId: string; to: string; variables: Record<string, string | number | boolean>; override?: Record<string, unknown> }) {
+  return call<{ success: boolean; message: string; conversation_id?: string | null; sip_call_id?: string | null }>(
+    "/v1/convai/sip-trunk/outbound-call",
+    {
+      method: "POST",
+      json: {
+        agent_id: p.agentId,
+        agent_phone_number_id: p.phoneNumberId,
+        to_number: p.to,
+        conversation_initiation_client_data: { dynamic_variables: p.variables, ...(p.override && { conversation_config_override: p.override }) },
+      },
+    },
+    30_000,
+  )
+}
 export const assignAgent = (phoneNumberId: string, agentId: string) => call<unknown>(`/v1/convai/phone-numbers/${phoneNumberId}`, { method: "PATCH", json: { agent_id: agentId } })
 
 // ---- Calls ----

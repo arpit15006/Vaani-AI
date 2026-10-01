@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto"
 import { describe, expect, it } from "vitest"
-import { sipHandoverTwiml, sorryTwiml, validTwilioSignature } from "./twilio"
+import { conferenceTwiml, scriptToken, sipHandoverTwiml, sipPassword, sorryTwiml, validScriptToken, validTwilioSignature } from "./twilio"
 
 describe("Twilio's signature", () => {
   const token = "tok"
@@ -25,5 +25,30 @@ describe("the call script", () => {
   })
   it("apologises instead of leaving silence", () => {
     expect(sorryTwiml()).toContain("<Say>")
+  })
+})
+
+describe("the conference and the tokens", () => {
+  it("parks a leg in the room, silent, and ends when either leaves", () => {
+    const xml = conferenceTwiml("vaani-oc_1", { greet: true })
+    expect(xml).toContain("<Say>One moment, connecting you.</Say>")
+    expect(xml).toContain('waitUrl=""')
+    expect(xml).toContain('endConferenceOnExit="true"')
+    expect(conferenceTwiml("vaani-oc_1")).not.toContain("<Say>")
+  })
+  it("tokens are stable, secret-bound and checked in constant time", () => {
+    expect(scriptToken("oc_1", "s")).toBe(scriptToken("oc_1", "s"))
+    expect(scriptToken("oc_1", "s")).not.toBe(scriptToken("oc_2", "s"))
+    expect(validScriptToken("oc_1", "s", scriptToken("oc_1", "s"))).toBe(true)
+    expect(validScriptToken("oc_1", "t", scriptToken("oc_1", "s"))).toBe(false)
+    expect(validScriptToken("oc_1", undefined, "x")).toBe(false)
+  })
+  it("makes passwords Twilio accepts", () => {
+    const p = sipPassword()
+    expect(p.length).toBeGreaterThanOrEqual(12)
+    expect(p).toMatch(/[A-Z]/)
+    expect(p).toMatch(/[a-z]/)
+    expect(p).toMatch(/\d/)
+    expect(p).not.toMatch(/[-_]/)
   })
 })

@@ -2,7 +2,7 @@
 // (a trial): we ask Twilio to dial the person, and the call script hands the
 // answered call to the phone agent over SIP. Server-side only.
 
-import { createHmac, timingSafeEqual } from "node:crypto"
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 
 const API = "https://api.twilio.com/2010-04-01"
 
@@ -58,6 +58,51 @@ export async function dial(c: TwilioConfig, p: { to: string; url: string; status
     if (!(err instanceof TwilioError && err.status === 400 && Object.keys(extras).length)) throw err
     return call(c, "/Calls.json", base)
   }
+}
+
+// ---- A SIP domain of our own, for the agent to dial into (trial accounts may have one) ----
+
+export interface SipDomain {
+  sid: string
+  domain: string
+  credentialListSid: string
+  username: string
+}
+
+/** Twilio wants 12+ characters with upper, lower and digits. */
+export function sipPassword(): string {
+  const bytes = randomBytes(18).toString("base64url").replace(/[-_]/g, "x")
+  return `Vn${bytes.slice(0, 10)}9${bytes.slice(10, 20)}`
+}
+
+/**
+ * Finds or makes the "vaani-….sip.twilio.com" domain, with digest credentials
+ * the agent dials in with (the password is rotated every setup). Calls into it
+ * fetch their script from `voiceUrl`.
+ */
+export async function ensureSipDomain(c: TwilioConfig, p: { voiceUrl: string; password: string }): Promise<SipDomain> {
+  const domains = (await call<{ domains: { sid: string; domain_name: string }[] }>(c, "/SIP/Domains.json")).domains
+  let domain = domains.find((d) => d.domain_name.startsWith("vaani-"))
+  if (domain) await call(c, `/SIP/Domains/${domain.sid}.json`, { VoiceUrl: p.voiceUrl, VoiceMethod: "POST" })
+  else domain = await call<{ sid: string; domain_name: string }>(c, "/SIP/Domains.json", { DomainName: `vaani-${randomBytes(3).toString("hex")}.sip.twilio.com`, FriendlyName: "Vaani", VoiceUrl: p.voiceUrl, VoiceMethod: "POST" })
+
+  const lists = (await call<{ credential_lists: { sid: string; friendly_name: string }[] }>(c, "/SIP/CredentialLists.json")).credential_lists
+  const list = lists.find((l) => l.friendly_name === "Vaani") ?? (await call<{ sid: string }>(c, "/SIP/CredentialLists.json", { FriendlyName: "Vaani" }))
+  const username = "vaani"
+  const creds = (await call<{ credentials: { sid: string; username: string }[] }>(c, `/SIP/CredentialLists/${list.sid}/Credentials.json`)).credentials
+  const cred = creds.find((x) => x.username === username)
+  if (cred) await call(c, `/SIP/CredentialLists/${list.sid}/Credentials/${cred.sid}.json`, { Password: p.password })
+  else await call(c, `/SIP/CredentialLists/${list.sid}/Credentials.json`, { Username: username, Password: p.password })
+
+  const mapped = (await call<{ contents: { credential_list_sid: string }[] }>(c, `/SIP/Domains/${domain.sid}/Auth/Calls/CredentialListMappings.json`)).contents ?? []
+  if (!mapped.some((m) => m.credential_list_sid === list.sid)) await call(c, `/SIP/Domains/${domain.sid}/Auth/Calls/CredentialListMappings.json`, { CredentialListSid: list.sid })
+  return { sid: domain.sid, domain: domain.domain_name, credentialListSid: list.sid, username }
+}
+
+/** Both legs meet here: the person we dialled, then the agent dialling in. Silence while the second arrives, over when either leaves. */
+export function conferenceTwiml(room: string, p: { greet?: boolean } = {}): string {
+  const say = p.greet ? "<Say>One moment, connecting you.</Say>" : ""
+  return `<?xml version="1.0" encoding="UTF-8"?><Response>${say}<Dial timeLimit="200"><Conference beep="false" waitUrl="" startConferenceOnEnter="true" endConferenceOnExit="true">${xml(room)}</Conference></Dial></Response>`
 }
 
 export const callStatus = (c: TwilioConfig, sid: string) => call<{ sid: string; status: TwilioCallStatus; duration?: string | null }>(c, `/Calls/${sid}.json`)

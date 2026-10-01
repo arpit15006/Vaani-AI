@@ -7,8 +7,8 @@ import { collections } from "@/lib/db/mongo"
 import type { VoiceSetupDoc } from "@/lib/db/schema"
 import { DEFAULT_VOICE } from "@/lib/tts/elevenlabs"
 import { AGENT_VERSION, agentDefinition, toolDefinitions } from "@/lib/voice/agent-def"
-import { assignAgent, createAgent, createSecret, createSipTrunkNumber, createTool, getAgent, importTwilioNumber, listPhoneNumbers, listSecrets, listTools, updateAgent, updateTool } from "@/lib/voice/eleven-agents"
-import { twilioConfig } from "@/lib/voice/twilio"
+import { assignAgent, createAgent, createOutboundTrunkNumber, createSecret, createSipTrunkNumber, createTool, getAgent, importTwilioNumber, listPhoneNumbers, listSecrets, listTools, updateAgent, updateOutboundTrunkNumber, updateTool } from "@/lib/voice/eleven-agents"
+import { ensureSipDomain, scriptToken, sipPassword, twilioConfig } from "@/lib/voice/twilio"
 import { normalizePhone } from "@/lib/voice/phone"
 import { forgetSetupCache } from "./outbound"
 
@@ -111,11 +111,28 @@ export async function runVoiceSetup(db: Db, input: SetupInput): Promise<{ setup:
       steps.push(`using the imported number ${phoneNumber}`)
     }
   }
-  // No importable number (a Twilio trial): we dial with Twilio ourselves and hand the answered call over
-  // by SIP. ElevenLabs needs a record for the number those calls arrive on.
-  let sip = existing?.sip
+  // No importable number (a Twilio trial): we dial the person with Twilio into a conference, and the agent
+  // dials into that conference over SIP, through a SIP domain of ours at Twilio.
+  let conf = existing?.conf
   const tw = twilioConfig()
   if (!phoneNumberId && tw) {
+    const password = sipPassword()
+    const domain = await ensureSipDomain(tw, { voiceUrl: `${baseUrl}/api/voice/sip?k=${scriptToken("sip-domain", toolSecret)}`, password })
+    const trunk = { address: domain.domain, username: domain.username, password }
+    // A fictional, stable number for the trunk record: it's only the SIP user part the agent dials.
+    const number = conf?.number ?? `+1555010${String(Math.floor(1000 + Math.random() * 9000))}`
+    const have = numbers.find((n) => n.phone_number === number)
+    if (have) {
+      await updateOutboundTrunkNumber(have.phone_number_id, { agent_id: agentId, trunk })
+      conf = { domain: domain.domain, phoneNumberId: have.phone_number_id, number }
+      steps.push(`updated the agent's trunk into ${domain.domain}`)
+    } else {
+      conf = { domain: domain.domain, phoneNumberId: (await createOutboundTrunkNumber({ phone_number: number, label: "Vaani (dials into Twilio)", agent_id: agentId, trunk })).phone_number_id, number }
+      steps.push(`created the agent's trunk into ${domain.domain}`)
+    }
+  }
+  let sip = existing?.sip
+  if (!phoneNumberId && tw && !conf) {
     const sipNumber = normalizePhone(tw.from, "+1")
     if (!sipNumber) throw new Error("TWILIO_FROM_NUMBER must be E.164")
     const have = numbers.find((n) => n.phone_number === sipNumber)
@@ -144,9 +161,9 @@ export async function runVoiceSetup(db: Db, input: SetupInput): Promise<{ setup:
       await assignAgent(phoneNumberId, agentId).catch((err) => steps.push(`couldn't assign the agent to the number: ${err instanceof Error ? err.message : err}`))
       steps.push("assigned the agent to the number")
     }
-  } else if (!sip) steps.push("no phone line yet: pass twilio {sid, token, number}, or set TWILIO_* for the SIP hand-over")
+  } else if (!sip && !conf) steps.push("no phone line yet: pass twilio {sid, token, number}, or set TWILIO_* for the conference path")
 
-  const setup: VoiceSetupDoc = { _id: "eleven", agentId, phoneNumberId, phoneNumber, ...(sip && { sip }), toolIds, secretIds, baseUrl, version: AGENT_VERSION, updatedAt: new Date() }
+  const setup: VoiceSetupDoc = { _id: "eleven", agentId, phoneNumberId, phoneNumber, ...(sip && { sip }), ...(conf && { conf }), toolIds, secretIds, baseUrl, version: AGENT_VERSION, updatedAt: new Date() }
   await col.replaceOne({ _id: "eleven" }, setup, { upsert: true })
   forgetSetupCache()
   return { setup, steps }
