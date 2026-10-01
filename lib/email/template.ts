@@ -65,6 +65,12 @@ const heading = (text: string) => `<p style="margin:26px 0 10px;font:600 16px/1.
 const eyebrow = (text: string) =>
   `<p style="margin:30px 0 4px;font:700 11px/1.4 ${FONT};color:#737373;letter-spacing:0.16em;text-transform:uppercase">${escapeHtml(text.replace(/:\s*$/, ""))}</p>`
 const divider = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding:8px 0 6px"><div style="height:1px;background:#ededed;line-height:1px;font-size:0">&nbsp;</div></td></tr></table>`
+/** A paragraph that is only "[Label](https://…)": a pill button, like the app's primary buttons. */
+const BUTTON = /^\[([^\]]{1,40})\]\((https:\/\/[^\s)]+)\)$/
+const button = (label: string, url: string) =>
+  `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 24px"><tr><td style="border-radius:999px;background:${INK}"><a href="${escapeHtml(url)}" style="display:inline-block;padding:14px 28px;font:600 15px/1 ${FONT};color:#ffffff;text-decoration:none;border-radius:999px">${escapeHtml(label)}</a></td></tr></table>`
+/** In the plain-text part, a button reads as "Label: https://…". */
+const plainButtons = (body: string) => body.replace(/^\[([^\]]{1,40})\]\((https:\/\/[^\s)]+)\)$/gm, "$1: $2")
 
 /** Plain text (as the model wrote it) to email HTML: paragraphs, headings, lists and dividers. */
 export function bodyToHtml(body: string): string {
@@ -79,6 +85,8 @@ export function bodyToHtml(body: string): string {
     .map((lines, i) => {
       const [first] = lines
       if (lines.length === 1 && RULE.test(first)) return divider
+      const cta = lines.length === 1 ? BUTTON.exec(first.trim()) : null
+      if (cta) return button(cta[1], cta[2])
       if (lines.length === 1 && /^#{1,4}\s+/.test(first)) return eyebrow(first.replace(/^#+\s+/, ""))
       // A short title line on its own ("Day-by-Day Plan"), but not a greeting or a sign-off near the end.
       const words = first.trim().split(/\s+/).length
@@ -180,7 +188,7 @@ export function renderEmail(opts: {
 </style>
 </head>
 <body style="margin:0;padding:0;background:#f5f5f5;-webkit-text-size-adjust:100%">
-${preheader(opts.body)}
+${preheader(plainButtons(opts.body))}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f5f5f5">
 <tr><td align="center" class="v-outer" style="padding:32px 16px 40px">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="v-card" style="max-width:600px;background:#ffffff;border:1px solid #e5e5e5;border-radius:24px;overflow:hidden;border-collapse:separate">
@@ -219,6 +227,6 @@ ${preheader(opts.body)}
 </body>
 </html>`
 
-  const text = `${opts.body.trim()}\n\n--\n${name}\n${opts.sender.email}\n\nWritten by Vaani, ${firstName}'s AI assistant, and sent with ${firstName}'s approval.\n`
+  const text = `${plainButtons(opts.body).trim()}\n\n--\n${name}\n${opts.sender.email}\n\nWritten by Vaani, ${firstName}'s AI assistant, and sent with ${firstName}'s approval.\n`
   return { html, text }
 }

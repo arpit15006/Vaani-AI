@@ -24,10 +24,14 @@ interface PublicCall {
   summary: string | null
   outcome: { kind: OutcomeKind; proposedStart?: string; proposedEnd?: string; free?: boolean; notes?: string } | null
   transcript: { role: "agent" | "user"; text: string; at: number }[]
-  followUp: { proposalId?: string; callbackId?: string; status: "none" | "waiting" | "approved" | "rejected" | "told"; toldBy?: "email" | "call" | "whatsapp" } | null
+  followUp: { proposalId?: string; callbackId?: string; status: "none" | "waiting" | "approved" | "rejected" | "told"; toldBy?: "email" | "call" | "whatsapp"; whatsappUrl?: string } | null
   /** "link": a WhatsApp link they talk to Vaani through in the browser. */
   via?: "phone" | "link"
   openedAt?: string | null
+  channels?: ("email" | "whatsapp")[]
+  emailed?: boolean
+  /** WhatsApp with the message filled in, for you to send. */
+  whatsappUrl?: string | null
   confirms: string | null
   error: string | null
   createdAt: string
@@ -158,14 +162,35 @@ function CallRow({ call }: { call: PublicCall }) {
         line && <p className={cn("text-xs", call.status === "failed" ? "text-destructive" : "text-foreground")}>{line}</p>
       )}
       {call.outcome?.notes && !running && <p className="text-xs text-muted-foreground">{call.outcome.notes}</p>}
+      {call.via === "link" && running && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          {call.emailed && <span>Link emailed.</span>}
+          {call.whatsappUrl && !call.openedAt && <WhatsAppButton href={call.whatsappUrl} />}
+        </div>
+      )}
+      {call.followUp?.whatsappUrl && <WhatsAppButton href={call.followUp.whatsappUrl} label="Send the confirmation on WhatsApp" />}
       {call.followUp?.status === "waiting" && (
         <p className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-200">Waiting for your OK (see Requests)</p>
       )}
-      {call.followUp?.status === "told" && (
+      {call.followUp?.status === "told" && !call.followUp.whatsappUrl && (
         <p className="text-xs text-muted-foreground">{call.contact.name} has been told{call.followUp.toldBy === "call" ? " by phone" : call.followUp.toldBy === "email" ? " by email" : call.followUp.toldBy === "whatsapp" ? " on WhatsApp" : ""}.</p>
       )}
       <Transcript turns={call.transcript} name={call.contact.name} />
     </li>
+  )
+}
+
+/** WhatsApp can't be sent for you: this opens it with the message filled in. */
+function WhatsAppButton({ href, label = "Send on WhatsApp" }: { href: string; label?: string }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex min-h-9 items-center rounded-full bg-[#25d366] px-3.5 text-xs font-semibold text-white hover:brightness-95 focus-visible:ring-2 focus-visible:ring-[#25d366]/50 focus-visible:outline-none"
+    >
+      {label}
+    </a>
   )
 }
 

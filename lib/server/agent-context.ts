@@ -82,7 +82,7 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
       outbound: {
         start: async (input) => {
           const call = publicCall(await startCall(db, session, input, { workspace, timeZone }))
-          return { id: call.id, status: call.status, via: call.via as "phone" | "link", script: call.script }
+          return { id: call.id, status: call.status, via: call.via as "phone" | "link", emailed: call.emailed, whatsappUrl: call.whatsappUrl, script: call.script }
         },
       },
     }),

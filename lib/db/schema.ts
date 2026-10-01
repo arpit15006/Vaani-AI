@@ -435,7 +435,7 @@ export interface OutboundCallDoc {
    */
   provider?: "eleven" | "link" | "twilio_stream" | "twilio_conf" | "twilio_sip"
   /** The link path: a WhatsApp message with a link; they talk to the agent in their browser. */
-  talk?: { token: string; url: string; messageSid?: string; sentAt: Date; expiresAt: Date; openedAt?: Date; deliveryCheckedAt?: Date; starts?: number }
+  talk?: { token: string; url: string; channels?: ("email" | "whatsapp")[]; emailedAt?: Date; whatsappUrl?: string; messageSid?: string; sentAt: Date; expiresAt: Date; openedAt?: Date; deliveryCheckedAt?: Date; starts?: number }
   /** The conference path: when the agent was asked to dial in. */
   agentJoinedAt?: Date
   conversationId?: string
@@ -461,7 +461,7 @@ export interface OutboundCallDoc {
   /** report_outcome was called from the call itself (more reliable than the post-call analysis). */
   reported?: boolean
   /** The reschedule waiting for the user's yes, and the call-back that asks it. */
-  followUp?: { proposalId?: string; callbackId?: string; status: "none" | "waiting" | "approved" | "rejected" | "told"; toldBy?: "email" | "call" | "whatsapp" }
+  followUp?: { proposalId?: string; callbackId?: string; status: "none" | "waiting" | "approved" | "rejected" | "told"; toldBy?: "email" | "call" | "whatsapp"; whatsappUrl?: string }
   /** The call this one confirms the outcome of (a short "it's moved" call). */
   confirms?: string
   error?: string

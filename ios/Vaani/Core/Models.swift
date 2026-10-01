@@ -196,6 +196,8 @@ nonisolated struct Proposal: Codable, Equatable, Identifiable, Sendable {
     let warning: String?
     var status: String
     let draft: Draft?
+    /// A talk link's WhatsApp message, ready for you to send (WhatsApp can't be sent for you).
+    var whatsapp: String? = nil
 
     var symbol: String {
         switch tool {
@@ -359,6 +361,8 @@ nonisolated struct OutboundCall: Codable, Equatable, Identifiable, Sendable {
         /// "none", "waiting", "approved", "rejected" or "told".
         let status: String
         var toldBy: String? = nil
+        /// The confirmation as a WhatsApp message, ready for you to send.
+        var whatsappUrl: String? = nil
     }
 
     let id: String
@@ -385,6 +389,10 @@ nonisolated struct OutboundCall: Codable, Equatable, Identifiable, Sendable {
     /// "link": a WhatsApp link they talk to Vaani through in the browser; "phone": a call.
     var via: String? = nil
     var openedAt: String? = nil
+    var channels: [String]? = nil
+    var emailed: Bool? = nil
+    /// Opens WhatsApp with the talk link's message filled in, for you to send.
+    var whatsappUrl: String? = nil
 
     /// Still on the line, or about to be: worth polling.
     var isLive: Bool { status == "queued" || status == "calling" }

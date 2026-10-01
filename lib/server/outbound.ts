@@ -12,7 +12,7 @@ import { SESSION_TTL_MS } from "@/lib/db/sessions"
 import { findConflicts, findFreeSlots } from "@/lib/scheduling"
 import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
 import { agentsConfigured, AgentsError, getConversation, placeCall, placeSipCall, registerTwilioCall, signedUrl, type Conversation } from "@/lib/voice/eleven-agents"
-import { confirmationMessage, isTalkToken, messageStatus, NOT_REACHABLE_CODES, sendWhatsApp, talkMessage, talkToken, whatsappConfig, WhatsAppError } from "@/lib/voice/whatsapp"
+import { confirmationMessage, isTalkToken, talkEmail, talkMessage, talkToken, waLink } from "@/lib/voice/whatsapp"
 import { afterDialTwiml, callStatus, conferenceTwiml, dial, scriptToken, sipHandoverTwiml, sorryTwiml, twilioConfig, type TwilioCallStatus } from "@/lib/voice/twilio"
 import { variablesFor } from "@/lib/voice/agent-def"
 import { soundsAlike } from "@/lib/voice/names"
@@ -25,6 +25,9 @@ import { propose } from "./proposals"
 import { pushConfigured, sendToSession } from "./push"
 import { modeOf } from "./session-payload"
 import { buildWorkspace } from "./workspace"
+
+export type TalkChannel = "email" | "whatsapp"
+const EMAIL_RE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[A-Za-z]{2,}$/
 
 export class OutboundError extends Error {
   constructor(
@@ -81,8 +84,8 @@ function lineOf(setup: VoiceSetupDoc | null): Line | null {
     if (line === "conf" && setup.conf) return { kind: "twilio_conf", phoneNumberId: setup.conf.phoneNumberId }
     if (line === "sip" && setup.sip) return { kind: "twilio_sip", sipNumber: setup.sip.number }
   }
-  // Free: a WhatsApp message with a link; they talk to the agent in their browser.
-  if (whatsappConfig() && (!line || line === "link")) return { kind: "link" }
+  // Free: a talk link by email and/or WhatsApp; they talk to the agent in their browser.
+  if (!line || line === "link") return { kind: "link" }
   return null
 }
 
@@ -176,7 +179,11 @@ export function matchPhones(name: string, saved: PhoneContactDoc[], google: Cont
 
 export interface CallInput {
   name: string
-  phone: string
+  /** Needed for a phone call or WhatsApp; a talk link by email needs only the address. */
+  phone?: string
+  email?: string
+  /** How a talk link reaches them: email (sent from the user's Gmail) and/or WhatsApp (the user taps Send). */
+  channels?: TalkChannel[]
   purpose: OutboundPurpose
   message: string
   meetingId?: string
@@ -193,7 +200,6 @@ interface StartDeps {
   place?: typeof placeCall
   dial?: typeof dial
   joinSip?: typeof placeSipCall
-  whatsapp?: typeof sendWhatsApp
 }
 
 /** Vets the request, writes the call, and asks the provider to dial. Throws OutboundError with a sentence she can say. */
@@ -204,22 +210,36 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
   const now = deps.now ?? new Date()
   const local = nowLocal(deps.timeZone, now)
   const today = local.slice(0, 10)
-  const phone = normalizePhone(input.phone, defaultCountryCode(deps.timeZone))
-  if (!phone) throw new OutboundError("I don't have a usable number for them. Tell me the number with its country code.", 400)
+  const line = lineOf(setup)!
+  const phone = input.phone?.trim() ? normalizePhone(input.phone, defaultCountryCode(deps.timeZone)) : null
+  if (input.phone?.trim() && !phone) throw new OutboundError("That number doesn't look right. Tell me the number with its country code.", 400)
+  if (!phone && line.kind !== "link") throw new OutboundError("I don't have a usable number for them. Tell me the number with its country code.", 400)
   const name = input.name.trim().replace(/\s+/g, " ").slice(0, 80)
   const message = input.message.trim().replace(/\s+/g, " ").slice(0, 600)
   if (!name || !message) throw new OutboundError("I need a name and what to tell them.", 400)
   // The connected account's own name: the sandbox's owner is someone else.
   const owner = { ...deps.workspace.owner(), name: session.google?.name?.trim() || deps.workspace.owner().name }
-  if (samePhone(phone, "+10000000000")) throw new OutboundError("That isn't a real number.", 400)
+  if (phone && samePhone(phone, "+10000000000")) throw new OutboundError("That isn't a real number.", 400)
+  const givenEmail = input.email?.trim().toLowerCase()
+  if (givenEmail && !EMAIL_RE.test(givenEmail)) throw new OutboundError("That email address doesn't look right.", 400)
 
   const col = collections(db).outboundCalls
   const dayStart = new Date(now.getTime() - DAY_MS)
-  const [monthSecs, todayCount, contactToday, saved] = await Promise.all([
+  const saved = phone ? await collections(db).phoneContacts.findOne({ sessionId: session._id, phone }) : givenEmail ? await collections(db).phoneContacts.findOne({ sessionId: session._id, email: givenEmail }) : null
+  const email = givenEmail || saved?.email || undefined
+  // A talk link: by email when there's an address, on WhatsApp when there's a number, as asked.
+  let channels: TalkChannel[] = []
+  if (line.kind === "link") {
+    const asked = input.channels?.length ? [...new Set(input.channels)] : (["email", "whatsapp"] as TalkChannel[])
+    channels = asked.filter((c) => (c === "email" ? Boolean(email) : Boolean(phone)))
+    if (!channels.length) {
+      throw new OutboundError(asked.includes("email") && !email ? `I don't have an email address for ${firstName(name)}. Tell me the address, or I can use WhatsApp.` : `I don't have a number for ${firstName(name)} for WhatsApp. Tell me the number, or I can email them.`, 400)
+    }
+  }
+  const [monthSecs, todayCount, contactToday] = await Promise.all([
     monthSeconds(db, now),
     col.countDocuments({ sessionId: session._id, createdAt: { $gte: dayStart }, status: { $ne: "failed" } }),
-    col.countDocuments({ sessionId: session._id, "contact.phone": phone, createdAt: { $gte: dayStart }, status: { $ne: "failed" } }),
-    collections(db).phoneContacts.findOne({ sessionId: session._id, phone }),
+    col.countDocuments({ sessionId: session._id, ...(phone ? { "contact.phone": phone } : { "contact.email": email }), createdAt: { $gte: dayStart }, status: { $ne: "failed" } }),
   ])
   const problem = startProblem({ localNow: local, monthSecs, todayCount, contactToday, reserveSecs: input.short ? CONFIRM_CALL_SECS : MAX_CALL_SECS })
   if (problem) throw new OutboundError(problem, 429)
@@ -247,7 +267,7 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
     sessionId: session._id,
     mode: modeOf(session),
     ...(session.google?.sub && { account: session.google.sub }),
-    contact: { ...(saved && { id: saved._id, email: saved.email }), name, phone },
+    contact: { ...(saved && { id: saved._id }), ...(email && { email }), name, phone: phone ?? "" },
     purpose: input.purpose,
     message,
     ...(meeting && { meeting }),
@@ -263,7 +283,6 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
   await col.insertOne(doc)
 
   const settings = await collections(db).callSettings.findOne({ _id: session._id }, { projection: { voice: 1 } })
-  const line = lineOf(setup)!
   const override = { ...(settings?.voice && { tts: { voice_id: settings.voice } }), ...(input.short && { conversation: { max_duration_seconds: CONFIRM_CALL_SECS } }) }
   const variables = variablesFor({
     callId: doc._id,
@@ -280,16 +299,16 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
   })
   // What the agent reads at the start of the call, kept so the SIP path can hand it over when ElevenLabs asks.
   await col.updateOne({ _id: doc._id }, { $set: { initiation: { variables, override } } })
-  if (line.kind === "link") return sendTalkLink(db, { ...doc, initiation: { variables, override } }, { userName: owner.name, today, baseUrl: setup.baseUrl, now, send: deps.whatsapp })
+  if (line.kind === "link") return sendTalkLink(db, { ...doc, initiation: { variables, override } }, { userName: owner.name, today, baseUrl: setup.baseUrl, now, channels, workspace: deps.workspace })
   try {
     let set: Partial<OutboundCallDoc>
     if (line.kind === "eleven") {
-      const r = await (deps.place ?? placeCall)({ agentId: setup.agentId, phoneNumberId: line.phoneNumberId, to: phone, variables, override })
+      const r = await (deps.place ?? placeCall)({ agentId: setup.agentId, phoneNumberId: line.phoneNumberId, to: phone!, variables, override })
       if (!r.success) throw new AgentsError(r.message || "The call couldn't be placed.", 502)
       set = { provider: "eleven", conversationId: r.conversation_id ?? undefined, callSid: r.callSid ?? undefined }
     } else {
       const base = setup.baseUrl
-      const r = await (deps.dial ?? dial)(twilioConfig()!, { to: phone, url: `${base}/api/voice/twiml/${doc._id}?k=${scriptToken(doc._id, process.env.VOICE_TOOL_SECRET ?? "")}`, statusUrl: `${base}/api/voice/status`, ringSeconds: 25 })
+      const r = await (deps.dial ?? dial)(twilioConfig()!, { to: phone!, url: `${base}/api/voice/twiml/${doc._id}?k=${scriptToken(doc._id, process.env.VOICE_TOOL_SECRET ?? "")}`, statusUrl: `${base}/api/voice/status`, ringSeconds: 25 })
       set = { provider: line.kind, callSid: r.sid, carrierStatus: r.status }
     }
     await col.updateOne({ _id: doc._id }, { $set: { ...set, status: "calling", startedAt: now, updatedAt: now } })
@@ -314,29 +333,33 @@ function aboutLine(call: Pick<OutboundCallDoc, "meeting" | "purpose">, today: st
   return call.purpose === "ask" ? "a quick question" : call.purpose === "reschedule" ? "moving a meeting" : "a quick message"
 }
 
-async function sendTalkLink(db: Db, doc: OutboundCallDoc, p: { userName: string; today: string; baseUrl: string; now: Date; send?: typeof sendWhatsApp }): Promise<OutboundCallDoc> {
+async function sendTalkLink(db: Db, doc: OutboundCallDoc, p: { userName: string; today: string; baseUrl: string; now: Date; channels: TalkChannel[]; workspace: Workspace }): Promise<OutboundCallDoc> {
   const col = collections(db).outboundCalls
-  const wa = whatsappConfig()!
   const token = talkToken()
   const url = `${p.baseUrl}/talk/${token}`
   const expiresAt = new Date(p.now.getTime() + TALK_HOURS * 60 * 60_000)
-  try {
-    const m = await (p.send ?? sendWhatsApp)(wa, { to: doc.contact.phone, body: talkMessage({ userName: p.userName, contactName: doc.contact.name, about: aboutLine(doc, p.today), url, hours: TALK_HOURS }) })
-    const talk = { token, url, messageSid: m.sid, sentAt: p.now, expiresAt }
-    await col.updateOne({ _id: doc._id }, { $set: { provider: "link", talk, status: "calling", startedAt: p.now, updatedAt: p.now } })
-    return { ...doc, provider: "link", talk, status: "calling", startedAt: p.now }
-  } catch (err) {
-    const error = err instanceof Error ? err.message : "The message couldn't be sent."
-    await col.updateOne({ _id: doc._id }, { $set: { provider: "link", status: "failed", error: error.slice(0, 300), updatedAt: new Date() } })
-    console.error("[vaani] talk link failed to send:", error)
-    const join = process.env.TWILIO_WHATSAPP_JOIN
-    throw new OutboundError(
-      err instanceof WhatsAppError && ((err.code !== undefined && NOT_REACHABLE_CODES.has(err.code)) || /ContentSid Required/i.test(err.message))
-        ? `${firstName(doc.contact.name)} can't get WhatsApp messages from me yet. On this free line they first send ${join ? `"${join}"` : "the join code"} to ${wa.number} on WhatsApp.`
-        : "The WhatsApp message couldn't be sent right now.",
-      502,
-    )
+  const words = { userName: p.userName, contactName: doc.contact.name, about: aboutLine(doc, p.today), url, hours: TALK_HOURS }
+  // WhatsApp can't be sent for the user: it opens with the message filled in, and they tap Send.
+  const whatsappUrl = p.channels.includes("whatsapp") && doc.contact.phone ? waLink(doc.contact.phone, talkMessage(words)) : undefined
+  let emailedAt: Date | undefined
+  let emailError: string | undefined
+  if (p.channels.includes("email") && doc.contact.email) {
+    try {
+      const mail = talkEmail(words)
+      await p.workspace.sendEmail({ to: doc.contact.email, subject: mail.subject, body: mail.body })
+      emailedAt = p.now
+    } catch (err) {
+      emailError = err instanceof Error ? err.message : "The email couldn't be sent."
+      console.error("[vaani] talk link email failed:", emailError)
+    }
   }
+  if (!emailedAt && !whatsappUrl) {
+    await col.updateOne({ _id: doc._id }, { $set: { provider: "link", status: "failed", error: (emailError ?? "Nothing to send it with.").slice(0, 300), updatedAt: new Date() } })
+    throw new OutboundError(`The email to ${firstName(doc.contact.name)} couldn't be sent right now.`, 502)
+  }
+  const talk = { token, url, sentAt: p.now, expiresAt, channels: p.channels, ...(emailedAt && { emailedAt }), ...(whatsappUrl && { whatsappUrl }) }
+  await col.updateOne({ _id: doc._id }, { $set: { provider: "link", talk, status: "calling", startedAt: p.now, updatedAt: p.now, ...(emailError && { error: `Email failed: ${emailError}`.slice(0, 300) }) } })
+  return { ...doc, provider: "link", talk, status: "calling", startedAt: p.now }
 }
 
 /** The talk page's view of a link: who's asking, about what, and whether it can still be used. */
@@ -579,17 +602,12 @@ export async function afterProposalDecided(db: Db, session: SessionDoc, proposal
       console.error("[vaani] confirmation email failed:", err instanceof Error ? err.message : err)
     }
   }
-  // Reached by WhatsApp: the confirmation goes the same way, as a message.
-  const wa = whatsappConfig()
-  if (call.provider === "link" && wa) {
-    try {
-      await sendWhatsApp(wa, { to: call.contact.phone, body: confirmationMessage({ userName, contactName: call.contact.name, text: `Hi ${who}, ${firstName(userName)} is fine with ${spokenWhen(start, today)}, so the ${call.meeting.title} is moved to then. It's in the calendar. Thanks!` }) })
-      await col.updateOne({ _id: call._id }, { $set: { "followUp.status": "told", "followUp.toldBy": "whatsapp", updatedAt: now } })
-      return `I've messaged ${who} on WhatsApp to confirm.`
-    } catch (err) {
-      console.error("[vaani] confirmation WhatsApp failed:", err instanceof Error ? err.message : err)
-      return `I couldn't message ${who} on WhatsApp. You might want to tell them yourself.`
-    }
+  // Reached by a talk link with no email: the confirmation is a WhatsApp message, ready for the user to send.
+  if (call.provider === "link") {
+    if (!call.contact.phone) return `I couldn't let ${who} know: I have no email or number for them. You might want to tell them yourself.`
+    const whatsappUrl = waLink(call.contact.phone, confirmationMessage({ userName, contactName: call.contact.name, text: `Hi ${who}, ${firstName(userName)} is fine with ${spokenWhen(start, today)}, so the ${call.meeting.title} is moved to then. It's in the calendar. Thanks!` }))
+    await col.updateOne({ _id: call._id }, { $set: { "followUp.status": "told", "followUp.toldBy": "whatsapp", "followUp.whatsappUrl": whatsappUrl, updatedAt: now } })
+    return `A WhatsApp message for ${who} is ready on screen: tap Send to let them know.`
   }
   try {
     const confirm = await startCall(
@@ -618,17 +636,6 @@ export async function checkCall(db: Db, call: OutboundCallDoc, now = new Date())
     if (!talk) return call
     // Never opened in time: like a call nobody picked up.
     if (talk.expiresAt < now) return (await finishCall(db, call, { conversation_id: "", status: "done", transcript: [], metadata: { call_duration_secs: 0 } }, now)) ?? call
-    // Once, shortly after sending: did WhatsApp deliver it? (Not joined the sandbox, a wrong number.)
-    const wa = whatsappConfig()
-    if (wa && talk.messageSid && !talk.deliveryCheckedAt && now.getTime() - talk.sentAt.getTime() > 20_000) {
-      await col.updateOne({ _id: call._id }, { $set: { "talk.deliveryCheckedAt": now } })
-      const m = await messageStatus(wa, talk.messageSid).catch(() => null)
-      if (m && (m.status === "failed" || m.status === "undelivered")) {
-        const why = m.error_code && NOT_REACHABLE_CODES.has(m.error_code) ? `${firstName(call.contact.name)} hasn't joined Vaani's WhatsApp yet` : `WhatsApp said: ${m.error_message ?? m.status}`
-        await col.updateOne({ _id: call._id, status: { $in: ["queued", "calling"] } }, { $set: { error: why, updatedAt: now } })
-        return (await finishCall(db, { ...call, error: why }, { conversation_id: "", status: "failed", transcript: [], metadata: { call_duration_secs: 0 } }, now)) ?? call
-      }
-    }
     return (await col.findOne({ _id: call._id })) ?? call
   }
   if (!call.conversationId) {
@@ -837,6 +844,10 @@ export function publicCall(c: OutboundCallDoc) {
     /** "link": a WhatsApp link they talk through in the browser; "phone": a phone call. */
     via: c.provider === "link" ? "link" : "phone",
     openedAt: c.talk?.openedAt?.toISOString() ?? null,
+    channels: c.talk?.channels ?? [],
+    emailed: Boolean(c.talk?.emailedAt),
+    /** Opens WhatsApp with the message filled in, for the user to send (until the link is used or expires). */
+    whatsappUrl: c.talk?.whatsappUrl && (c.status === "calling" || c.status === "queued") ? c.talk.whatsappUrl : null,
   }
 }
 

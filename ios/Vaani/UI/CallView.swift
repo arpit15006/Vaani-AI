@@ -793,8 +793,12 @@ private struct DraftCard: View {
                         RowButton(label: draft.tool == "send_email" ? "Send" : "Approve", primary: true) { decide(true) }
                     }
                 case "approved":
-                    Label(draft.tool == "send_email" ? "Sending, with a short undo window in Vaani" : "Done", systemImage: "checkmark.circle.fill")
-                        .font(Theme.sans(13, .semibold)).foregroundStyle(Theme.answer)
+                    if let url = draft.whatsapp {
+                        WhatsAppButton(url: url)
+                    } else {
+                        Label(draft.tool == "send_email" ? "Sending, with a short undo window in Vaani" : "Done", systemImage: "checkmark.circle.fill")
+                            .font(Theme.sans(13, .semibold)).foregroundStyle(Theme.answer)
+                    }
                 case "rejected":
                     Label("Discarded", systemImage: "xmark.circle").font(Theme.sans(13)).foregroundStyle(Theme.tertiary)
                 default:

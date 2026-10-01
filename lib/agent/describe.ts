@@ -32,7 +32,11 @@ export function describeProposal(tool: ActionTool, input: Record<string, unknown
     case "send_email":
       return `Email ${s(input.to)}: "${s(input.subject)}"`
     case "call_contact":
-      return `Talk to ${s(input.name)} (${s(input.phone)}) for you and say: "${s(input.message).slice(0, 160)}${s(input.message).length > 160 ? "…" : ""}"`
+    {
+      const by = Array.isArray(input.channels) && input.channels.length ? (input.channels as string[]).map((c) => (c === "email" ? "email" : "WhatsApp")).join(" and ") : null
+      const reach = [s(input.email), s(input.phone)].filter(Boolean).join(", ")
+      return `Talk to ${s(input.name)}${reach ? ` (${reach})` : ""} for you${by ? `, link by ${by},` : ""} and say: "${s(input.message).slice(0, 160)}${s(input.message).length > 160 ? "…" : ""}"`
+    }
   }
 }
 

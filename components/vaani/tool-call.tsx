@@ -154,10 +154,13 @@ function ApprovalDetails({
     case "call_contact":
       return (
         <>
-          <Row label="To" value={[input.name, input.phone].filter(Boolean).join(" · ")} />
+          <Row label="To" value={[input.name, input.email, input.phone].filter(Boolean).join(" · ")} />
+          {Array.isArray(input.channels) && input.channels.length > 0 && (
+            <Row label="Link by" value={(input.channels as string[]).map((c) => (c === "email" ? "Email, sent from your Gmail" : "WhatsApp, you tap Send")).join(" · ")} />
+          )}
           <Row label="She'll say" value={String(input.message ?? "")} />
           <p className="pt-1 text-xs leading-relaxed text-muted-foreground">
-            She introduces herself as your assistant, delivers this, and reports back. If they suggest another time she checks your calendar and asks you first; she never agrees to anything for you.
+            They get a link to talk to her in their browser. She introduces herself as your assistant, delivers this, and reports back. If they suggest another time she checks your calendar and asks you first; she never agrees to anything for you.
           </p>
         </>
       )
@@ -288,8 +291,29 @@ export function ToolCall({
   const running = status.text === "running"
 
   const output = (part.state === "output-available" ? part.output : null) as
-    | { actionId?: string; scheduled?: { actionId: string; sendAt: string }; calling?: { id: string; status: string; name: string }; unavailable?: string }
+    | { actionId?: string; scheduled?: { actionId: string; sendAt: string }; calling?: { id: string; status: string; name: string; via?: "phone" | "link"; emailed?: boolean; whatsappUrl?: string | null }; unavailable?: string }
     | null
+
+  // A talk link: emailed by itself; WhatsApp waits for the user to tap Send.
+  if (output?.calling?.via === "link") {
+    const c = output.calling
+    return (
+      <div className="flex w-fit max-w-full flex-wrap items-center gap-2 rounded-2xl border border-border/70 bg-background/70 px-3 py-2 shadow-xs backdrop-blur text-xs">
+        <Phone className="size-3.5 text-brand" aria-hidden />
+        <span className="font-medium">{c.emailed ? `Emailed ${c.name} a link to talk to Vaani` : `Link for ${c.name} is ready`}</span>
+        {c.whatsappUrl && (
+          <a
+            href={c.whatsappUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[#25d366] px-3 font-semibold text-white hover:brightness-95 focus-visible:ring-2 focus-visible:ring-[#25d366]/50 focus-visible:outline-none"
+          >
+            Send on WhatsApp
+          </a>
+        )}
+      </div>
+    )
+  }
 
   // A phone call she's placing: the result arrives later, by her calling you back.
   if (output?.calling) {

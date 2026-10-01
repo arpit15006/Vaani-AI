@@ -183,6 +183,8 @@ async function afterDecision(db: Db, session: SessionDoc, p: ProposalDoc, approv
 /** What the app shows for a proposal (no internal fields). */
 export const publicProposal = (p: ProposalDoc) => ({
   followUp: p.followUp ?? null,
+  /** A talk link's WhatsApp message, ready for the user to send. */
+  whatsapp: (p.result as { calling?: { whatsappUrl?: string | null } } | undefined)?.calling?.whatsappUrl ?? null,
   id: p._id,
   source: p.source,
   sourceLabel: p.sourceLabel,

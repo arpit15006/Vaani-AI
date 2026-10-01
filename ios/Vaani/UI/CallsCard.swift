@@ -51,6 +51,11 @@ struct CallsCard: View {
                         ForEach(recent) { call in
                             Button { detail = call } label: { OutboundCallRow(call: call) }
                                 .pressable()
+                            if let url = call.whatsappUrl, call.openedAt == nil {
+                                WhatsAppButton(url: url).padding(.leading, 48).padding(.bottom, 10)
+                            } else if let url = call.followUp?.whatsappUrl {
+                                WhatsAppButton(url: url, label: "Send the confirmation").padding(.leading, 48).padding(.bottom, 10)
+                            }
                             if call.id != recent.last?.id { Divider().overlay(Theme.hairline).padding(.leading, 48) }
                         }
                     }
@@ -156,6 +161,27 @@ struct CallsCard: View {
             } catch {
                 problems = [error.localizedDescription]
             }
+        }
+    }
+}
+
+/// WhatsApp can't be sent for you: this opens it with Vaani's message filled in.
+struct WhatsAppButton: View {
+    let url: String
+    var label = "Send on WhatsApp"
+
+    var body: some View {
+        if let link = URL(string: url) {
+            Link(destination: link) {
+                Label(label, systemImage: "paperplane.fill")
+                    .font(Theme.sans(14, .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .background(Capsule().fill(Color(red: 0.145, green: 0.827, blue: 0.4)))
+            }
+            .pressable()
+            .accessibilityHint("Opens WhatsApp with the message ready to send")
         }
     }
 }
@@ -342,6 +368,14 @@ struct OutboundCallDetail: View {
                     }
                     if let notes = call.outcome?.notes, !notes.isEmpty {
                         Text(notes).font(Theme.sans(14)).foregroundStyle(Theme.secondary).lineSpacing(2)
+                    }
+                    if call.emailed == true, call.isLive {
+                        Label("Link emailed from your Gmail", systemImage: "envelope.fill").font(Theme.sans(13)).foregroundStyle(Theme.secondary)
+                    }
+                    if let url = call.whatsappUrl, call.openedAt == nil {
+                        WhatsAppButton(url: url)
+                    } else if let url = call.followUp?.whatsappUrl {
+                        WhatsAppButton(url: url, label: "Send the confirmation")
                     }
                     if let free = call.outcome?.free, call.outcome?.kind == "reschedule" {
                         Label(free ? "That time is free in your calendar" : "That time clashes with something", systemImage: free ? "checkmark.circle" : "exclamationmark.triangle")

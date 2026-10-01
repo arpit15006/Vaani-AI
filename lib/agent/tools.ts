@@ -32,7 +32,14 @@ export interface ToolDeps {
   }
   /** Phone calls Vaani makes for the user (connected accounts with a phone line only). */
   outbound?: {
-    start: (input: { name: string; phone: string; purpose: "remind" | "message" | "reschedule" | "ask"; message: string; meetingId?: string; mayReschedule?: boolean }) => Promise<{ id: string; status: string; via: "phone" | "link"; script: { opening: string; says: string; ifAsked: string } }>
+    start: (input: { name: string; phone?: string; email?: string; channels?: ("email" | "whatsapp")[]; purpose: "remind" | "message" | "reschedule" | "ask"; message: string; meetingId?: string; mayReschedule?: boolean }) => Promise<{
+      id: string
+      status: string
+      via: "phone" | "link"
+      emailed: boolean
+      whatsappUrl: string | null
+      script: { opening: string; says: string; ifAsked: string }
+    }>
   }
   /** User's timezone, for "now" in slot search. */
   timeZone?: string
@@ -90,12 +97,15 @@ const sendEmailInput = z.object({
   body: z.string().min(1).max(5000),
 })
 const callContactInput = z.object({
-  name: z.string().min(1).max(80).describe("Who to call, as the user knows them"),
-  phone: z
-    .string()
-    .min(6)
-    .max(24)
-    .describe("Their number from find_contact, or as the user gave it; ask if neither"),
+  name: z.string().min(1).max(80).describe("Who to reach, as the user knows them"),
+  phone: z.string().min(6).max(24).optional().describe("Their number from find_contact, or as the user gave it (needed for WhatsApp)"),
+  email: z.string().max(120).optional().describe("Their email address from find_contact (needed for email)"),
+  channels: z
+    .array(z.enum(["email", "whatsapp"]))
+    .min(1)
+    .max(2)
+    .optional()
+    .describe('How the talk link reaches them, as the user chose: "email" (sent from their Gmail) and/or "whatsapp" (opens for the user to tap Send)'),
   purpose: z.enum(["remind", "message", "reschedule", "ask"]).describe("remind: about a meeting; message: pass something on; reschedule: ask to move a meeting; ask: ask a question"),
   message: z
     .string()
@@ -331,16 +341,17 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
 
     call_contact: tool({
       description:
-        "Talk to someone for the user by voice (a phone call, or a WhatsApp link to talk to Vaani in their browser): remind them about a meeting, pass on a message, ask to move a meeting, or ask a question. Vaani talks in her own voice, reports back, and never agrees to anything without the user (user approves the script first). Get the number from find_contact.",
+        "Talk to someone for the user by voice: Vaani sends them a link (by email and/or WhatsApp) and they talk to her in the browser. To remind them about a meeting, pass on a message, ask to move a meeting, or ask a question. She reports back and never agrees to anything without the user (user approves the script first). Get the address and number from find_contact.",
       inputSchema: callContactInput,
       execute: async (input) => {
         if (!deps.outbound) return { unavailable: "Phone calls need a connected Google account with a phone line set up. Offer to email instead." }
         const call = await deps.outbound.start(input)
+        const sent = [call.emailed && "emailed them the link", call.whatsappUrl && "the WhatsApp message is ready on screen for the user to tap Send"].filter(Boolean).join(", and ")
         return {
-          calling: { id: call.id, status: call.status, name: input.name, via: call.via },
+          calling: { id: call.id, status: call.status, name: input.name, via: call.via, emailed: call.emailed, whatsappUrl: call.whatsappUrl },
           next:
             call.via === "link"
-              ? "Say you've sent them a WhatsApp link to talk to you, and you'll let the user know how it went once they have."
+              ? `Say ${sent}; once they've talked to you, you'll let the user know how it went.`
               : "Say you're calling them now and will report back when it's done; the user gets a call from you with the outcome.",
         }
       },

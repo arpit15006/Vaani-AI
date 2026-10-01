@@ -86,3 +86,23 @@ export function confirmationMessage(p: { userName: string; contactName: string; 
   const user = p.userName.trim().split(/\s+/)[0] || p.userName
   return [`*Vaani* · ${user}'s assistant`, "", p.text].join("\n")
 }
+
+/** WhatsApp's own "click to chat": opens a chat with the number, the message filled in, for the user to send. */
+export function waLink(phone: string, text: string): string {
+  return `https://wa.me/${phone.replace(/\D/g, "")}?text=${encodeURIComponent(text)}`
+}
+
+/** The email that carries a talk link: same words as the WhatsApp message, with a button. */
+export function talkEmail(p: { userName: string; contactName: string; about: string; url: string; hours: number }): { subject: string; body: string } {
+  const user = p.userName.trim().split(/\s+/)[0] || p.userName
+  const contact = p.contactName.trim().split(/\s+/)[0] || p.contactName
+  return {
+    subject: `${user} asked me to get in touch`,
+    body: [
+      `Hi ${contact},`,
+      `${user} asked me to get in touch about ${p.about}. It takes a minute: tap below and talk to me in your browser, no app needed.`,
+      `[Talk to Vaani](${p.url})`,
+      `The link works for ${p.hours} hours. I'm Vaani, ${user}'s AI assistant; ${user} gets a short summary of what we talk about.`,
+    ].join("\n\n"),
+  }
+}
