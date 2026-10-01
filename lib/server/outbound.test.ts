@@ -577,7 +577,7 @@ describe("a WhatsApp link they talk through in the browser (free)", () => {
     }
     const err = await startCall(db, me, { name: "Priya", phone: "+919876543210", purpose: "message", message: "Hello there." }, { workspace: workspaceOf(me), timeZone: TZ, now: ist("10:00"), place, whatsapp: refuse }).catch((e) => e)
     expect(err).toBeInstanceOf(OutboundError)
-    expect(err.message).toBe(`Priya can't get WhatsApp messages from me yet. On this free line they first send "join bright-tiger" to +14155238886 on WhatsApp.`)
+    expect(err.message).toBe(`Priya can't get WhatsApp messages from me yet. On this free line they first send "join bright-tiger" to ${process.env.TWILIO_FROM_NUMBER ?? "+14155238886"} on WhatsApp.`)
     expect((await collections(db).outboundCalls.findOne({}, { sort: { createdAt: -1 } }))?.status).toBe("failed")
     delete process.env.TWILIO_WHATSAPP_JOIN
   })

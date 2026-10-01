@@ -12,7 +12,7 @@ import { SESSION_TTL_MS } from "@/lib/db/sessions"
 import { findConflicts, findFreeSlots } from "@/lib/scheduling"
 import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
 import { agentsConfigured, AgentsError, getConversation, placeCall, placeSipCall, registerTwilioCall, signedUrl, type Conversation } from "@/lib/voice/eleven-agents"
-import { confirmationMessage, isTalkToken, messageStatus, NOT_REACHABLE_CODES, SANDBOX_NUMBER, sendWhatsApp, talkMessage, talkToken, whatsappConfig, WhatsAppError } from "@/lib/voice/whatsapp"
+import { confirmationMessage, isTalkToken, messageStatus, NOT_REACHABLE_CODES, sendWhatsApp, talkMessage, talkToken, whatsappConfig, WhatsAppError } from "@/lib/voice/whatsapp"
 import { afterDialTwiml, callStatus, conferenceTwiml, dial, scriptToken, sipHandoverTwiml, sorryTwiml, twilioConfig, type TwilioCallStatus } from "@/lib/voice/twilio"
 import { variablesFor } from "@/lib/voice/agent-def"
 import { soundsAlike } from "@/lib/voice/names"
@@ -331,8 +331,8 @@ async function sendTalkLink(db: Db, doc: OutboundCallDoc, p: { userName: string;
     console.error("[vaani] talk link failed to send:", error)
     const join = process.env.TWILIO_WHATSAPP_JOIN
     throw new OutboundError(
-      err instanceof WhatsAppError && err.code !== undefined && NOT_REACHABLE_CODES.has(err.code)
-        ? `${firstName(doc.contact.name)} can't get WhatsApp messages from me yet. On this free line they first send ${join ? `"${join}"` : "the join code"} to ${SANDBOX_NUMBER} on WhatsApp.`
+      err instanceof WhatsAppError && ((err.code !== undefined && NOT_REACHABLE_CODES.has(err.code)) || /ContentSid Required/i.test(err.message))
+        ? `${firstName(doc.contact.name)} can't get WhatsApp messages from me yet. On this free line they first send ${join ? `"${join}"` : "the join code"} to ${wa.number} on WhatsApp.`
         : "The WhatsApp message couldn't be sent right now.",
       502,
     )

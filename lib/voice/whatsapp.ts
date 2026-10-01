@@ -1,5 +1,6 @@
 // WhatsApp through Twilio: the message that carries a talk link. On a trial,
-// that's the sandbox number, and a contact joins it once by messaging it.
+// messages come from the account's own trial number (older trials: Twilio's
+// shared sandbox number), and a contact joins once by messaging it.
 // Server-side only.
 
 import { randomBytes } from "node:crypto"
@@ -7,8 +8,10 @@ import { randomBytes } from "node:crypto"
 export interface WhatsAppConfig {
   sid: string
   token: string
-  /** "whatsapp:+14155238886" (Twilio's sandbox) unless TWILIO_WHATSAPP_FROM says otherwise. */
+  /** "whatsapp:+1…": TWILIO_WHATSAPP_FROM, else the account's number, else Twilio's shared sandbox. */
   from: string
+  /** The same number as people see it, for "send join … to +1 …". */
+  number: string
 }
 
 export const SANDBOX_NUMBER = "+14155238886"
@@ -17,8 +20,8 @@ export function whatsappConfig(): WhatsAppConfig | null {
   const sid = process.env.TWILIO_ACCOUNT_SID
   const token = process.env.TWILIO_AUTH_TOKEN
   if (!sid || !token) return null
-  const from = (process.env.TWILIO_WHATSAPP_FROM || SANDBOX_NUMBER).replace(/^whatsapp:/, "")
-  return { sid, token, from: `whatsapp:${from}` }
+  const number = (process.env.TWILIO_WHATSAPP_FROM || process.env.TWILIO_FROM_NUMBER || SANDBOX_NUMBER).replace(/^whatsapp:/, "").trim()
+  return { sid, token, from: `whatsapp:${number}`, number }
 }
 
 export class WhatsAppError extends Error {
