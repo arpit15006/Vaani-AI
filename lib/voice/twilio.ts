@@ -87,10 +87,16 @@ export function validScriptToken(callId: string, secret: string | undefined, giv
 const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
 
 /** The call script: connect the answered call to the phone agent over SIP, carrying the call id as a header. */
-export function sipHandoverTwiml(p: { sipNumber: string; callId: string; host?: string }): string {
+export function sipHandoverTwiml(p: { sipNumber: string; callId: string; host?: string; actionUrl?: string }): string {
   const host = p.host ?? "sip.rtc.elevenlabs.io:5061;transport=tls"
   const uri = `sip:${p.sipNumber}@${host}?X-Vaani-Call=${encodeURIComponent(p.callId)}`
-  return `<?xml version="1.0" encoding="UTF-8"?><Response><Dial answerOnBridge="true" timeLimit="200"><Sip>${xml(uri)}</Sip></Dial></Response>`
+  const action = p.actionUrl ? ` action="${xml(p.actionUrl)}" method="POST"` : ""
+  return `<?xml version="1.0" encoding="UTF-8"?><Response><Say>One moment, connecting you.</Say><Dial answerOnBridge="true" timeLimit="200"${action}><Sip>${xml(uri)}</Sip></Dial></Response>`
+}
+
+/** After the hand-over ends (or fails): nothing more to say, unless it never connected. */
+export function afterDialTwiml(connected: boolean): string {
+  return connected ? `<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>` : sorryTwiml()
 }
 
 /** When the hand-over can't happen: a short apology, so nobody sits in silence. */

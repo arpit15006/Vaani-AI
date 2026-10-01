@@ -12,7 +12,7 @@ import { SESSION_TTL_MS } from "@/lib/db/sessions"
 import { findConflicts, findFreeSlots } from "@/lib/scheduling"
 import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
 import { agentsConfigured, AgentsError, getConversation, placeCall, type Conversation } from "@/lib/voice/eleven-agents"
-import { callStatus, dial, scriptToken, sipHandoverTwiml, sorryTwiml, twilioConfig, type TwilioCallStatus } from "@/lib/voice/twilio"
+import { afterDialTwiml, callStatus, dial, scriptToken, sipHandoverTwiml, sorryTwiml, twilioConfig, type TwilioCallStatus } from "@/lib/voice/twilio"
 import { variablesFor } from "@/lib/voice/agent-def"
 import { soundsAlike } from "@/lib/voice/names"
 import { callbackFor, CONFIRM_CALL_SECS, confirmMessage, endFor, firstName, MAX_CALL_SECS, MINUTES_PER_MONTH, purposeLine, scriptFor, settle, spokenWhen, startProblem, asOutcome, parseProposedTime } from "@/lib/voice/outbound-rules"
@@ -548,10 +548,16 @@ export async function finishFromWebhook(db: Db, conv: Conversation, now = new Da
 export async function twimlFor(db: Db, callId: string, form: Record<string, string>, now = new Date()): Promise<string> {
   const call = /^oc_[a-f0-9]{12}$/.test(callId) ? await collections(db).outboundCalls.findOne({ _id: callId }) : null
   const setup = await voiceSetup(db)
+  // The hand-over is over: Twilio tells us how it went (the SIP response code is the only diagnostic a trial account gets).
+  if (call && form.DialCallStatus) {
+    const result = { status: form.DialCallStatus, sip: form.DialSipResponseCode ?? null, at: now }
+    await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { dialResult: result, updatedAt: now } })
+    return afterDialTwiml(form.DialCallStatus === "completed")
+  }
   if (!call || !setup?.sip || (call.status !== "calling" && call.status !== "queued")) return sorryTwiml()
   if (form.AnsweredBy?.startsWith("machine")) await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { carrierStatus: "machine" } })
   await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { answeredAt: now, updatedAt: now, ...(form.CallSid && !call.callSid && { callSid: form.CallSid }) } })
-  return sipHandoverTwiml({ sipNumber: setup.sip.number, callId: call._id })
+  return sipHandoverTwiml({ sipNumber: setup.sip.number, callId: call._id, actionUrl: `${setup.baseUrl}/api/voice/twiml/${call._id}?k=${scriptToken(call._id, process.env.VOICE_TOOL_SECRET ?? "")}` })
 }
 
 /** Twilio's status callback (or a poll): nobody answered, busy, failed, or the call is over. */
