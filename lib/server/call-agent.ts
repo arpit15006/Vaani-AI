@@ -48,6 +48,25 @@ You're on a live phone call with the user (their briefing call): they speak, you
 - If what you heard doesn't make sense, it was probably misheard: ask them to say it again.
 - Never say you've done something a tool didn't do.`
 
+/** Talking in the app (the Talk tab), not on the morning call: same voice rules, different setting. */
+const TALK = LIVE.replace("You're on a live phone call with the user (their briefing call): they speak, you answer out loud.", "You're talking with the user by voice in the Vaani app: they speak, you answer out loud.").replace("If they ask for something you can't do on a call (routines, attachments), say so in one sentence and suggest the Vaani app.", "If they ask for something you can't do by voice (routines, attachments), say so in one sentence and suggest the chat.")
+
+/** Chatting by text in the app: written replies, a little longer, light formatting. */
+const CHAT = `
+
+You're chatting with the user by text in the Vaani app.
+- Answer in short paragraphs; a short bullet list is fine for several items. **Bold** sparingly. No headings, tables or code blocks.
+- Use your tools to look things up and to act. Never guess times, names or facts.
+- A change (an email, a calendar event, reaching someone) happens only after the user approves: when a change tool returns "waiting_for_user_approval", restate the change in one sentence with the key details (who, what, when), mention any warning it came with, and ask "Shall I go ahead?". The app shows Approve and Cancel buttons. Then stop.
+- If a request is ambiguous, ask one short question instead of guessing.
+- Never say you've done something a tool didn't do.`
+
+export type AgentMode = "call" | "talk" | "chat"
+const MODE_TEXT: Record<AgentMode, string> = { call: LIVE, talk: TALK, chat: CHAT }
+/** The extra instructions for each place she's talking (exported for tests). */
+export const modeInstructions = (mode: AgentMode) => MODE_TEXT[mode]
+const MODE_LABEL: Record<AgentMode, string> = { call: "Morning call", talk: "Talk", chat: "Chat" }
+
 /** What she says while a look-up runs, so the line never goes silent. */
 const WORKING: Record<string, string> = {
   list_events: "Checking your calendar.",
@@ -80,9 +99,11 @@ export class CallAgentError extends Error {
 export async function* callAgentTurn(
   db: Db,
   session: SessionDoc,
-  opts: { text: string; history: CallTurn[]; callId?: string; timeZone: string; pending?: { ids: string[]; summary: string }; model?: LanguageModel; now?: Date; signal?: AbortSignal },
+  opts: { text: string; history: CallTurn[]; callId?: string; timeZone: string; pending?: { ids: string[]; summary: string }; mode?: AgentMode; model?: LanguageModel; now?: Date; signal?: AbortSignal },
 ): AsyncGenerator<CallAgentEvent> {
-  const text = opts.text.replace(/\s+/g, " ").trim().slice(0, 500)
+  const mode: AgentMode = opts.mode ?? "call"
+  // Typed messages can be longer than anything said in one breath.
+  const text = (mode === "chat" ? opts.text.trim().replace(/[ \t]+/g, " ").slice(0, 2000) : opts.text.replace(/\s+/g, " ").trim().slice(0, 500))
   if (!text) throw new CallAgentError("I didn't catch that.", 400)
   if (!(await hitLimit(db, "call-agent", session._id, CALL_TURNS_PER_DAY, DAY)).ok) throw new CallAgentError("That's a lot for one day. Let's pick this up in the app.", 429)
 
@@ -92,7 +113,7 @@ export async function* callAgentTurn(
   const made: ProposalDoc[] = []
   const tools: ToolSet = {
     ...proposingTools(base, async (tool, input) => {
-      const p = await propose(db, session, { source: "call", sourceLabel: "Morning call", tool, input, notify: false })
+      const p = await propose(db, session, { source: "call", sourceLabel: MODE_LABEL[mode], tool, input, notify: false })
       made.push(p)
       return { id: p._id, summary: p.summary, ...(p.warning && { warning: p.warning }) }
     }),
@@ -131,7 +152,7 @@ export async function* callAgentTurn(
   try {
     const result = streamText({
       model: opts.model ?? getModel({ privateData: Boolean(session.google) }),
-      instructions: INSTRUCTIONS + LIVE,
+      instructions: INSTRUCTIONS + MODE_TEXT[mode],
       messages,
       tools,
       stopWhen: isStepCount(MAX_STEPS),
@@ -139,7 +160,7 @@ export async function* callAgentTurn(
         const readUntrusted = steps.some((s) => s.toolCalls.some((c) => UNTRUSTED_READS.has(c.toolName)))
         return readUntrusted ? { activeTools: Object.keys(tools).filter((n) => n !== "remember" && n !== "forget") } : {}
       },
-      maxOutputTokens: 600,
+      maxOutputTokens: mode === "chat" ? 1200 : 600,
       maxRetries: 1,
       abortSignal: opts.signal,
     })
@@ -214,7 +235,7 @@ export async function confirmOnCall(db: Db, session: SessionDoc, ids: string[], 
   const followUp = done.map((p) => p.followUp).filter(Boolean).join(" ")
   const calling = done.find((p) => p.tool === "call_contact")
   const link = (calling?.result as { calling?: { via?: string; emailed?: boolean; whatsappUrl?: string | null } } | undefined)?.calling
-  const linkSay = link?.via === "link" ? `Done. ${[link.emailed && "I've emailed them a link to talk to me", link.whatsappUrl && "the WhatsApp message is on screen for you to send after the call"].filter(Boolean).join(", and ")}. I'll let you know how it goes.` : null
+  const linkSay = link?.via === "link" ? `Done. ${[link.emailed && "I've emailed them a link to talk to me", link.whatsappUrl && "the WhatsApp message is on screen for you to send"].filter(Boolean).join(", and ")}. I'll let you know how it goes.` : null
   if (!failedOnes.length) say = calling ? (linkSay ?? "Done. I'm calling them now, and I'll ring you with how it went.") : emailed ? "Done. It's sending now, and you can still undo it in Vaani for a few seconds." : followUp ? `Done. ${followUp}` : "Done."
   else if (!done.length) say = `That didn't go through: ${(failedOnes[0].error ?? "something went wrong").replace(/\.$/, "")}.`
   else say = `I did ${done.length} of them, but one didn't go through: ${(failedOnes[0].error ?? "something went wrong").replace(/\.$/, "")}.`

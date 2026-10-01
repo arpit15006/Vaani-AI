@@ -114,7 +114,7 @@ export function AgentPanel({
       <CollapsibleSection id="morning-call" icon={PhoneCall} title="Morning call" hint="Vaani calls you with your briefing at the time you choose, on your iPhone or this browser.">
         <MorningCallPanel />
       </CollapsibleSection>
-      <CollapsibleSection id="calls" icon={PhoneOutgoing} title="Calls she makes for you" hint="Ask in chat: 'call Priya and remind her about tomorrow'. She reads you the script first.">
+      <CollapsibleSection id="calls" icon={PhoneOutgoing} title="People she talks to for you" hint="Ask in chat: 'remind Priya about tomorrow'. She sends a link by email or WhatsApp, and shows you the script first.">
         <CallsPanel />
       </CollapsibleSection>
       <CollapsibleSection

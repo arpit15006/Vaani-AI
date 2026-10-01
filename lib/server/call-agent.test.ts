@@ -6,7 +6,7 @@ import { createSession } from "@/lib/db/sessions"
 import type { SessionDoc } from "@/lib/db/schema"
 import { scriptedStreamModel } from "@/lib/test/mock-model"
 import { addMinutes, nowLocal } from "@/lib/time"
-import { callAgentTurn, confirmOnCall, type CallAgentEvent } from "./call-agent"
+import { callAgentTurn, confirmOnCall, type CallAgentEvent, modeInstructions } from "./call-agent"
 
 let server: MongoMemoryServer
 let client: MongoClient
@@ -110,5 +110,16 @@ describe("the live agent on the call", () => {
     expect(date.at(-1)).toMatchObject({ type: "done", via: "offline" })
     const hard = await run(session, "Plan my whole quarter please", failing().model)
     expect((hard.find((e) => e.type === "say") as { text: string }).text).toMatch(/trouble thinking/)
+  })
+})
+
+describe("where she's talking", () => {
+  it("speaks on the call and in the Talk tab, writes in the chat", () => {
+    expect(modeInstructions("call")).toContain("live phone call")
+    expect(modeInstructions("talk")).toContain("by voice in the Vaani app")
+    expect(modeInstructions("talk")).not.toContain("phone call")
+    expect(modeInstructions("talk")).toContain("suggest the chat")
+    expect(modeInstructions("chat")).toContain("chatting with the user by text")
+    expect(modeInstructions("chat")).toContain("Approve and Cancel")
   })
 })

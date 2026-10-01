@@ -202,3 +202,15 @@ export function callbackFor(call: Pick<OutboundCallDoc, "contact" | "outcome" | 
 export function confirmMessage(userName: string, contactName: string, meeting: { title: string }, start: string, today: string): string {
   return `Hi ${firstName(contactName)}, Vaani again, ${firstName(userName)}'s assistant. ${firstName(userName)} is fine with ${spokenWhen(start, today)}, so the ${meeting.title} is moved; it's in the calendar. Thanks, bye.`
 }
+
+/**
+ * What a screen may show for a failure: Vaani's own sentences as they are,
+ * anything from a provider ("ContentSid Required", SIP codes) as plain words.
+ */
+export function plainError(raw?: string | null): string | null {
+  if (!raw?.trim()) return null
+  const t = raw.trim().replace(/\s+/g, " ")
+  const technical = /twilio|contentsid|sip\b|invite|http|status|register-call|elevenlabs|groq|api|[a-z]+_[a-z]+|\b\d{3,}\b|ECONN|timeout/i.test(t)
+  const sentence = /^[A-Z]/.test(t) && /[.!?]$/.test(t) && t.split(" ").length >= 4
+  return sentence && !technical ? t : "It didn't go through."
+}

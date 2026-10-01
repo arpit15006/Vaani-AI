@@ -23,6 +23,7 @@ export async function POST(req: Request) {
     timeZone?: unknown
     pending?: { ids?: unknown; summary?: unknown }
     confirm?: { ids?: unknown; approve?: unknown }
+    mode?: unknown
   } | null
   if (!body) return jsonError(400, "Invalid request body.")
 
@@ -48,6 +49,8 @@ export async function POST(req: Request) {
     callId: typeof body.id === "string" ? body.id.slice(0, 20) : undefined,
     timeZone: safeTimeZone(body.timeZone ?? ctx.session.timeZone),
     pending: pendingIds.length ? { ids: pendingIds, summary: typeof body.pending?.summary === "string" ? body.pending.summary.slice(0, 300) : "a change" } : undefined,
+    // The morning call (default), talking in the app, or the text chat.
+    mode: body.mode === "talk" || body.mode === "chat" ? body.mode : "call",
     signal: req.signal,
   })
   // The first event decides the status: a refusal (rate limit, empty text) is a plain JSON error.

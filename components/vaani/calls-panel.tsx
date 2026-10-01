@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
-import { ChevronDown, Loader2, Phone, Plus, Trash2, UserRound } from "lucide-react"
+import { ChevronDown, Link2, Loader2, Phone, Plus, Trash2, UserRound } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
@@ -84,7 +84,7 @@ const SOURCE_LABEL: Record<PhoneContact["source"], string> = { manual: "added he
 /** One line on how the call went, in plain English. */
 function outcomeLine(c: PublicCall): string | null {
   const o = c.outcome
-  if (!o) return c.status === "no_answer" ? "No answer" : c.status === "voicemail" ? "Left a voicemail" : c.status === "failed" ? (c.error ?? "The call didn't go through") : c.summary
+  if (!o) return c.status === "no_answer" ? (c.via === "link" ? "They haven't opened the link" : "No answer") : c.status === "voicemail" ? "Left a voicemail" : c.status === "failed" ? (c.error ?? "It didn't go through.") : c.summary
   switch (o.kind) {
     case "agreed":
       return "They're fine with it"
@@ -134,7 +134,18 @@ function Transcript({ turns, name }: { turns: PublicCall["transcript"]; name: st
 function CallRow({ call }: { call: PublicCall }) {
   const running = isRunning(call)
   // A link waits to be opened, then they're talking: no "Calling…".
-  const linkChip = call.via === "link" && running ? { ...STATUS_CHIP.calling, text: call.openedAt ? "Talking…" : "Link sent" } : call.via === "link" && call.status === "no_answer" ? { ...STATUS_CHIP.no_answer, text: "Not opened" } : null
+  const linkChip =
+    call.via !== "link"
+      ? null
+      : running
+        ? { ...STATUS_CHIP.calling, text: call.openedAt ? "Talking…" : "Link sent" }
+        : call.status === "no_answer"
+          ? { ...STATUS_CHIP.no_answer, text: "Not opened" }
+          : call.status === "done"
+            ? { ...STATUS_CHIP.done, text: "Talked" }
+            : call.status === "failed"
+              ? { ...STATUS_CHIP.failed, text: "Didn't go through" }
+              : null
   const chip = linkChip ?? STATUS_CHIP[call.status]
   const line = outcomeLine(call)
   return (
@@ -142,7 +153,11 @@ function CallRow({ call }: { call: PublicCall }) {
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="flex items-center gap-1.5 font-medium">
-            <Phone className={cn("size-3.5 shrink-0 text-muted-foreground", running && "animate-pulse text-brand motion-reduce:animate-none")} aria-hidden />
+            {call.via === "link" ? (
+              <Link2 className={cn("size-3.5 shrink-0 text-muted-foreground", running && "animate-pulse text-brand motion-reduce:animate-none")} aria-hidden />
+            ) : (
+              <Phone className={cn("size-3.5 shrink-0 text-muted-foreground", running && "animate-pulse text-brand motion-reduce:animate-none")} aria-hidden />
+            )}
             <span className="truncate">{call.contact.name}</span>
           </p>
           <p className="text-xs text-muted-foreground">
@@ -195,8 +210,8 @@ function WhatsAppButton({ href, label = "Send on WhatsApp" }: { href: string; la
 }
 
 /**
- * Calls Vaani makes on your behalf: who she may phone, the minutes left this
- * month, and how each call went. Calls are started from chat ("call Priya…").
+ * People Vaani talks to on your behalf: who she can reach, the minutes left
+ * this month, and how each conversation went. Started from chat ("ask Priya…").
  */
 export function CallsPanel() {
   const [overview, setOverview] = useState<Overview | null>(null)
@@ -325,7 +340,7 @@ export function CallsPanel() {
             <span className="font-medium text-foreground tabular-nums">{minutesLeft}</span> of {minutesPerMonth} minutes left this month
           </>
         ) : (
-          (reason ?? "Phone calls aren't available right now.")
+          (reason ?? "This isn't available right now.")
         )}
       </p>
 
@@ -333,7 +348,7 @@ export function CallsPanel() {
 
       <section className="space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <h4 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">People she can call</h4>
+          <h4 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Contacts she can reach</h4>
           {!adding && (
             <Button size="sm" variant="outline" className="rounded-full" disabled={!available} onClick={() => setAdding(true)}>
               <Plus /> Add
@@ -345,7 +360,7 @@ export function CallsPanel() {
           <p className="text-xs text-muted-foreground">Loading…</p>
         ) : contacts.length === 0 && !adding ? (
           <p className="rounded-2xl border border-dashed border-border/80 px-4 py-4 text-center text-xs leading-relaxed text-muted-foreground">
-            Add someone, or say &ldquo;call Priya&rdquo; in chat: Vaani also finds numbers in your Google contacts.
+            Add someone, or just ask in chat: Vaani also finds emails and numbers in your Google contacts.
           </p>
         ) : (
           contacts.length > 0 && (
@@ -433,10 +448,10 @@ export function CallsPanel() {
       </section>
 
       <section className="space-y-2">
-        <h4 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Calls</h4>
+        <h4 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Conversations</h4>
         {calls.length === 0 ? (
           <p className="rounded-2xl border border-dashed border-border/80 px-4 py-4 text-center text-xs leading-relaxed text-muted-foreground">
-            Nothing yet. Try: &ldquo;Call Rahul and tell him I&apos;m running ten minutes late.&rdquo;
+            Nothing yet. Try: &ldquo;Tell Rahul I&apos;m running ten minutes late.&rdquo; She asks whether to send the link by email or WhatsApp.
           </p>
         ) : (
           <ul className="space-y-2">

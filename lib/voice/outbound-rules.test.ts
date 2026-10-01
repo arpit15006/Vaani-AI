@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { callbackFor, confirmMessage, endFor, parseProposedTime, purposeLine, scriptFor, settle, spokenClock, spokenWhen, startProblem } from "./outbound-rules"
+import { callbackFor, confirmMessage, plainError, endFor, parseProposedTime, purposeLine, scriptFor, settle, spokenClock, spokenWhen, startProblem } from "./outbound-rules"
 import { defaultCountryCode, formatPhone, maskPhone, normalizePhone, samePhone } from "./phone"
 import { signElevenBody, verifyElevenSignature } from "./webhook"
 import { agentDefinition, PROMPT, toolDefinitions, variablesFor } from "./agent-def"
@@ -224,5 +224,17 @@ describe("the agent definition", () => {
     expect(tools.check_time.api_schema.url).toBe("https://vaani.example/api/voice/tools/check_time")
     expect(tools.report_outcome.api_schema.request_headers["x-vaani-key"]).toEqual({ secret_id: "sec_1" })
     expect(tools.report_outcome.api_schema.request_body_schema.properties.call_id.dynamic_variable).toBe("call_id")
+  })
+})
+
+describe("errors on screen", () => {
+  it("keeps Vaani's sentences and hides provider codes", () => {
+    expect(plainError("ContentSid Required")).toBe("It didn't go through.")
+    expect(plainError("INVITE failed: sip status: 488")).toBe("It didn't go through.")
+    expect(plainError("Invalid or disallowed parameters provided - trial accounts have limited parameter access, upgrade your account to unlock full functionality")).toBe("It didn't go through.")
+    expect(plainError("Priya hasn't joined Vaani's WhatsApp yet.")).toBe("Priya hasn't joined Vaani's WhatsApp yet.")
+    expect(plainError("The call was lost.")).toBe("The call was lost.")
+    expect(plainError("")).toBeNull()
+    expect(plainError(undefined)).toBeNull()
   })
 })

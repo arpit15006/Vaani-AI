@@ -16,7 +16,7 @@ import { confirmationMessage, isTalkToken, talkEmail, talkMessage, talkToken, wa
 import { afterDialTwiml, callStatus, conferenceTwiml, dial, scriptToken, sipHandoverTwiml, sorryTwiml, twilioConfig, type TwilioCallStatus } from "@/lib/voice/twilio"
 import { variablesFor } from "@/lib/voice/agent-def"
 import { soundsAlike } from "@/lib/voice/names"
-import { callbackFor, CONFIRM_CALL_SECS, confirmMessage, endFor, firstName, MAX_CALL_SECS, MINUTES_PER_MONTH, purposeLine, scriptFor, settle, spokenWhen, startProblem, asOutcome, parseProposedTime } from "@/lib/voice/outbound-rules"
+import { callbackFor, CONFIRM_CALL_SECS, plainError, confirmMessage, endFor, firstName, MAX_CALL_SECS, MINUTES_PER_MONTH, purposeLine, scriptFor, settle, spokenWhen, startProblem, asOutcome, parseProposedTime } from "@/lib/voice/outbound-rules"
 import { defaultCountryCode, formatPhone, normalizePhone, samePhone } from "@/lib/voice/phone"
 import type { Contact, Workspace } from "@/lib/workspace/types"
 import { apnsConfig, createVoipSender } from "./apns"
@@ -839,7 +839,7 @@ export function publicCall(c: OutboundCallDoc) {
     transcript: c.transcript ?? [],
     followUp: c.followUp ?? null,
     confirms: c.confirms ?? null,
-    error: c.error ?? null,
+    error: plainError(c.error),
     createdAt: c.createdAt.toISOString(),
     /** "link": a WhatsApp link they talk through in the browser; "phone": a phone call. */
     via: c.provider === "link" ? "link" : "phone",
