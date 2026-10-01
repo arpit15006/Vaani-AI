@@ -3,7 +3,7 @@
 import type { ActionTool } from "@/lib/db/schema"
 
 /** Tools that change the user's world. The agent can propose them; only the user can approve them. */
-export const APPROVAL_REQUIRED = ["create_event", "update_event", "delete_event", "send_email"] as const
+export const APPROVAL_REQUIRED = ["create_event", "update_event", "delete_event", "send_email", "call_contact"] as const
 
 const s = (v: unknown) => (typeof v === "string" ? v : "")
 
@@ -31,6 +31,8 @@ export function describeProposal(tool: ActionTool, input: Record<string, unknown
       return `Delete "${eventTitle ?? s(input.eventId)}"${when}`
     case "send_email":
       return `Email ${s(input.to)}: "${s(input.subject)}"`
+    case "call_contact":
+      return `Call ${s(input.name)} (${s(input.phone)}) and say: "${s(input.message).slice(0, 160)}${s(input.message).length > 160 ? "…" : ""}"`
   }
 }
 

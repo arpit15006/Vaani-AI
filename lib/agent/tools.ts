@@ -27,6 +27,12 @@ export interface ToolDeps {
   /** Everyone the user can email (contacts, people emailed, memories), searched by name or sound. */
   people?: {
     find: (name: string) => Promise<PersonMatch[]>
+    /** Everyone with a phone number Vaani may call (saved for calls, or Google contacts). */
+    phones?: (name: string) => Promise<{ name: string; phone: string; email?: string; via: string; score: number }[]>
+  }
+  /** Phone calls Vaani makes for the user (connected accounts with a phone line only). */
+  outbound?: {
+    start: (input: { name: string; phone: string; purpose: "remind" | "message" | "reschedule" | "ask"; message: string; meetingId?: string; mayReschedule?: boolean }) => Promise<{ id: string; status: string; script: { opening: string; says: string; ifAsked: string } }>
   }
   /** User's timezone, for "now" in slot search. */
   timeZone?: string
@@ -83,11 +89,28 @@ const sendEmailInput = z.object({
   subject: z.string().min(1).max(300),
   body: z.string().min(1).max(5000),
 })
+const callContactInput = z.object({
+  name: z.string().min(1).max(80).describe("Who to call, as the user knows them"),
+  phone: z
+    .string()
+    .min(6)
+    .max(24)
+    .describe("Their number from find_contact, or as the user gave it; ask if neither"),
+  purpose: z.enum(["remind", "message", "reschedule", "ask"]).describe("remind: about a meeting; message: pass something on; reschedule: ask to move a meeting; ask: ask a question"),
+  message: z
+    .string()
+    .min(5)
+    .max(600)
+    .describe('What Vaani says to them, in full, as the assistant speaking about the user in third person, e.g. "Arpit is running about fifteen minutes late for the 3 pm; he\'ll be there by quarter past."'),
+  meetingId: z.string().optional().describe("The calendar event this is about (from list_events), when there is one"),
+  mayReschedule: z.boolean().default(false).describe("True if they may suggest another time; Vaani checks the calendar and asks the user before anything changes"),
+})
 const changeSchema = z.discriminatedUnion("tool", [
   z.object({ tool: z.literal("create_event"), input: createEventInput }),
   z.object({ tool: z.literal("update_event"), input: updateEventInput }),
   z.object({ tool: z.literal("delete_event"), input: deleteEventInput }),
   z.object({ tool: z.literal("send_email"), input: sendEmailInput }),
+  z.object({ tool: z.literal("call_contact"), input: callContactInput }),
 ])
 
 // Anything that came from outside the user (email bodies, senders) is wrapped
@@ -132,8 +155,8 @@ export function createTools(workspace: Workspace, deps: ToolDeps = {}) {
         const results: { tool: string; ok: boolean; result?: unknown; error?: string }[] = []
         for (const change of changes) {
           // An email usually tells someone about the calendar changes before it; don't send it if one failed.
-          const calendarFailed = results.some((r) => !r.ok && r.tool !== "send_email")
-          if (change.tool === "send_email" && calendarFailed) {
+          const calendarFailed = results.some((r) => !r.ok && r.tool !== "send_email" && r.tool !== "call_contact")
+          if ((change.tool === "send_email" || change.tool === "call_contact") && calendarFailed) {
             results.push({ tool: change.tool, ok: false, error: "Not sent, because an earlier calendar change in this batch failed" })
             continue
           }
@@ -269,18 +292,21 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
     }),
 
     find_contact: tool({
-      description: "Find people's email addresses by name (contacts, people emailed, memories); matches misspelled or misheard names too.",
+      description: "Find people's email addresses and phone numbers by name (contacts, people emailed, memories); matches misspelled or misheard names too.",
       inputSchema: z.object({ name: z.string().min(1).max(100) }),
       execute: async ({ name }) => {
         const matches = deps.people
           ? await deps.people.find(name)
           : findPeople(buildDirectory({ contacts: await workspace.listContacts(), ownerEmail: workspace.owner().email }), name)
-        if (matches.length === 0) return { matches: [], note: `No one called "${name}" in contacts, sent mail or memories. Ask the user for the address.` }
+        const phones = deps.people?.phones ? await deps.people.phones(name) : []
+        if (matches.length === 0 && phones.length === 0) return { matches: [], phones: [], note: `No one called "${name}" in contacts, sent mail or memories. Ask the user for the address (or number).` }
+        if (matches.length === 0) return { matches: [], phones, note: "No email address, but a phone number: use it with call_contact if the user wants them called." }
         // Two people (or two addresses) that fit about as well: a guess could email the wrong one.
         const ambiguous = matches.length > 1 && matches[0].score - matches[1].score <= 0.05 && matches[0].email !== matches[1].email
         // Names come from other people's address books; keep them short.
         return {
           matches: matches.map((m) => ({ name: m.name.slice(0, 80), email: m.email, via: m.via, score: m.score })),
+          ...(phones.length && { phones: phones.map((m) => ({ name: m.name.slice(0, 80), phone: m.phone, via: m.via, score: m.score })) }),
           ...(ambiguous && { ambiguous: true }),
           next: ambiguous
             ? "Several matches fit about equally. Ask the user which one they mean (say each name and address) before using any."
@@ -300,6 +326,17 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
           return { scheduled: { actionId, to: recipient, subject, sendAt: sendAt.toISOString(), undoSeconds: Math.round((sendAt.getTime() - Date.now()) / 1000) } }
         }
         return { sent: await workspace.sendEmail({ to: recipient, subject, body }) }
+      },
+    }),
+
+    call_contact: tool({
+      description:
+        "Phone someone for the user: remind them about a meeting, pass on a message, ask to move a meeting, or ask a question. Vaani makes the call in her own voice, reports back, and never agrees to anything without the user (user approves the script first). Get the number from find_contact.",
+      inputSchema: callContactInput,
+      execute: async (input) => {
+        if (!deps.outbound) return { unavailable: "Phone calls need a connected Google account with a phone line set up. Offer to email instead." }
+        const call = await deps.outbound.start(input)
+        return { calling: { id: call.id, status: call.status, name: input.name }, next: "Say you're calling them now and will report back when it's done; the user gets a call from you with the outcome." }
       },
     }),
 

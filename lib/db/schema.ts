@@ -64,7 +64,7 @@ export interface ToolCacheDoc {
   expiresAt: Date
 }
 
-export type ActionTool = "create_event" | "update_event" | "delete_event" | "send_email"
+export type ActionTool = "create_event" | "update_event" | "delete_event" | "send_email" | "call_contact"
 export type ActionStatus = "done" | "undone" | "scheduled" | "sending" | "sent" | "cancelled" | "failed"
 
 /** One change Vaani made, with enough state to reverse it (or, for email, to send it later). */
@@ -165,6 +165,8 @@ export interface ProposalDoc {
   status: ProposalStatus
   result?: unknown
   error?: string
+  /** What happened next (a call-back's contact told by email), for Vaani to say after "Done." */
+  followUp?: string
   createdAt: Date
   updatedAt: Date
   expiresAt: Date
@@ -336,8 +338,20 @@ export interface CallBriefingDoc {
   /** Declined on purpose (no missed-call nudge). */
   declinedAt?: Date
   missedAt?: Date
+  /** A call-back after a phone call she made for the user: what to say, and the yes/no to ask. */
+  callback?: CallBack
   createdAt: Date
   expiresAt: Date
+}
+
+/** What Vaani says when she rings the user back after a call she made (_id "<sessionId>:cb-<hex>"). */
+export interface CallBack {
+  callId: string
+  say: string
+  /** The question, when there's a change waiting for a yes ("Shall I move it?"). */
+  question?: string
+  /** Proposals a spoken yes approves. */
+  proposalIds: string[]
 }
 
 /** A paired phone (the iPhone app); _id is the sha256 of its token. */
@@ -375,4 +389,88 @@ export interface TtsAudioDoc {
   chars: number
   createdAt: Date
   expiresAt: Date
+}
+
+// ---- Phone calls she makes for the user ----
+
+/** Someone the user lets Vaani phone; _id is "pc_<uuid>". */
+export interface PhoneContactDoc {
+  _id: string
+  sessionId: string
+  account?: string
+  name: string
+  /** E.164, e.g. "+919876543210". */
+  phone: string
+  email?: string
+  source: "manual" | "iphone"
+  createdAt: Date
+  expiresAt: Date
+}
+
+export type OutboundStatus = "queued" | "calling" | "done" | "no_answer" | "voicemail" | "failed"
+export type OutboundPurpose = "remind" | "message" | "reschedule" | "ask"
+export type OutcomeKind = "agreed" | "reschedule" | "declined" | "message_left" | "callback_later" | "no_answer" | "unknown"
+
+/** A phone call Vaani makes on the user's behalf; _id is "oc_<hex>". */
+export interface OutboundCallDoc {
+  _id: string
+  sessionId: string
+  mode: WorkspaceMode
+  account?: string
+  contact: { id?: string; name: string; phone: string; email?: string }
+  purpose: OutboundPurpose
+  /** What she tells them, in her words. */
+  message: string
+  meeting?: { id: string; title: string; start: string; end: string }
+  mayReschedule: boolean
+  /** Free slots she may offer if they ask to move the meeting. */
+  options: { start: string; end: string }[]
+  /** Shown before the call: how she opens, and what she does if asked. */
+  script: { opening: string; says: string; ifAsked: string }
+  status: OutboundStatus
+  timeZone: string
+  /** "eleven": ElevenLabs dialled through its imported number; "twilio_sip": we dialled with Twilio and handed over by SIP. */
+  provider?: "eleven" | "twilio_sip"
+  conversationId?: string
+  callSid?: string
+  /** Twilio's word on the call (the SIP path), e.g. "no-answer". */
+  carrierStatus?: string
+  /** When the person picked up (the SIP path hands over at that moment). */
+  answeredAt?: Date
+  /** What the agent is told at the start, kept for the SIP path (ElevenLabs asks for it when it answers). */
+  initiation?: { variables: Record<string, string>; override: Record<string, unknown> }
+  startedAt?: Date
+  endedAt?: Date
+  /** Last time the provider was asked how the call is going. */
+  checkedAt?: Date
+  durationSecs?: number
+  transcript?: { role: "agent" | "user"; text: string; at: number }[]
+  summary?: string
+  outcome?: { kind: OutcomeKind; proposedStart?: string; proposedEnd?: string; free?: boolean; notes?: string }
+  /** report_outcome was called from the call itself (more reliable than the post-call analysis). */
+  reported?: boolean
+  /** The reschedule waiting for the user's yes, and the call-back that asks it. */
+  followUp?: { proposalId?: string; callbackId?: string; status: "none" | "waiting" | "approved" | "rejected" | "told"; toldBy?: "email" | "call" }
+  /** The call this one confirms the outcome of (a short "it's moved" call). */
+  confirms?: string
+  error?: string
+  createdAt: Date
+  updatedAt: Date
+  expiresAt: Date
+}
+
+/** What the setup created at ElevenLabs, so the server can place calls; _id is "eleven". */
+export interface VoiceSetupDoc {
+  _id: string
+  agentId: string
+  phoneNumberId?: string
+  phoneNumber?: string
+  /** The SIP-trunk record that receives calls we dial with Twilio ourselves (no imported number needed). */
+  sip?: { phoneNumberId: string; number: string }
+  toolIds: Record<string, string>
+  secretIds: Record<string, string>
+  baseUrl: string
+  /** Bumped when the agent definition changes, so an old setup is refreshed. */
+  version: number
+  updatedAt: Date
 }

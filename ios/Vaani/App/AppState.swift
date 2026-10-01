@@ -32,6 +32,12 @@ final class AppState {
     var call: CallPresentation?
     /// Smart wake: the next call and an earlier time to suggest, when it's tight.
     private(set) var plan: CallPlan?
+    /// Calls she makes for you: whether she can, the minutes left, and the recent ones.
+    var voice: VoiceStatus?
+    /// The people she may phone.
+    var contacts: [PhoneContact] = []
+    /// Calls on the line right now, each polled until it ends.
+    private var watching: [String: Task<Void, Never>] = [:]
     let scheduler = AlarmScheduler()
     /// Screenshots and previews: sample data, no network.
     let demo = ProcessInfo.processInfo.arguments.contains("-demo")
@@ -105,6 +111,10 @@ final class AppState {
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.prefetchTask)
         settings = .default
         plan = nil
+        voice = nil
+        contacts = []
+        watching.values.forEach { $0.cancel() }
+        watching = [:]
         pendingSync = false
         edits += 1
         Self.cachedSettings = nil
@@ -133,8 +143,14 @@ final class AppState {
     // MARK: Settings: the phone rings, the server prepares
 
     /// The server's settings win (they may have been changed on the web); the alarm follows.
+    /// Then the calls she makes, and who she may call.
     func refresh() async {
         guard isPaired, !demo else { return }
+        await syncSettings()
+        await loadVoice()
+    }
+
+    private func syncSettings() async {
         do {
             // An edit made offline goes up first, so the server's older copy doesn't undo it.
             if pendingSync {
@@ -318,6 +334,64 @@ final class AppState {
     /// A saved briefing, played again from the history.
     func replay(_ saved: SavedCall) {
         call = CallPresentation(test: false, answered: true, replay: saved.briefing)
+    }
+
+    // MARK: Calls she makes
+
+    /// The calls she's making and the people she may call. Quiet when it fails: the card just keeps what it had.
+    func loadVoice() async {
+        guard isPaired, !demo else { return }
+        let api = self.api
+        async let status = try? api.voiceStatus()
+        async let people = try? api.phoneContacts()
+        if let status = await status {
+            voice = status
+            for call in status.calls where call.isLive { watch(call: call.id) }
+        }
+        if let people = await people { contacts = people }
+    }
+
+    /// Follows one call every few seconds until it's over, then shows the outcome and,
+    /// when she wants to ask something about it, rings on screen if nothing else is.
+    func watch(call id: String) {
+        guard watching[id] == nil, !demo else { return }
+        watching[id] = Task { [weak self] in
+            defer { self?.watching[id] = nil }
+            var finished: OutboundCall?
+            while !Task.isCancelled {
+                guard let self, self.isPaired else { return }
+                if let call = try? await self.api.outboundCall(id) {
+                    self.replace(call)
+                    if !call.isLive {
+                        finished = call
+                        break
+                    }
+                }
+                try? await Task.sleep(for: .seconds(3))
+            }
+            guard let self, let finished, !Task.isCancelled else { return }
+            await self.loadVoice()
+            if let callback = finished.followUp?.callbackId, self.call == nil, UIApplication.shared.applicationState == .active {
+                self.call = CallPresentation(test: false, answered: true, callKit: false, callID: callback)
+            }
+        }
+    }
+
+    private func replace(_ call: OutboundCall) {
+        guard var v = voice else { return }
+        if let i = v.calls.firstIndex(where: { $0.id == call.id }) { v.calls[i] = call } else { v.calls.insert(call, at: 0) }
+        voice = v
+    }
+
+    func add(contacts people: [(name: String, phone: String, email: String?)]) async throws -> [String] {
+        let out = try await api.addContacts(people)
+        contacts = try await api.phoneContacts()
+        return out.problems
+    }
+
+    func remove(contact: PhoneContact) async throws {
+        try await api.removeContact(id: contact.id)
+        contacts.removeAll { $0.id == contact.id }
     }
 
     // MARK: Smart wake

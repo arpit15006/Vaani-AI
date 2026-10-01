@@ -1,0 +1,86 @@
+// Twilio, used directly when the account has no number ElevenLabs can import
+// (a trial): we ask Twilio to dial the person, and the call script hands the
+// answered call to the phone agent over SIP. Server-side only.
+
+import { createHmac, timingSafeEqual } from "node:crypto"
+
+const API = "https://api.twilio.com/2010-04-01"
+
+export interface TwilioConfig {
+  sid: string
+  token: string
+  from: string
+}
+
+export function twilioConfig(): TwilioConfig | null {
+  const sid = process.env.TWILIO_ACCOUNT_SID
+  const token = process.env.TWILIO_AUTH_TOKEN
+  const from = process.env.TWILIO_FROM_NUMBER
+  return sid && token && from ? { sid, token, from } : null
+}
+
+export class TwilioError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: number,
+  ) {
+    super(message)
+  }
+}
+
+async function call<T>(c: TwilioConfig, path: string, form?: Record<string, string>): Promise<T> {
+  const res = await fetch(`${API}/Accounts/${c.sid}${path}`, {
+    method: form ? "POST" : "GET",
+    headers: { authorization: `Basic ${Buffer.from(`${c.sid}:${c.token}`).toString("base64")}`, ...(form && { "content-type": "application/x-www-form-urlencoded" }) },
+    ...(form && { body: new URLSearchParams(form).toString() }),
+    signal: AbortSignal.timeout(20_000),
+  })
+  const body = (await res.json().catch(() => null)) as (T & { message?: string; code?: number }) | null
+  if (!res.ok) throw new TwilioError((body?.message ?? `Twilio returned ${res.status}`).slice(0, 300), res.status, body?.code)
+  return body as T
+}
+
+export type TwilioCallStatus = "queued" | "ringing" | "in-progress" | "completed" | "busy" | "no-answer" | "failed" | "canceled"
+
+/**
+ * Dials `to` from the account's number; Twilio fetches the call script from `url`
+ * when they answer. Trial accounts allow few parameters, so the optional ones
+ * are retried without.
+ */
+export async function dial(c: TwilioConfig, p: { to: string; url: string; statusUrl?: string; ringSeconds?: number }): Promise<{ sid: string; status: TwilioCallStatus }> {
+  const base = { From: c.from, To: p.to, Url: p.url, Method: "POST" }
+  const extras = { ...(p.statusUrl && { StatusCallback: p.statusUrl, StatusCallbackMethod: "POST" }), ...(p.ringSeconds && { Timeout: String(p.ringSeconds) }) }
+  try {
+    return await call(c, "/Calls.json", { ...base, ...extras })
+  } catch (err) {
+    if (!(err instanceof TwilioError && err.status === 400 && Object.keys(extras).length)) throw err
+    return call(c, "/Calls.json", base)
+  }
+}
+
+export const callStatus = (c: TwilioConfig, sid: string) => call<{ sid: string; status: TwilioCallStatus; duration?: string | null }>(c, `/Calls/${sid}.json`)
+
+/** Twilio signs every request to us: base64(HMAC-SHA1(token, url + sorted form fields)). */
+export function validTwilioSignature(token: string, url: string, form: Record<string, string>, signature: string | null): boolean {
+  if (!signature) return false
+  const data = url + Object.keys(form).sort().map((k) => k + form[k]).join("")
+  const expected = createHmac("sha1", token).update(data).digest("base64")
+  const a = Buffer.from(expected)
+  const b = Buffer.from(signature)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+
+/** The call script: connect the answered call to the phone agent over SIP, carrying the call id as a header. */
+export function sipHandoverTwiml(p: { sipNumber: string; callId: string; host?: string }): string {
+  const host = p.host ?? "sip.rtc.elevenlabs.io:5061;transport=tls"
+  const uri = `sip:${p.sipNumber}@${host}?X-Vaani-Call=${encodeURIComponent(p.callId)}`
+  return `<?xml version="1.0" encoding="UTF-8"?><Response><Dial answerOnBridge="true" timeLimit="200"><Sip>${xml(uri)}</Sip></Dial></Response>`
+}
+
+/** When the hand-over can't happen: a short apology, so nobody sits in silence. */
+export function sorryTwiml(): string {
+  return `<?xml version="1.0" encoding="UTF-8"?><Response><Say>Sorry, this call can't be connected right now. Goodbye.</Say></Response>`
+}

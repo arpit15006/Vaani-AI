@@ -53,7 +53,7 @@ export function buildDirectory(input: {
   const owner = input.ownerEmail?.toLowerCase()
   for (const c of [...contactsFromMemories(input.memories ?? []), ...input.contacts]) {
     const email = c.email.toLowerCase()
-    if (email === owner || isNoReply(email)) continue
+    if (!email || email === owner || isNoReply(email)) continue
     // A name only guessed from the address ("rahul@..." -> "Rahul") loses to any real display name.
     const guessed = c.name.toLowerCase().replace(/[^a-z]/g, "") === email.split("@")[0].replace(/[^a-z]/g, "")
     const rank = (RANK[c.source] ?? 9) + (guessed ? 10 : 0)

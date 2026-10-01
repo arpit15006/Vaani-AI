@@ -41,6 +41,7 @@ struct HomeView: View {
                     RingCard()
                     voice
                     HistoryCard().id("history")
+                    if !app.demo { CallsCard().id("calls") }
                     tryIt
                     if let message = app.syncMessage { banner(message) }
                     footer

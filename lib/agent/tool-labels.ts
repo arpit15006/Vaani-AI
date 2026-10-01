@@ -11,6 +11,7 @@ export const TOOL_LABELS: Record<string, string> = {
   read_email: "Read email",
   find_contact: "Find contact",
   send_email: "Send email",
+  call_contact: "Phone call",
   get_weather: "Checked weather",
   web_search: "Searched the web",
   remember: "Saved to memory",

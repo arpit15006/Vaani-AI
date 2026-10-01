@@ -217,6 +217,12 @@ final class CallSession {
         activity.start(message: test ? "Test call" : RingPreferences.message)
         if !demo, replay == nil, let api { Task { await api.markAnswered(b.id) } }
 
+        // After a call she made for you: what happened, and the one question if a change is waiting.
+        if let callback = b.callback {
+            await callbackConversation(callback)
+            return
+        }
+
         // 1. The greeting, and: is this a good time? If not, when to call back.
         let hello = b.sections.first(where: { $0.id == "hello" })
         if hello != nil { sectionsHeard.append("hello") }
@@ -302,6 +308,39 @@ final class CallSession {
             sectionsHeard.append(close.id)
             await player.say(close.text + drafted)
         }
+        end()
+    }
+
+    /// "I spoke to Priya. She'd like Friday at 4. Shall I move it?" A yes makes the change
+    /// (and lets Priya know); anything else is handled like any request; silence leaves it waiting.
+    private func callbackConversation(_ cb: Briefing.Callback) async {
+        let hi = firstName.isEmpty ? "Hi, it's Vaani." : "Hi \(firstName), it's Vaani."
+        await player.say("\(hi) \(cb.say)")
+        if let question = cb.question, !cb.proposalIds.isEmpty, !ended {
+            let change = PendingConfirm(ids: cb.proposalIds, summary: question, warning: nil)
+            pendingConfirm = change
+            for id in change.ids where !drafts.contains(where: { $0.id == id }) {
+                drafts.append(Proposal(id: id, tool: "update_event", summary: question, warning: nil, status: "pending", draft: nil))
+            }
+            await player.say(question)
+            // The answer: spoken (live), or the buttons on screen.
+            let answer = live != nil ? await nextUtterance(timeout: 14) : await ask(.anything, timeout: 14)
+            if ended { saveDrafts(); return }
+            if let answer, let yes = Replies.confirmation(answer) {
+                await confirm(change, yes)
+            } else if let answer, live != nil {
+                await agentTurn(answer)
+            } else if pendingConfirm != nil {
+                pendingConfirm = nil
+                await speak("No rush. It's waiting for your OK on screen and in Vaani.")
+            }
+        }
+        if live != nil, !ended {
+            await speak("Anything else?")
+            await openConversation()
+        }
+        if !ended { await speak(signOff) }
+        saveDrafts()
         end()
     }
 

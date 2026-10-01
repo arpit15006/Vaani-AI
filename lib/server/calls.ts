@@ -89,7 +89,7 @@ export async function saveCallSettings(
   // Never one that already rang or was answered (that would ring again), a test, or a snooze.
   const c = collections(db).callBriefings
   const unrung = await c
-    .find({ sessionId: session._id, rungAt: { $exists: false }, callRungAt: { $exists: false }, answeredAt: { $exists: false }, _id: { $not: /(:test|~\d{4})$/ } })
+    .find({ sessionId: session._id, rungAt: { $exists: false }, callRungAt: { $exists: false }, answeredAt: { $exists: false }, _id: { $not: /(:test|~\d{4}|:cb-[a-f0-9]+)$/ } })
     .project<Pick<CallBriefingDoc, "_id" | "date" | "callAt" | "timeZone">>({ date: 1, callAt: 1, timeZone: 1 })
     .toArray()
   const stale = unrung.filter((b) => b.timeZone !== doc.timeZone || b.callAt !== `${b.date}T${timeOn(doc, b.date) ?? "--:--"}`)
@@ -421,8 +421,12 @@ export function publicBriefing(b: CallBriefingDoc, extra: { ownerName: string; u
     stats: b.stats,
     followUps: b.followUps ?? { emails: [], events: [] },
     answeredAt: b.answeredAt ?? null,
+    callback: b.callback ?? null,
   }
 }
+
+/** A call-back after a phone call she made: "cb-<hex>". */
+export const isCallbackId = (id: unknown): id is string => typeof id === "string" && /^cb-[a-f0-9]{8,16}$/.test(id)
 
 /**
  * The briefing for a client that's about to play it:
@@ -453,6 +457,12 @@ export async function briefingForCaller(db: Db, session: SessionDoc, opts: { tim
   let asOfNow = false
   const snooze = opts.date && /^\d{4}-\d{2}-\d{2}~\d{4}$/.test(opts.date) && isDate(opts.date.slice(0, 10)) ? opts.date : null
 
+  if (isCallbackId(opts.date)) {
+    // What she has to say after a call she made for the user: ready the moment the call ended.
+    b = await c.findOne({ _id: `${sid}:${opts.date}`, status: "ready" })
+    if (!b) throw new CallError("That call-back isn't kept any more.", 404)
+    return publicBriefing(b, { ownerName: buildWorkspace(session, timeZone).owner().name })
+  }
   if (opts.test || opts.date === "test") {
     const id = `${sid}:test`
     if (opts.test) await c.deleteOne({ _id: id })

@@ -211,7 +211,9 @@ export async function confirmOnCall(db: Db, session: SessionDoc, ids: string[], 
   const done = results.filter((p) => p.status === "approved")
   const emailed = done.some((p) => p.tool === "send_email")
   let say: string
-  if (!failedOnes.length) say = emailed ? "Done. It's sending now, and you can still undo it in Vaani for a few seconds." : "Done."
+  const followUp = done.map((p) => p.followUp).filter(Boolean).join(" ")
+  const calling = done.some((p) => p.tool === "call_contact")
+  if (!failedOnes.length) say = calling ? "Done. I'm calling them now, and I'll ring you with how it went." : emailed ? "Done. It's sending now, and you can still undo it in Vaani for a few seconds." : followUp ? `Done. ${followUp}` : "Done."
   else if (!done.length) say = `That didn't go through: ${(failedOnes[0].error ?? "something went wrong").replace(/\.$/, "")}.`
   else say = `I did ${done.length} of them, but one didn't go through: ${(failedOnes[0].error ?? "something went wrong").replace(/\.$/, "")}.`
   return { say, proposals: results.map(publicProposal) }

@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db/mongo"
 import { runCallPass } from "@/lib/server/calls"
 import { apnsConfig, createVoipSender } from "@/lib/server/apns"
 import { jsonError } from "@/lib/server/http"
+import { syncCalls } from "@/lib/server/outbound"
 import { pushConfigured, webPushSender } from "@/lib/server/push"
 
 export const maxDuration = 60
@@ -24,6 +25,11 @@ export async function GET(req: Request) {
   if (!authorized(req)) return jsonError(401, "Unauthorized.")
   const db = await getDb()
   const apns = apnsConfig()
-  const stats = await runCallPass(db, { send: pushConfigured() ? webPushSender : undefined, voip: apns ? createVoipSender(apns) : undefined, deadline: Date.now() + 50_000 })
-  return Response.json(stats)
+  const stats = await runCallPass(db, { send: pushConfigured() ? webPushSender : undefined, voip: apns ? createVoipSender(apns) : undefined, deadline: Date.now() + 40_000 })
+  // Calls she's making for users: finished ones become outcomes and call-backs (the webhook is the fast path; this is the backup).
+  const outbound = await syncCalls(db, { deadline: Date.now() + 50_000 }).catch((err) => {
+    console.error("[vaani] outbound sync failed:", err instanceof Error ? err.message : err)
+    return null
+  })
+  return Response.json({ ...stats, outbound })
 }

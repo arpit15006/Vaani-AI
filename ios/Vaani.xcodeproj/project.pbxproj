@@ -49,6 +49,7 @@
 		9544996E8CA3BF6FAB329C51 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24136359FB6032ADFC81E6C9 /* HistoryView.swift */; };
 		99870E6A01FAC40FC50A13E1 /* CallActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52EB5C6FCF8B91B328275B8B /* CallActivityController.swift */; };
 		A55D5EB4327F28628488BB4D /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CE1121D59B688CA808DC22E /* API.swift */; };
+		A5D372963170B693FFF2AEBC /* CallsCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE6BECCC02FCAFF0083568B8 /* CallsCard.swift */; };
 		A78A512D71A2A97986BC5438 /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DDE1078F308555CBD916927 /* Keychain.swift */; };
 		AE0EC584E9C22A1626EF2D49 /* robot.html in Resources */ = {isa = PBXBuildFile; fileRef = D10CE797E79B910722849996 /* robot.html */; };
 		AE50889AEAC83703B9301A1D /* vaani-glass.caf in Resources */ = {isa = PBXBuildFile; fileRef = 47025F742A5EFDF9E94D61B4 /* vaani-glass.caf */; };
@@ -146,7 +147,8 @@
 		E44EBF266D1428EBAD46B66C /* ScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScannerView.swift; sourceTree = "<group>"; };
 		E6570C174A52F05BACE829A4 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		E707ED344A18F2E7FE50AA2D /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
-		"TEMP_6C3CE891-648A-4372-862D-ABDE89156BCB" /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		EE6BECCC02FCAFF0083568B8 /* CallsCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallsCard.swift; sourceTree = "<group>"; };
+		"TEMP_009C1172-543E-4C31-8D4E-41E35A05D4C2" /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -178,6 +180,7 @@
 			isa = PBXGroup;
 			children = (
 				98A25F61B43F680ACE17130D /* BriefingSettings.swift */,
+				EE6BECCC02FCAFF0083568B8 /* CallsCard.swift */,
 				3C667359DA3943604A169153 /* CallView.swift */,
 				24136359FB6032ADFC81E6C9 /* HistoryView.swift */,
 				A8CEFF8C9A237E0B92F033EB /* HomeView.swift */,
@@ -315,10 +318,10 @@
 			path = Spline;
 			sourceTree = "<group>";
 		};
-		"TEMP_F5CCC0C2-E45F-4A53-919E-96511E06E5AB" /* ios */ = {
+		"TEMP_D4B5A56D-3A7A-4956-A5E0-951F4FB35011" /* ios */ = {
 			isa = PBXGroup;
 			children = (
-				"TEMP_6C3CE891-648A-4372-862D-ABDE89156BCB" /* Signing.xcconfig */,
+				"TEMP_009C1172-543E-4C31-8D4E-41E35A05D4C2" /* Signing.xcconfig */,
 			);
 			path = ios;
 			sourceTree = "<group>";
@@ -464,6 +467,7 @@
 				206DB099A313CA59287DC5E4 /* CallPreferences.swift in Sources */,
 				EDDFBAC7E7FC401C43DA3D10 /* CallSession.swift in Sources */,
 				21B9E2AE09961C49118197A9 /* CallView.swift in Sources */,
+				A5D372963170B693FFF2AEBC /* CallsCard.swift in Sources */,
 				34C6FB5FB679744444646874 /* CloudSynthesizer.swift in Sources */,
 				9544996E8CA3BF6FAB329C51 /* HistoryView.swift in Sources */,
 				501705EF1C624E5BE6A5A4DD /* HomeView.swift in Sources */,
@@ -561,7 +565,7 @@
 		};
 		9B0EF7115618DB06A7AE60C7 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_6C3CE891-648A-4372-862D-ABDE89156BCB" /* Signing.xcconfig */;
+			baseConfigurationReference = "TEMP_009C1172-543E-4C31-8D4E-41E35A05D4C2" /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -630,7 +634,7 @@
 		};
 		9D2003DDC0883D9A98495BD3 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_6C3CE891-648A-4372-862D-ABDE89156BCB" /* Signing.xcconfig */;
+			baseConfigurationReference = "TEMP_009C1172-543E-4C31-8D4E-41E35A05D4C2" /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;

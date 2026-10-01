@@ -17,6 +17,8 @@ export interface Proposal {
   error: string | null
   draft: { to: string; subject: string; body: string } | null
   actionId: string | null
+  /** What Vaani did after a decision on a reschedule that came from a phone call ("I've emailed Priya to confirm."). */
+  followUp: string | null
   createdAt: string
 }
 
@@ -142,6 +144,7 @@ export function ProposalsPanel({ state, onWorkspace }: { state: ReturnType<typeo
             )}
           </div>
           <p className="font-medium">{p.summary}</p>
+          {p.followUp && (p.status === "approved" || p.status === "rejected") && <p className="text-xs text-muted-foreground">{p.followUp}</p>}
           {p.warning && (
             <p className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />

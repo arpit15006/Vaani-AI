@@ -15,6 +15,9 @@ import { webSearch } from "@/lib/search"
 import { LANGS, type LangCode } from "@/lib/voice/languages"
 import { getWeather } from "@/lib/weather"
 import { DemoWorkspace } from "@/lib/workspace/demo"
+import type { Contact } from "@/lib/workspace/types"
+import { defaultCountryCode } from "@/lib/voice/phone"
+import { listContacts as listPhoneContacts, matchPhones, publicCall, startCall } from "./outbound"
 import { modeOf } from "./session-payload"
 import { buildWorkspace } from "./workspace"
 
@@ -37,16 +40,14 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
 
   // Everyone the user can email. Built at most once per request, and only when needed
   // (a find_contact call or a spoken message); Google contacts come from a 6-hour cache.
+  let rawContacts: Promise<Contact[]> | null = null
+  const contacts = () => (rawContacts ??= session.google ? cachedContacts(db, memoryOwner(session).owner, () => workspace.listContacts()) : workspace.listContacts())
   let directory: Promise<Person[]> | null = null
   const people = () =>
     (directory ??= (async () => {
       const who = memoryOwner(session)
-      const [contacts, memories, aliases] = await Promise.all([
-        session.google ? cachedContacts(db, who.owner, () => workspace.listContacts()) : workspace.listContacts(),
-        listMemories(db, who.owner),
-        listAliases(db, who.owner),
-      ])
-      return buildDirectory({ contacts, memories: memories.map((m) => m.text), aliases, ownerEmail: workspace.owner().email })
+      const [all, memories, aliases] = await Promise.all([contacts(), listMemories(db, who.owner), listAliases(db, who.owner)])
+      return buildDirectory({ contacts: all, memories: memories.map((m) => m.text), aliases, ownerEmail: workspace.owner().email })
     })())
 
   const deps: ToolDeps = {
@@ -71,7 +72,20 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
       return recordAction(db, { sessionId, mode, ...(account && { account }), ...a })
     },
     scheduleEmail: (email) => scheduleEmail(db, { sessionId, mode, ...(account && { account }), email }),
-    people: { find: async (name) => findPeople(await people(), name) },
+    people: {
+      find: async (name) => findPeople(await people(), name),
+      // Numbers come from the contacts saved for calls and from Google contacts; the demo has none.
+      phones: async (name) => matchPhones(name, await listPhoneContacts(db, session), session.google ? await contacts() : [], defaultCountryCode(timeZone)),
+    },
+    // Only a connected account can have calls made for it; the tool explains otherwise.
+    ...(session.google && {
+      outbound: {
+        start: async (input) => {
+          const call = publicCall(await startCall(db, session, input, { workspace, timeZone }))
+          return { id: call.id, status: call.status, script: call.script }
+        },
+      },
+    }),
     memory: {
       add: async (text) => {
         const m = await addMemory(db, memoryOwner(session), text)

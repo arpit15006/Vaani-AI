@@ -1,5 +1,5 @@
 import { MongoClient, type Db, type MongoClientOptions } from "mongodb"
-import type { ActionDoc, CallBriefingDoc, CallSettingsDoc, ChatDoc, ContactsDoc, DeviceTokenDoc, EvalRunDoc, MemoryDoc, NameAliasDoc, BriefDoc, McpTokenDoc, PairCodeDoc, ProposalDoc, PushLogDoc, PushSubDoc, RoutineDoc, TriageDoc, RateLimitDoc, RunDoc, SessionDoc, ToolCacheDoc, TtsAudioDoc } from "./schema"
+import type { ActionDoc, CallBriefingDoc, OutboundCallDoc, PhoneContactDoc, VoiceSetupDoc, CallSettingsDoc, ChatDoc, ContactsDoc, DeviceTokenDoc, EvalRunDoc, MemoryDoc, NameAliasDoc, BriefDoc, McpTokenDoc, PairCodeDoc, ProposalDoc, PushLogDoc, PushSubDoc, RoutineDoc, TriageDoc, RateLimitDoc, RunDoc, SessionDoc, ToolCacheDoc, TtsAudioDoc } from "./schema"
 
 // One client per server instance. In dev, HMR re-evaluates modules, so the
 // client lives on globalThis to avoid leaking connections on every edit.
@@ -48,6 +48,9 @@ export function collections(db: Db) {
     callBriefings: db.collection<CallBriefingDoc>("call_briefings"),
     deviceTokens: db.collection<DeviceTokenDoc>("device_tokens"),
     pairCodes: db.collection<PairCodeDoc>("pair_codes"),
+    phoneContacts: db.collection<PhoneContactDoc>("phone_contacts"),
+    outboundCalls: db.collection<OutboundCallDoc>("outbound_calls"),
+    voiceSetup: db.collection<VoiceSetupDoc>("voice_setup"),
   }
 }
 
@@ -91,6 +94,12 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.deviceTokens.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.deviceTokens.createIndex({ sessionId: 1 }),
     c.pairCodes.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    c.phoneContacts.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    c.phoneContacts.createIndex({ sessionId: 1, phone: 1 }),
+    c.outboundCalls.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    c.outboundCalls.createIndex({ sessionId: 1, createdAt: -1 }),
+    c.outboundCalls.createIndex({ status: 1, startedAt: 1 }),
+    c.outboundCalls.createIndex({ conversationId: 1 }),
   ])
 }
 

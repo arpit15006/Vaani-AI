@@ -60,6 +60,10 @@ async function warningFor(workspace: Workspace, timeZone: string, tool: ActionTo
     const passed = slot.moves && startsInPast(slot.start, nowLocal(timeZone)) ? `${PASSED} (${slot.start.replace("T", " ")})` : undefined
     return [passed, await clashWarning(workspace, slot)].filter(Boolean).join(". ") || undefined
   }
+  if (tool === "call_contact") {
+    const hour = Number(nowLocal(timeZone).slice(11, 13))
+    if (hour < 8 || hour >= 21) return "It's outside calling hours (8 to 21). Approving now still calls right away."
+  }
   if (tool === "send_email") {
     // Same check as the chat: an address that appears nowhere in the user's mail is worth a second look.
     const owner = workspace.owner().email.toLowerCase()
@@ -147,6 +151,7 @@ export async function approveProposal(db: Db, session: SessionDoc, id: string, e
     const t: Tool = tools[claimed.tool]
     const result = await t.execute!(input, { toolCallId: claimed._id, messages: [], context: {} })
     await transitionProposal(db, session._id, id, "running", "approved", { result, input })
+    await afterDecision(db, session, claimed, true)
   } catch (err) {
     await transitionProposal(db, session._id, id, "running", "failed", { error: err instanceof Error ? err.message : String(err) })
     if (err instanceof ProposalError) throw err
@@ -155,14 +160,29 @@ export async function approveProposal(db: Db, session: SessionDoc, id: string, e
 }
 
 export async function rejectProposal(db: Db, session: SessionDoc, id: string) {
-  await transitionProposal(db, session._id, id, "pending", "rejected")
+  const was = await transitionProposal(db, session._id, id, "pending", "rejected")
   const current = await collections(db).proposals.findOne({ _id: id, sessionId: session._id })
   if (!current) throw new ProposalError("Request not found", 404)
-  return current
+  if (!was) return current
+  await afterDecision(db, session, current, false)
+  return (await collections(db).proposals.findOne({ _id: id })) ?? current
+}
+
+/** A reschedule that came from a phone call: the contact is told once the user decides. The sentence is kept for Vaani to say. */
+async function afterDecision(db: Db, session: SessionDoc, p: ProposalDoc, approved: boolean) {
+  if (p.source !== "call" || p.tool !== "update_event") return
+  try {
+    const { afterProposalDecided } = await import("./outbound")
+    const said = await afterProposalDecided(db, session, p, approved)
+    if (said) await collections(db).proposals.updateOne({ _id: p._id }, { $set: { followUp: said } })
+  } catch (err) {
+    console.error("[vaani] after-call follow-up failed:", err instanceof Error ? err.message : err)
+  }
 }
 
 /** What the app shows for a proposal (no internal fields). */
 export const publicProposal = (p: ProposalDoc) => ({
+  followUp: p.followUp ?? null,
   id: p._id,
   source: p.source,
   sourceLabel: p.sourceLabel,

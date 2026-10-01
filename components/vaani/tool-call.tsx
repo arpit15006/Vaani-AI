@@ -17,6 +17,7 @@ import {
   Loader2,
   Mail,
   MailOpen,
+  Phone,
   Repeat,
   Send,
   ShieldCheck,
@@ -44,6 +45,7 @@ const TOOL_ICONS: Record<string, typeof Mail> = {
   create_routine: Repeat,
   list_routines: Repeat,
   delete_routine: Repeat,
+  call_contact: Phone,
 }
 
 function formatWhen(local?: string) {
@@ -149,6 +151,16 @@ function ApprovalDetails({
       )
     case "delete_routine":
       return <Row label="Routine" value={String(input.routineId ?? "")} />
+    case "call_contact":
+      return (
+        <>
+          <Row label="To" value={[input.name, input.phone].filter(Boolean).join(" · ")} />
+          <Row label="She'll say" value={String(input.message ?? "")} />
+          <p className="pt-1 text-xs leading-relaxed text-muted-foreground">
+            She introduces herself as your assistant, delivers this, and reports back. If they suggest another time she checks your calendar and asks you first; she never agrees to anything for you.
+          </p>
+        </>
+      )
     default:
       return <pre className="text-xs whitespace-pre-wrap">{JSON.stringify(input, null, 2)}</pre>
   }
@@ -276,8 +288,29 @@ export function ToolCall({
   const running = status.text === "running"
 
   const output = (part.state === "output-available" ? part.output : null) as
-    | { actionId?: string; scheduled?: { actionId: string; sendAt: string } }
+    | { actionId?: string; scheduled?: { actionId: string; sendAt: string }; calling?: { id: string; status: string; name: string }; unavailable?: string }
     | null
+
+  // A phone call she's placing: the result arrives later, by her calling you back.
+  if (output?.calling) {
+    return (
+      <div className="flex w-fit max-w-full items-center gap-2 rounded-full border border-border/70 bg-background/70 px-3 py-1.5 shadow-xs backdrop-blur text-xs">
+        <Phone className="size-3.5 animate-pulse text-brand motion-reduce:animate-none" aria-hidden />
+        <span className="font-medium">Calling {output.calling.name}…</span>
+        <span className="truncate text-muted-foreground">she&apos;ll ring you with how it went</span>
+      </div>
+    )
+  }
+
+  if (output?.unavailable) {
+    return (
+      <div className="flex w-fit max-w-full items-center gap-2 rounded-full border border-border/70 bg-background/70 px-3 py-1.5 shadow-xs backdrop-blur text-xs">
+        <Icon className="size-3.5 text-muted-foreground" />
+        <span className="font-medium">{meta.label}</span>
+        <span className="truncate text-muted-foreground">{output.unavailable}</span>
+      </div>
+    )
+  }
 
   if (output?.scheduled && onAction) {
     return (

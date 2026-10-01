@@ -1,0 +1,638 @@
+// Phone calls Vaani makes for the user: who she may call, placing the call
+// through the hosted phone agent, the two tools the agent calls back into
+// while on the line, and what happens after: the outcome, a change for the
+// user to approve, and ringing the user to tell them.
+
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
+import type { Db } from "mongodb"
+import { collections } from "@/lib/db/mongo"
+import { hitLimit } from "@/lib/db/rate-limit"
+import type { CallBriefingDoc, OutboundCallDoc, OutboundPurpose, PhoneContactDoc, ProposalDoc, SessionDoc, VoiceSetupDoc } from "@/lib/db/schema"
+import { SESSION_TTL_MS } from "@/lib/db/sessions"
+import { findConflicts, findFreeSlots } from "@/lib/scheduling"
+import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
+import { agentsConfigured, AgentsError, getConversation, placeCall, type Conversation } from "@/lib/voice/eleven-agents"
+import { callStatus, dial, sipHandoverTwiml, sorryTwiml, twilioConfig, type TwilioCallStatus } from "@/lib/voice/twilio"
+import { variablesFor } from "@/lib/voice/agent-def"
+import { soundsAlike } from "@/lib/voice/names"
+import { callbackFor, CONFIRM_CALL_SECS, confirmMessage, endFor, firstName, MAX_CALL_SECS, MINUTES_PER_MONTH, purposeLine, scriptFor, settle, spokenWhen, startProblem, asOutcome, parseProposedTime } from "@/lib/voice/outbound-rules"
+import { defaultCountryCode, formatPhone, normalizePhone, samePhone } from "@/lib/voice/phone"
+import type { Contact, Workspace } from "@/lib/workspace/types"
+import { apnsConfig, createVoipSender } from "./apns"
+import { ringPhones } from "./calls"
+import { propose } from "./proposals"
+import { pushConfigured, sendToSession } from "./push"
+import { modeOf } from "./session-payload"
+import { buildWorkspace } from "./workspace"
+
+export class OutboundError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+  }
+}
+
+const DAY_MS = 24 * 60 * 60_000
+const KEEP_MS = 90 * DAY_MS
+/** After this long with no word from the provider, a call is given up on. */
+const STALE_MIN = 8
+/** A running call is asked about at most this often. */
+const CHECK_EVERY_MS = 5_000
+const MAX_CONTACTS = 200
+
+// ---- Setup and availability ----
+
+let setupCache: { doc: VoiceSetupDoc | null; at: number } | null = null
+
+export async function voiceSetup(db: Db, now = Date.now()): Promise<VoiceSetupDoc | null> {
+  if (setupCache && now - setupCache.at < 60_000) return setupCache.doc
+  const doc = await collections(db).voiceSetup.findOne({ _id: "eleven" })
+  setupCache = { doc, at: now }
+  return doc
+}
+
+export const forgetSetupCache = () => {
+  setupCache = null
+}
+
+/** Why this account can't have calls made for it right now, or null. */
+export async function unavailableReason(db: Db, session: SessionDoc): Promise<string | null> {
+  if (!session.google) return "Phone calls are for connected Google accounts."
+  if (!agentsConfigured()) return "Calling isn't set up on this server."
+  const setup = await voiceSetup(db)
+  if (!lineOf(setup)) return "Calling isn't set up on this server yet: no phone line."
+  return null
+}
+
+/** How calls go out: through ElevenLabs' imported number, or dialled by us with Twilio and handed over by SIP. */
+function lineOf(setup: VoiceSetupDoc | null): { kind: "eleven"; phoneNumberId: string } | { kind: "twilio_sip"; sipNumber: string } | null {
+  if (!setup?.agentId) return null
+  if (setup.phoneNumberId) return { kind: "eleven", phoneNumberId: setup.phoneNumberId }
+  if (setup.sip && twilioConfig()) return { kind: "twilio_sip", sipNumber: setup.sip.number }
+  return null
+}
+
+/** Seconds of calls this calendar month (UTC), including a reservation for ones still running. */
+export async function monthSeconds(db: Db, now = new Date()): Promise<number> {
+  const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
+  const calls = await collections(db)
+    .outboundCalls.find({ createdAt: { $gte: from }, status: { $in: ["queued", "calling", "done", "no_answer", "voicemail"] } }, { projection: { durationSecs: 1, status: 1, confirms: 1 } })
+    .toArray()
+  return calls.reduce((sum, c) => sum + (c.durationSecs ?? (c.status === "queued" || c.status === "calling" ? (c.confirms ? CONFIRM_CALL_SECS : MAX_CALL_SECS) : 0)), 0)
+}
+
+export async function voiceStatus(db: Db, session: SessionDoc, now = new Date()) {
+  const reason = await unavailableReason(db, session)
+  const used = reason ? 0 : await monthSeconds(db, now)
+  return { available: !reason, reason, minutesLeft: Math.max(0, Math.floor((MINUTES_PER_MONTH * 60 - used) / 60)), minutesPerMonth: MINUTES_PER_MONTH }
+}
+
+// ---- Contacts she may call ----
+
+export async function listContacts(db: Db, session: SessionDoc): Promise<PhoneContactDoc[]> {
+  return collections(db).phoneContacts.find({ sessionId: session._id }).sort({ name: 1 }).limit(MAX_CONTACTS).toArray()
+}
+
+export async function addContact(db: Db, session: SessionDoc, c: { name: string; phone: string; email?: string; source: PhoneContactDoc["source"] }, now = new Date()): Promise<PhoneContactDoc> {
+  const name = c.name.trim().replace(/\s+/g, " ").slice(0, 80)
+  const phone = normalizePhone(c.phone, defaultCountryCode(session.timeZone))
+  if (!name) throw new OutboundError("A name is needed.", 400)
+  if (!phone) throw new OutboundError("That doesn't look like a phone number. Include the country code, like +91 98765 43210.", 400)
+  const col = collections(db).phoneContacts
+  const email = c.email?.trim().toLowerCase().slice(0, 120) || undefined
+  const existing = await col.findOne({ sessionId: session._id, phone })
+  const expiresAt = new Date(now.getTime() + SESSION_TTL_MS)
+  if (existing) {
+    await col.updateOne({ _id: existing._id }, { $set: { name, ...(email && { email }), source: c.source, expiresAt } })
+    return { ...existing, name, email: email ?? existing.email, source: c.source, expiresAt }
+  }
+  if ((await col.countDocuments({ sessionId: session._id })) >= MAX_CONTACTS) throw new OutboundError("That's a lot of contacts already. Remove some first.", 400)
+  const doc: PhoneContactDoc = { _id: `pc_${randomUUID()}`, sessionId: session._id, ...(session.google?.sub && { account: session.google.sub }), name, phone, ...(email && { email }), source: c.source, createdAt: now, expiresAt }
+  await col.insertOne(doc)
+  return doc
+}
+
+export async function removeContact(db: Db, session: SessionDoc, id: string): Promise<boolean> {
+  return (await collections(db).phoneContacts.deleteOne({ _id: id, sessionId: session._id })).deletedCount === 1
+}
+
+export interface PhoneMatch {
+  name: string
+  phone: string
+  email?: string
+  via: "saved" | "google"
+  score: number
+}
+
+/** Everyone with a number who fits the name: saved contacts first, then Google contacts with phones. */
+export function matchPhones(name: string, saved: PhoneContactDoc[], google: Contact[], country: string): PhoneMatch[] {
+  const q = name.trim().toLowerCase()
+  if (!q) return []
+  const qFirst = q.split(/\s+/)[0]
+  const score = (n: string): number => {
+    const full = n.trim().toLowerCase()
+    if (!full) return 0
+    if (full === q) return 1
+    const first = full.split(/\s+/)[0]
+    if (first === q || full.startsWith(`${q} `)) return 0.95
+    if (full.includes(q)) return 0.85
+    const alike = Math.max(soundsAlike(q, full), soundsAlike(qFirst, first))
+    return alike >= 0.8 ? alike * 0.9 : 0
+  }
+  const out: PhoneMatch[] = []
+  for (const c of saved) {
+    const s = score(c.name)
+    if (s) out.push({ name: c.name, phone: c.phone, email: c.email, via: "saved", score: s })
+  }
+  for (const c of google) {
+    const s = score(c.name)
+    if (!s) continue
+    for (const raw of c.phones ?? []) {
+      const phone = normalizePhone(raw, country)
+      if (phone && !out.some((m) => samePhone(m.phone, phone))) out.push({ name: c.name, phone, email: c.email || undefined, via: "google", score: s - 0.02 })
+    }
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, 5)
+}
+
+// ---- Placing a call ----
+
+export interface CallInput {
+  name: string
+  phone: string
+  purpose: OutboundPurpose
+  message: string
+  meetingId?: string
+  mayReschedule?: boolean
+  /** A short confirmation call: budgeted as such. */
+  short?: boolean
+}
+
+interface StartDeps {
+  workspace: Workspace
+  timeZone: string
+  now?: Date
+  /** For tests: the providers. */
+  place?: typeof placeCall
+  dial?: typeof dial
+}
+
+/** Vets the request, writes the call, and asks the provider to dial. Throws OutboundError with a sentence she can say. */
+export async function startCall(db: Db, session: SessionDoc, input: CallInput, deps: StartDeps): Promise<OutboundCallDoc> {
+  const reason = await unavailableReason(db, session)
+  if (reason) throw new OutboundError(reason, 403)
+  const setup = (await voiceSetup(db))!
+  const now = deps.now ?? new Date()
+  const local = nowLocal(deps.timeZone, now)
+  const today = local.slice(0, 10)
+  const phone = normalizePhone(input.phone, defaultCountryCode(deps.timeZone))
+  if (!phone) throw new OutboundError("I don't have a usable number for them. Tell me the number with its country code.", 400)
+  const name = input.name.trim().replace(/\s+/g, " ").slice(0, 80)
+  const message = input.message.trim().replace(/\s+/g, " ").slice(0, 600)
+  if (!name || !message) throw new OutboundError("I need a name and what to tell them.", 400)
+  // The connected account's own name: the sandbox's owner is someone else.
+  const owner = { ...deps.workspace.owner(), name: session.google?.name?.trim() || deps.workspace.owner().name }
+  if (samePhone(phone, "+10000000000")) throw new OutboundError("That isn't a real number.", 400)
+
+  const col = collections(db).outboundCalls
+  const dayStart = new Date(now.getTime() - DAY_MS)
+  const [monthSecs, todayCount, contactToday, saved] = await Promise.all([
+    monthSeconds(db, now),
+    col.countDocuments({ sessionId: session._id, createdAt: { $gte: dayStart }, status: { $ne: "failed" } }),
+    col.countDocuments({ sessionId: session._id, "contact.phone": phone, createdAt: { $gte: dayStart }, status: { $ne: "failed" } }),
+    collections(db).phoneContacts.findOne({ sessionId: session._id, phone }),
+  ])
+  const problem = startProblem({ localNow: local, monthSecs, todayCount, contactToday, reserveSecs: input.short ? CONFIRM_CALL_SECS : MAX_CALL_SECS })
+  if (problem) throw new OutboundError(problem, 429)
+  if (!(await hitLimit(db, "outbound-start", session._id, 12, DAY_MS, now.getTime())).ok) throw new OutboundError("That's a lot of calls today. More tomorrow.", 429)
+
+  // The meeting, and times she may offer, from the calendar as it is right now.
+  let meeting: OutboundCallDoc["meeting"]
+  if (input.meetingId) {
+    const e = await deps.workspace.getEvent(input.meetingId).catch(() => null)
+    if (!e) throw new OutboundError("I can't find that meeting in the calendar any more.", 404)
+    meeting = { id: e.id, title: e.title.slice(0, 120), start: e.start, end: e.end }
+  }
+  const mayReschedule = Boolean(input.mayReschedule) || input.purpose === "reschedule"
+  let options: { start: string; end: string }[] = []
+  if (mayReschedule) {
+    const toDate = addMinutes(local, 5 * 24 * 60).slice(0, 10)
+    const events = await deps.workspace.listEvents({ from: `${today}T00:00`, to: `${toDate}T23:59` }).catch(() => [])
+    const duration = meeting ? Math.max(15, minutesBetween(meeting.start, meeting.end)) : 30
+    options = findFreeSlots(events.filter((e) => e.id !== meeting?.id), { fromDate: today, toDate, durationMinutes: duration, dayStart: "09:00", dayEnd: "18:00", now: local, max: 3, perDay: 1 })
+  }
+
+  const script = scriptFor({ userName: owner.name, contactName: name, purpose: input.purpose, message, meeting, mayReschedule, options }, today)
+  const doc: OutboundCallDoc = {
+    _id: `oc_${randomBytes(6).toString("hex")}`,
+    sessionId: session._id,
+    mode: modeOf(session),
+    ...(session.google?.sub && { account: session.google.sub }),
+    contact: { ...(saved && { id: saved._id, email: saved.email }), name, phone },
+    purpose: input.purpose,
+    message,
+    ...(meeting && { meeting }),
+    mayReschedule,
+    options,
+    script,
+    status: "queued",
+    timeZone: deps.timeZone,
+    createdAt: now,
+    updatedAt: now,
+    expiresAt: new Date(now.getTime() + KEEP_MS),
+  }
+  await col.insertOne(doc)
+
+  const settings = await collections(db).callSettings.findOne({ _id: session._id }, { projection: { voice: 1 } })
+  const line = lineOf(setup)!
+  const override = { ...(settings?.voice && { tts: { voice_id: settings.voice } }), ...(input.short && { conversation: { max_duration_seconds: CONFIRM_CALL_SECS } }) }
+  const variables = variablesFor({
+    callId: doc._id,
+    userName: owner.name,
+    // "Is this Priya?" sounds right; "Is this Priya Sharma?" sounds like a bank.
+    contactName: firstName(name),
+    purpose: purposeLine(input.purpose, meeting, today),
+    message,
+    ...(meeting && { meeting: { title: meeting.title, when: spokenWhen(meeting.start, today) } }),
+    mayReschedule,
+    options: options.map((o) => spokenWhen(o.start, today)),
+    today: `${today} (${local.slice(11, 16)})`,
+    timeZone: deps.timeZone,
+  })
+  // What the agent reads at the start of the call, kept so the SIP path can hand it over when ElevenLabs asks.
+  await col.updateOne({ _id: doc._id }, { $set: { initiation: { variables, override } } })
+  try {
+    let set: Partial<OutboundCallDoc>
+    if (line.kind === "eleven") {
+      const r = await (deps.place ?? placeCall)({ agentId: setup.agentId, phoneNumberId: line.phoneNumberId, to: phone, variables, override })
+      if (!r.success) throw new AgentsError(r.message || "The call couldn't be placed.", 502)
+      set = { provider: "eleven", conversationId: r.conversation_id ?? undefined, callSid: r.callSid ?? undefined }
+    } else {
+      const base = setup.baseUrl
+      const r = await (deps.dial ?? dial)(twilioConfig()!, { to: phone, url: `${base}/api/voice/twiml/${doc._id}`, statusUrl: `${base}/api/voice/status`, ringSeconds: 25 })
+      set = { provider: "twilio_sip", callSid: r.sid, carrierStatus: r.status }
+    }
+    await col.updateOne({ _id: doc._id }, { $set: { ...set, status: "calling", startedAt: now, updatedAt: now } })
+    return { ...doc, ...set, status: "calling", startedAt: now }
+  } catch (err) {
+    const error = err instanceof Error ? err.message : "The call couldn't be placed."
+    await col.updateOne({ _id: doc._id }, { $set: { status: "failed", error: error.slice(0, 300), updatedAt: new Date() } })
+    console.error("[vaani] outbound call failed to start:", error)
+    throw new OutboundError(/trial|verified/i.test(error) ? "The phone line can only call numbers verified with it (it's a trial line)." : "The call couldn't be placed right now.", 502)
+  }
+}
+
+// ---- Tools the agent calls while on the line ----
+
+export function toolKeyOk(given: string | null): boolean {
+  const secret = process.env.VOICE_TOOL_SECRET
+  if (!secret || !given) return false
+  const a = Buffer.from(given)
+  const b = Buffer.from(secret)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+async function liveCall(db: Db, callId: unknown): Promise<OutboundCallDoc> {
+  const call = typeof callId === "string" && /^oc_[a-f0-9]{12}$/.test(callId) ? await collections(db).outboundCalls.findOne({ _id: callId }) : null
+  if (!call) throw new OutboundError("Unknown call.", 404)
+  if (call.status !== "calling" && call.status !== "queued") throw new OutboundError("That call is over.", 409)
+  return call
+}
+
+/** check_time: is the suggested time free for the user? Says so, with the times she may offer instead. */
+export async function toolCheckTime(db: Db, body: { call_id?: unknown; date?: unknown; time?: unknown }): Promise<{ free: boolean; say: string }> {
+  const call = await liveCall(db, body.call_id)
+  const start = parseProposedTime(`${String(body.date ?? "").trim()} ${String(body.time ?? "").trim()}`)
+  if (!start) return { free: false, say: "That isn't a time I can check. Ask for the day and the time." }
+  const session = await collections(db).sessions.findOne({ _id: call.sessionId })
+  if (!session) throw new OutboundError("Unknown call.", 404)
+  const local = nowLocal(call.timeZone)
+  if (start < local) return { free: false, say: "That time has already passed. Ask for a time later than now." }
+  const end = endFor(start, call.meeting)
+  const ws = buildWorkspace(session, call.timeZone)
+  const day = start.slice(0, 10)
+  const events = await ws.listEvents({ from: `${day}T00:00`, to: `${day}T23:59` }).catch(() => null)
+  const today = local.slice(0, 10)
+  const alternatives = call.options.length ? ` Times that are open: ${call.options.map((o) => spokenWhen(o.start, today)).join("; ")}.` : ""
+  if (!events) return { free: false, say: "I can't see the calendar right now. Say you'll check and get back to them." }
+  const clashes = findConflicts(events, start, end, call.meeting?.id)
+  const hour = Number(start.slice(11, 13))
+  const offHours = hour < 8 || hour >= 21
+  await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { "outcome.proposedStart": start, "outcome.proposedEnd": end, "outcome.free": clashes.length === 0 && !offHours, updatedAt: new Date() } })
+  if (clashes.length) return { free: false, say: `${spokenWhen(start, today)} clashes with something in the calendar.${alternatives}` }
+  if (offHours) return { free: false, say: `${spokenWhen(start, today)} is outside working hours.${alternatives}` }
+  return { free: true, say: `${spokenWhen(start, today)} looks open. Say you'll confirm with them and get back.` }
+}
+
+/** report_outcome: what happened, in the agent's own words, saved before the line drops. */
+export async function toolReportOutcome(db: Db, body: { call_id?: unknown; outcome?: unknown; proposed_time?: unknown; notes?: unknown }): Promise<{ ok: true }> {
+  const call = await liveCall(db, body.call_id)
+  const kind = asOutcome(body.outcome) ?? "unknown"
+  const proposedStart = kind === "reschedule" ? (parseProposedTime(body.proposed_time) ?? call.outcome?.proposedStart) : undefined
+  const notes = typeof body.notes === "string" ? body.notes.trim().replace(/\s+/g, " ").slice(0, 300) : ""
+  const outcome: OutboundCallDoc["outcome"] = {
+    kind,
+    ...(proposedStart && { proposedStart, proposedEnd: endFor(proposedStart, call.meeting) }),
+    ...(proposedStart && call.outcome?.proposedStart === proposedStart && call.outcome.free !== undefined && { free: call.outcome.free }),
+    ...(notes && { notes }),
+  }
+  await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { outcome, reported: true, updatedAt: new Date() } })
+  return { ok: true }
+}
+
+// ---- After the call ----
+
+/**
+ * The provider's record of the finished call becomes the outcome, a change
+ * waiting for the user's yes (a reschedule), and a call-back that tells them.
+ * Idempotent: a webhook and a poll may both deliver it.
+ */
+export async function finishCall(db: Db, call: OutboundCallDoc, conv: Conversation, now = new Date()): Promise<OutboundCallDoc | null> {
+  const col = collections(db).outboundCalls
+  const settled = settle(call, conv)
+  const claimed = await col.findOneAndUpdate(
+    { _id: call._id, status: { $in: ["queued", "calling"] } },
+    { $set: { status: settled.status, durationSecs: settled.durationSecs, transcript: settled.transcript, ...(settled.summary && { summary: settled.summary }), outcome: settled.outcome, endedAt: now, updatedAt: now } },
+    { returnDocument: "after" },
+  )
+  if (!claimed) return null
+  const session = await collections(db).sessions.findOne({ _id: call.sessionId })
+  if (!session) return claimed
+  const today = nowLocal(claimed.timeZone, now).slice(0, 10)
+
+  // A confirmation call just reports back; nothing more to decide.
+  if (claimed.confirms) {
+    const told = claimed.status === "done" || claimed.status === "voicemail"
+    await col.updateOne({ _id: claimed.confirms }, { $set: { "followUp.status": told ? "told" : "approved", updatedAt: now } })
+    if (!told) await notify(db, session, { title: `Couldn't reach ${firstName(claimed.contact.name)}`, body: "The confirmation call didn't connect. Tell them yourself, or ask me to try again.", url: "/chat" })
+    return claimed
+  }
+
+  // A reschedule becomes a proposal: the same card, undo log and clash checks as every other change.
+  let proposalId: string | undefined
+  const o = claimed.outcome!
+  if (o.kind === "reschedule" && o.proposedStart && claimed.meeting) {
+    try {
+      const p = await propose(db, session, {
+        source: "call",
+        sourceLabel: `Call with ${firstName(claimed.contact.name)}`,
+        tool: "update_event",
+        input: { eventId: claimed.meeting.id, newDate: o.proposedStart.slice(0, 10), newStartTime: o.proposedStart.slice(11, 16) },
+        notify: false,
+      })
+      proposalId = p._id
+      if (p.warning && o.free !== false) await col.updateOne({ _id: claimed._id }, { $set: { "outcome.free": !/clash/i.test(p.warning) && !/passed/i.test(p.warning) } })
+    } catch (err) {
+      console.error("[vaani] reschedule proposal failed:", err instanceof Error ? err.message : err)
+    }
+  }
+  const fresh = (await col.findOne({ _id: claimed._id })) ?? claimed
+  const lines = callbackFor(fresh, today)
+  const callbackId = await callbackBriefing(db, session, fresh, { ...lines, proposalIds: proposalId ? [proposalId] : [] }, now)
+  await col.updateOne({ _id: claimed._id }, { $set: { followUp: { ...(proposalId && { proposalId }), callbackId, status: proposalId ? "waiting" : "none" }, updatedAt: now } })
+
+  // Ring the phone only when there's something to decide; otherwise a notification is enough.
+  const apns = apnsConfig()
+  if (apns && lines.question) await ringPhones(db, session._id, { id: callbackId }, createVoipSender(apns)).catch(() => 0)
+  await notify(db, session, {
+    title: lines.question ? `${firstName(claimed.contact.name)} suggested another time` : `Called ${firstName(claimed.contact.name)}`,
+    body: lines.say.slice(0, 180),
+    url: proposalId ? "/chat?review=1" : "/chat",
+  })
+  return (await col.findOne({ _id: claimed._id })) ?? claimed
+}
+
+async function notify(db: Db, session: SessionDoc, p: { title: string; body: string; url: string }) {
+  if (!pushConfigured()) return
+  await sendToSession(db, session._id, { ...p, tag: "outbound-call" }).catch(() => 0)
+}
+
+/** The short call that rings the user: what she says, and the yes/no she asks. Returns its id ("cb-…"). */
+async function callbackBriefing(db: Db, session: SessionDoc, call: OutboundCallDoc, cb: { say: string; question?: string; proposalIds: string[] }, now: Date): Promise<string> {
+  const id = `cb-${randomBytes(5).toString("hex")}`
+  const local = nowLocal(call.timeZone, now)
+  const say = `${cb.say}${cb.question ? ` ${cb.question}` : ""}`
+  const doc: CallBriefingDoc = {
+    _id: `${session._id}:${id}`,
+    sessionId: session._id,
+    date: local.slice(0, 10),
+    callAt: local,
+    timeZone: call.timeZone,
+    status: "ready",
+    sections: [{ id: "hello", title: `About ${firstName(call.contact.name)}`, text: say }],
+    attention: [],
+    stats: { events: 0, unread: 0, urgent: 0, waiting: cb.proposalIds.length },
+    eventsSeen: [],
+    by: "template",
+    callback: { callId: call._id, say: cb.say, ...(cb.question && { question: cb.question }), proposalIds: cb.proposalIds },
+    preparedAt: now,
+    createdAt: now,
+    expiresAt: new Date(now.getTime() + 2 * DAY_MS),
+  }
+  await collections(db).callBriefings.insertOne(doc)
+  return id
+}
+
+/**
+ * Once the user decides the reschedule: the meeting moved (or not), and the
+ * contact is told, by email when there's an address, else by a short call.
+ * Returns a sentence for Vaani to add to "Done."
+ */
+export async function afterProposalDecided(db: Db, session: SessionDoc, proposal: ProposalDoc, approved: boolean, now = new Date()): Promise<string | null> {
+  const col = collections(db).outboundCalls
+  const call = await col.findOne({ sessionId: session._id, "followUp.proposalId": proposal._id })
+  if (!call) return null
+  if (!approved) {
+    await col.updateOne({ _id: call._id }, { $set: { "followUp.status": "rejected", updatedAt: now } })
+    return `${firstName(call.contact.name)} hasn't been told; tell me what to say to them.`
+  }
+  await col.updateOne({ _id: call._id }, { $set: { "followUp.status": "approved", updatedAt: now } })
+  const start = call.outcome?.proposedStart
+  if (!call.meeting || !start) return null
+  const ws = buildWorkspace(session, call.timeZone)
+  const userName = session.google?.name?.trim() || ws.owner().name
+  const today = nowLocal(call.timeZone, now).slice(0, 10)
+  const who = firstName(call.contact.name)
+  if (call.contact.email) {
+    try {
+      await ws.sendEmail({
+        to: call.contact.email,
+        subject: `${call.meeting.title}: moved to ${spokenWhen(start, today)}`,
+        body: `Hi ${who},\n\nAs discussed on the phone, ${firstName(userName)} is fine with ${spokenWhen(start, today)}, so the ${call.meeting.title} is moved to then. It's in the calendar.\n\nThanks,\nVaani, ${firstName(userName)}'s assistant`,
+      })
+      await col.updateOne({ _id: call._id }, { $set: { "followUp.status": "told", "followUp.toldBy": "email", updatedAt: now } })
+      return `I've emailed ${who} to confirm.`
+    } catch (err) {
+      console.error("[vaani] confirmation email failed:", err instanceof Error ? err.message : err)
+    }
+  }
+  try {
+    const confirm = await startCall(
+      db,
+      session,
+      { name: call.contact.name, phone: call.contact.phone, purpose: "message", message: confirmMessage(userName, call.contact.name, call.meeting, start, today), short: true },
+      { workspace: ws, timeZone: call.timeZone, now },
+    )
+    await col.updateOne({ _id: confirm._id }, { $set: { confirms: call._id } })
+    await col.updateOne({ _id: call._id }, { $set: { "followUp.toldBy": "call", updatedAt: now } })
+    return `I'm calling ${who} now to confirm.`
+  } catch (err) {
+    return `I couldn't let ${who} know${err instanceof OutboundError ? `: ${err.message.replace(/\.$/, "")}` : ""}. You might want to tell them yourself.`
+  }
+}
+
+// ---- Keeping up with calls in progress ----
+
+/** Asks the provider about one running call, if it's been a moment. Returns the call as it is now. */
+export async function checkCall(db: Db, call: OutboundCallDoc, now = new Date()): Promise<OutboundCallDoc> {
+  if (call.status !== "calling" && call.status !== "queued") return call
+  const col = collections(db).outboundCalls
+  const age = now.getTime() - (call.startedAt ?? call.createdAt).getTime()
+  if (!call.conversationId) {
+    // Dialled by us: until the person answers there's no conversation, so Twilio's word is what there is.
+    if (call.provider === "twilio_sip" && call.callSid && !(call.checkedAt && now.getTime() - call.checkedAt.getTime() < CHECK_EVERY_MS)) {
+      await col.updateOne({ _id: call._id }, { $set: { checkedAt: now } })
+      const tw = twilioConfig()
+      const st = tw ? await callStatus(tw, call.callSid).catch(() => null) : null
+      if (st) await carrierUpdate(db, call._id, st.status, now)
+    }
+    if (age > STALE_MIN * 60_000) await col.updateOne({ _id: call._id, status: { $in: ["queued", "calling"] } }, { $set: { status: "failed", error: "No answer from the phone line.", endedAt: now, updatedAt: now } })
+    return (await col.findOne({ _id: call._id })) ?? call
+  }
+  if (call.checkedAt && now.getTime() - call.checkedAt.getTime() < CHECK_EVERY_MS) return call
+  await col.updateOne({ _id: call._id }, { $set: { checkedAt: now } })
+  try {
+    const conv = await getConversation(call.conversationId)
+    if (conv.status === "done" || conv.status === "failed") return (await finishCall(db, call, conv, now)) ?? ((await col.findOne({ _id: call._id })) ?? call)
+    if (age > STALE_MIN * 60_000) return (await finishCall(db, call, { ...conv, status: "failed" }, now)) ?? call
+  } catch (err) {
+    if (err instanceof AgentsError && err.status === 404 && age > 2 * 60_000) await col.updateOne({ _id: call._id }, { $set: { status: "failed", error: "The call was lost.", endedAt: now, updatedAt: now } })
+    else console.warn("[vaani] outbound check failed:", err instanceof Error ? err.message : err)
+  }
+  return (await col.findOne({ _id: call._id })) ?? call
+}
+
+/** The scheduler's sweep: every running call older than a few seconds, until the deadline. */
+export async function syncCalls(db: Db, opts: { deadline?: number; now?: Date } = {}): Promise<{ checked: number; finished: number }> {
+  const now = opts.now ?? new Date()
+  if (!agentsConfigured()) return { checked: 0, finished: 0 }
+  const running = await collections(db)
+    .outboundCalls.find({ status: { $in: ["queued", "calling"] }, createdAt: { $lt: new Date(now.getTime() - 15_000) } })
+    .limit(10)
+    .toArray()
+  let checked = 0
+  let finished = 0
+  for (const call of running) {
+    if (opts.deadline && Date.now() > opts.deadline) break
+    const after = await checkCall(db, call, now)
+    checked++
+    if (after.status !== "calling" && after.status !== "queued") finished++
+  }
+  return { checked, finished }
+}
+
+/** The post-call webhook's payload, matched to the call by conversation id. */
+export async function finishFromWebhook(db: Db, conv: Conversation, now = new Date()): Promise<boolean> {
+  const call = await collections(db).outboundCalls.findOne({ conversationId: conv.conversation_id })
+  if (!call) return false
+  if (call.status !== "calling" && call.status !== "queued") return true
+  await finishCall(db, call, conv, now)
+  return true
+}
+
+// ---- The SIP path: Twilio dials, ElevenLabs answers ----
+
+/** The call script Twilio fetches when the person picks up: hand the call to the agent, or apologise if it's too late. */
+export async function twimlFor(db: Db, callId: string, form: Record<string, string>, now = new Date()): Promise<string> {
+  const call = /^oc_[a-f0-9]{12}$/.test(callId) ? await collections(db).outboundCalls.findOne({ _id: callId }) : null
+  const setup = await voiceSetup(db)
+  if (!call || !setup?.sip || (call.status !== "calling" && call.status !== "queued")) return sorryTwiml()
+  if (form.AnsweredBy?.startsWith("machine")) await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { carrierStatus: "machine" } })
+  await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { answeredAt: now, updatedAt: now, ...(form.CallSid && !call.callSid && { callSid: form.CallSid }) } })
+  return sipHandoverTwiml({ sipNumber: setup.sip.number, callId: call._id })
+}
+
+/** Twilio's status callback (or a poll): nobody answered, busy, failed, or the call is over. */
+export async function carrierUpdate(db: Db, callId: string, status: TwilioCallStatus, now = new Date()): Promise<void> {
+  const col = collections(db).outboundCalls
+  const call = await col.findOne({ _id: callId })
+  if (!call || (call.status !== "calling" && call.status !== "queued")) return
+  await col.updateOne({ _id: call._id }, { $set: { carrierStatus: status, updatedAt: now } })
+  if (status === "no-answer" || status === "busy" || status === "failed" || status === "canceled") {
+    await finishCall(db, { ...call, carrierStatus: status }, { conversation_id: call.conversationId ?? "", status: status === "failed" ? "failed" : "done", transcript: [], metadata: { call_duration_secs: 0 } }, now)
+  } else if (status === "completed" && !call.conversationId) {
+    // Over, and the agent never picked it up (a hang-up during the hand-over).
+    await finishCall(db, call, { conversation_id: "", status: "done", transcript: [], metadata: { call_duration_secs: 0 } }, now)
+  }
+}
+
+export async function carrierUpdateBySid(db: Db, callSid: string, status: TwilioCallStatus, now = new Date()): Promise<boolean> {
+  const call = await collections(db).outboundCalls.findOne({ callSid })
+  if (!call) return false
+  await carrierUpdate(db, call._id, status, now)
+  return true
+}
+
+/**
+ * ElevenLabs asks what this call is about the moment it answers the SIP leg.
+ * The call id travels as a SIP header; failing that, the one call being
+ * dialled right now is it (calls go out one at a time).
+ */
+export async function initiationData(db: Db, body: Record<string, unknown>, now = new Date()): Promise<Record<string, unknown> | null> {
+  const col = collections(db).outboundCalls
+  const headers = (body.sip_header_dynamic_variables ?? body.dynamic_variables ?? {}) as Record<string, unknown>
+  const hinted = [body.call_id, headers.sip_vaani_call, headers.vaani_call].find((v) => typeof v === "string" && /^oc_[a-f0-9]{12}$/.test(v)) as string | undefined
+  let call = hinted ? await col.findOne({ _id: hinted, status: { $in: ["queued", "calling"] } }) : null
+  if (!call) {
+    const recent = await col.find({ provider: "twilio_sip", status: "calling", conversationId: { $exists: false }, startedAt: { $gte: new Date(now.getTime() - 3 * 60_000) } }).sort({ startedAt: -1 }).limit(2).toArray()
+    if (recent.length === 1) call = recent[0]
+  }
+  if (!call) return null
+  const conversationId = typeof body.conversation_id === "string" ? body.conversation_id : undefined
+  await col.updateOne({ _id: call._id }, { $set: { ...(conversationId && { conversationId }), answeredAt: call.answeredAt ?? now, updatedAt: now } })
+  const init = (call as OutboundCallDoc & { initiation?: { variables: Record<string, string>; override: Record<string, unknown> } }).initiation
+  return {
+    type: "conversation_initiation_client_data",
+    dynamic_variables: init?.variables ?? { call_id: call._id },
+    ...(init?.override && Object.keys(init.override).length && { conversation_config_override: init.override }),
+  }
+}
+
+// ---- For the clients ----
+
+export async function listCalls(db: Db, session: SessionDoc, limit = 30): Promise<OutboundCallDoc[]> {
+  return collections(db).outboundCalls.find({ sessionId: session._id }).sort({ createdAt: -1 }).limit(limit).toArray()
+}
+
+export async function callForCaller(db: Db, session: SessionDoc, id: string, now = new Date()): Promise<OutboundCallDoc | null> {
+  const call = await collections(db).outboundCalls.findOne({ _id: id, sessionId: session._id })
+  return call ? checkCall(db, call, now) : null
+}
+
+export function publicCall(c: OutboundCallDoc) {
+  return {
+    id: c._id,
+    status: c.status,
+    contact: { name: c.contact.name, phone: c.contact.phone, shown: formatPhone(c.contact.phone), email: c.contact.email ?? null },
+    purpose: c.purpose,
+    message: c.message,
+    script: c.script,
+    meeting: c.meeting ?? null,
+    mayReschedule: c.mayReschedule,
+    options: c.options,
+    startedAt: c.startedAt?.toISOString() ?? null,
+    endedAt: c.endedAt?.toISOString() ?? null,
+    durationSecs: c.durationSecs ?? null,
+    summary: c.summary ?? null,
+    outcome: c.outcome ?? null,
+    transcript: c.transcript ?? [],
+    followUp: c.followUp ?? null,
+    confirms: c.confirms ?? null,
+    error: c.error ?? null,
+    createdAt: c.createdAt.toISOString(),
+  }
+}
+
+export const publicContact = (c: PhoneContactDoc) => ({ id: c._id, name: c.name, phone: c.phone, shown: formatPhone(c.phone), email: c.email ?? null, source: c.source })

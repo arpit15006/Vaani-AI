@@ -186,6 +186,37 @@ struct VaaniAPI: Sendable {
         try await request("GET", "api/tts", timeout: 12)
     }
 
+    // MARK: Calls she makes
+
+    /// Whether she can phone people for this account, the minutes left this month, and the recent calls.
+    func voiceStatus() async throws -> VoiceStatus {
+        try await request("GET", "api/voice/calls", timeout: 15)
+    }
+
+    /// One call, fresh: the server checks the line when asked while it's queued or calling.
+    func outboundCall(_ id: String) async throws -> OutboundCall {
+        try await request("GET", "api/voice/calls/\(id)", timeout: 15)
+    }
+
+    /// The people she may call.
+    func phoneContacts() async throws -> [PhoneContact] {
+        let out: PhoneContacts = try await request("GET", "api/voice/contacts", timeout: 15)
+        return out.contacts
+    }
+
+    /// Adds people (from the Contacts picker, or typed). Ones the server can't take come back as `problems`.
+    func addContacts(_ people: [(name: String, phone: String, email: String?)]) async throws -> (added: [PhoneContact], problems: [String]) {
+        struct Item: Encodable { let name: String; let phone: String; let email: String?; let source: String }
+        struct Body: Encodable { let contacts: [Item] }
+        let out: ContactsAdded = try await request("POST", "api/voice/contacts", body: Body(contacts: people.map { Item(name: $0.name, phone: $0.phone, email: $0.email, source: "iphone") }), timeout: 20)
+        return (out.contacts, out.problems)
+    }
+
+    func removeContact(id: String) async throws {
+        struct Out: Decodable { let removed: Bool }
+        _ = try await request("DELETE", "api/voice/contacts", query: [URLQueryItem(name: "id", value: id)], timeout: 15) as Out
+    }
+
         /// Unpairs this phone on the server too, so it stops getting calls for that account.
     func revokeSelf() async {
         struct Ok: Decodable {}

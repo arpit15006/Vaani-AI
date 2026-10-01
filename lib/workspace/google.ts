@@ -26,6 +26,7 @@ const EVENT_PAGES = 5
 interface GooglePerson {
   names?: { displayName?: string }[]
   emailAddresses?: { value?: string }[]
+  phoneNumbers?: { value?: string; canonicalForm?: string }[]
 }
 
 export class GoogleAuthExpiredError extends WorkspaceError {}
@@ -314,10 +315,17 @@ export class GoogleWorkspace implements Workspace {
         const res = await this.call<Record<string, unknown> & { nextPageToken?: string }>(`${url}${token ? `&pageToken=${encodeURIComponent(token)}` : ""}`)
         for (const p of (res[field] as GooglePerson[] | undefined) ?? []) {
           const name = p.names?.[0]?.displayName?.trim().slice(0, 100) ?? ""
+          const phones = [...new Set((p.phoneNumbers ?? []).map((n) => (n.canonicalForm ?? n.value ?? "").trim()).filter(Boolean))].slice(0, 5)
+          let any = false
           for (const e of p.emailAddresses ?? []) {
             const email = e.value?.trim().toLowerCase()
-            if (email && EMAIL_RE.test(email)) out.push({ name: name || email.split("@")[0], email, source })
+            if (email && EMAIL_RE.test(email)) {
+              any = true
+              out.push({ name: name || email.split("@")[0], email, source, ...(phones.length && { phones }) })
+            }
           }
+          // A phone-only contact (no email): kept for calls, never for mail.
+          if (!any && name && phones.length) out.push({ name, email: "", source, phones })
         }
         if (!res.nextPageToken) break
         token = res.nextPageToken
@@ -325,7 +333,7 @@ export class GoogleWorkspace implements Workspace {
       return out
     }
     const lists = await Promise.allSettled([
-      collect(`${PEOPLE}/people/me/connections?personFields=names,emailAddresses&pageSize=1000`, "connections", "contacts"),
+      collect(`${PEOPLE}/people/me/connections?personFields=names,emailAddresses,phoneNumbers&pageSize=1000`, "connections", "contacts"),
       collect(`${PEOPLE}/otherContacts?readMask=names,emailAddresses&pageSize=1000`, "otherContacts", "other"),
     ])
     for (const l of lists) if (l.status === "rejected") console.warn("[vaani] contacts unavailable:", l.reason instanceof Error ? l.reason.message : l.reason)

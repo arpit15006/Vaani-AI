@@ -5,6 +5,7 @@ import { sendAllDueEmails } from "@/lib/server/actions"
 import { apnsConfig, createVoipSender } from "@/lib/server/apns"
 import { runCallPass } from "@/lib/server/calls"
 import { jsonError } from "@/lib/server/http"
+import { syncCalls } from "@/lib/server/outbound"
 import { pushConfigured, runProactivePass, webPushSender } from "@/lib/server/push"
 import { runDueRoutines } from "@/lib/server/routines"
 
@@ -39,6 +40,7 @@ export async function GET(req: Request) {
   // Backup for the per-minute /api/cron/calls scheduler. The iPhone rings without web push.
   const apns = apnsConfig()
   const calls = await runCallPass(db, { send: push ? webPushSender : undefined, voip: apns ? createVoipSender(apns) : undefined, deadline })
+  await syncCalls(db, { deadline }).catch((err) => console.error("[vaani] outbound sync failed:", err instanceof Error ? err.message : err))
   if (!push) return Response.json({ error: "VAPID keys are not configured.", emails, calls }, { status: 503 })
   const routines = await runDueRoutines(db, { send: webPushSender, deadline })
   const background = await runBackgroundAgent(db, { send: webPushSender, deadline })

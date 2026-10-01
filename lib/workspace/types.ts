@@ -62,6 +62,8 @@ export interface Contact {
   name: string
   email: string
   source: "contacts" | "other" | "inbox" | "sent" | "calendar" | "memory"
+  /** Phone numbers as saved (Google Contacts only), for calls Vaani makes. */
+  phones?: string[]
 }
 
 export interface Workspace {

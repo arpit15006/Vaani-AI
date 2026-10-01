@@ -73,6 +73,15 @@ nonisolated struct Briefing: Codable, Equatable, Sendable {
         let name: String
     }
 
+    /// Ringing back after a call she made for you: what she says about it, and the question
+    /// she asks if the contact wanted something (a new time) that needs your yes.
+    struct Callback: Codable, Equatable, Sendable {
+        let callId: String
+        let say: String
+        var question: String? = nil
+        var proposalIds: [String] = []
+    }
+
     let id: String
     let date: String
     let callAt: String
@@ -84,6 +93,8 @@ nonisolated struct Briefing: Codable, Equatable, Sendable {
     let attention: [Attention]
     let stats: Stats
     var followUps: FollowUps? = nil
+    /// Set when this call reports on a call she made (id "cb-…"); nil on a morning briefing.
+    var callback: Callback? = nil
 
     /// What to say, in order, with the late update spoken right after the greeting.
     var spokenSections: [Section] {
@@ -287,4 +298,180 @@ nonisolated enum AgentEvent: Sendable {
 nonisolated struct ConfirmResult: Decodable, Sendable {
     let say: String
     let proposals: [Proposal]
+}
+
+// MARK: Calls she makes
+
+/// A phone call Vaani makes (or made) for the user, as served by GET /api/voice/calls.
+nonisolated struct OutboundCall: Codable, Equatable, Identifiable, Sendable {
+    struct Contact: Codable, Equatable, Sendable {
+        let name: String
+        let phone: String
+        /// The number as people write it ("+91 98765 43210").
+        let shown: String
+        var email: String? = nil
+
+        var firstName: String { name.split(separator: " ").first.map(String.init) ?? name }
+    }
+
+    /// Read to the user before the call: how she opens, what she says, what she does if asked.
+    struct Script: Codable, Equatable, Sendable {
+        let opening: String
+        let says: String
+        let ifAsked: String
+    }
+
+    struct Meeting: Codable, Equatable, Sendable {
+        let id: String
+        let title: String
+        let start: String
+        let end: String
+    }
+
+    struct Slot: Codable, Equatable, Sendable {
+        let start: String
+        let end: String
+    }
+
+    /// What came of it: "agreed", "reschedule", "declined", "message_left", "callback_later", "no_answer" or "unknown".
+    struct Outcome: Codable, Equatable, Sendable {
+        let kind: String
+        /// A time the contact asked for instead, local ("2026-10-03T16:00").
+        var proposedStart: String? = nil
+        var proposedEnd: String? = nil
+        /// Whether that time is free in the user's calendar.
+        var free: Bool? = nil
+        var notes: String? = nil
+    }
+
+    struct Line: Codable, Equatable, Sendable {
+        /// "agent" (Vaani) or "user" (the person she called).
+        let role: String
+        let text: String
+        /// Seconds into the call.
+        let at: Int
+    }
+
+    /// The reschedule waiting for the user's yes, and the call-back that asks it.
+    struct FollowUp: Codable, Equatable, Sendable {
+        var proposalId: String? = nil
+        var callbackId: String? = nil
+        /// "none", "waiting", "approved", "rejected" or "told".
+        let status: String
+        var toldBy: String? = nil
+    }
+
+    let id: String
+    /// "queued", "calling", "done", "no_answer", "voicemail" or "failed".
+    let status: String
+    let contact: Contact
+    let purpose: String
+    let message: String
+    let script: Script
+    var meeting: Meeting? = nil
+    let mayReschedule: Bool
+    var options: [Slot] = []
+    var startedAt: String? = nil
+    var endedAt: String? = nil
+    var durationSecs: Int? = nil
+    var summary: String? = nil
+    var outcome: Outcome? = nil
+    var transcript: [Line] = []
+    var followUp: FollowUp? = nil
+    /// The call this one confirms the outcome of (a short "it's moved" call).
+    var confirms: String? = nil
+    var error: String? = nil
+    let createdAt: String
+
+    /// Still on the line, or about to be: worth polling.
+    var isLive: Bool { status == "queued" || status == "calling" }
+
+    var statusLabel: String {
+        switch status {
+        case "queued": "Calling soon"
+        case "calling": "Calling…"
+        case "done": "Done"
+        case "no_answer": "No answer"
+        case "voicemail": "Voicemail"
+        case "failed": "Couldn't connect"
+        default: status.capitalized
+        }
+    }
+
+    /// One line on what came of the call.
+    var outcomeLine: String {
+        if isLive { return script.says }
+        switch outcome?.kind {
+        case "agreed": return "They're fine with it"
+        case "reschedule": return outcome?.proposedStart.map { "Asked for \(Self.spoken(local: $0))" } ?? "Asked to move it"
+        case "declined": return "Can't make it"
+        case "message_left": return "Left a voicemail"
+        case "callback_later": return "Couldn't talk; try later"
+        case "no_answer": return "No answer"
+        default:
+            if status == "failed" { return error ?? "Couldn't connect" }
+            if status == "no_answer" { return "No answer" }
+            if status == "voicemail" { return "Left a voicemail" }
+            return summary ?? "Finished"
+        }
+    }
+
+    var created: Date? { Self.parse(iso: createdAt) }
+    var started: Date? { startedAt.flatMap(Self.parse(iso:)) }
+
+    /// "Fri 3 Oct, 4:00 pm" from a local "2026-10-03T16:00".
+    static func spoken(local: String) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm"
+        guard let date = f.date(from: String(local.prefix(16))) else { return local }
+        let out = DateFormatter()
+        out.locale = Locale(identifier: "en_GB")
+        out.dateFormat = "EEE d MMM, h:mm a"
+        out.amSymbol = "am"
+        out.pmSymbol = "pm"
+        return out.string(from: date)
+    }
+
+    /// Server timestamps ("2026-10-01T10:00:00.000Z"), with or without the fraction.
+    static func parse(iso: String) -> Date? {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = f.date(from: iso) { return d }
+        f.formatOptions = [.withInternetDateTime]
+        return f.date(from: iso)
+    }
+}
+
+/// Someone Vaani may phone for the user.
+nonisolated struct PhoneContact: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let phone: String
+    /// The number as people write it.
+    let shown: String
+    var email: String? = nil
+    /// "manual" (typed on the web or here) or "iphone" (from the Contacts picker).
+    let source: String
+
+    var firstName: String { name.split(separator: " ").first.map(String.init) ?? name }
+}
+
+/// Whether this account can have her make calls, the month's minutes, and the recent calls.
+nonisolated struct VoiceStatus: Codable, Equatable, Sendable {
+    let available: Bool
+    var reason: String? = nil
+    let minutesLeft: Int
+    let minutesPerMonth: Int
+    var calls: [OutboundCall] = []
+}
+
+/// What the server took from a batch of contacts, and what it turned down.
+nonisolated struct ContactsAdded: Codable, Sendable {
+    let contacts: [PhoneContact]
+    var problems: [String] = []
+}
+
+nonisolated struct PhoneContacts: Codable, Sendable {
+    let contacts: [PhoneContact]
 }
