@@ -299,8 +299,8 @@ describe("after the call", () => {
     const moved = await new DemoWorkspace((await collections(db).sessions.findOne({ _id: me._id }))!.workspace, TZ).getEvent(meeting.id)
     expect(moved.start).toBe("2026-10-02T16:00")
 
-    // A second call, declined this time.
-    const call2 = await startCall(db, me, { name: "Priya Sharma", phone: "+919876543210", purpose: "remind", message: "Running late.", meetingId: meeting.id, mayReschedule: true }, { workspace: workspaceOf(me), timeZone: TZ, now: ist("11:00"), place })
+    // A second call, declined this time (about the meeting where it is now: tomorrow).
+    const call2 = await startCall(db, me, { name: "Priya Sharma", phone: "+919876543210", purpose: "remind", message: "Running late.", meetingId: meeting.id, mayReschedule: true }, { workspace: workspaceOf((await collections(db).sessions.findOne({ _id: me._id }))!), timeZone: TZ, now: ist("11:00"), place })
     const done2 = await finishCall(db, call2, conversation({ conversation_id: "conv_2", analysis: { transcript_summary: "s", data_collection_results: { outcome: { value: "reschedule" }, proposed_time: { value: "2026-10-03 11:00" } } } }), ist("11:02"))
     const rejected = await rejectProposal(db, fresh, done2!.followUp!.proposalId!)
     expect(rejected.status).toBe("rejected")

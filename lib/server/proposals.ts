@@ -1,7 +1,7 @@
 import { asSchema, type Tool } from "ai"
 import type { Db } from "mongodb"
 import { describeProposal } from "@/lib/agent/proposals"
-import { createTools } from "@/lib/agent/tools"
+import { createTools, type CallContactInput } from "@/lib/agent/tools"
 import { createProposal, transitionProposal } from "@/lib/db/proposals"
 import { collections } from "@/lib/db/mongo"
 import type { ActionTool, ProposalDoc, ProposalSource, SessionDoc } from "@/lib/db/schema"
@@ -83,11 +83,21 @@ export async function propose(
   session: SessionDoc,
   p: { source: ProposalSource; sourceLabel: string; tool: ActionTool; input: unknown; warning?: string; notify?: boolean },
 ): Promise<ProposalDoc> {
-  const { workspace, mode, account } = agentContext(db, session)
-  const input = await validInput(workspace, p.tool, p.input)
+  const { workspace, mode, account, deps } = agentContext(db, session)
+  let input = await validInput(workspace, p.tool, p.input)
   const existing = "eventId" in input ? await workspace.getEvent(String(input.eventId)).catch(() => null) : null
   if ((p.tool === "update_event" || p.tool === "delete_event") && !existing) throw new ProposalError(`No event with id ${String(input.eventId)}`, 404)
-  const warning = [p.warning, await warningFor(workspace, session.timeZone, p.tool, input, existing)].filter(Boolean).join(". ") || undefined
+  // Reaching someone: what can't work goes back now (no address, the wrong meeting), not after the user approved it;
+  // and the card shows the number and address that will be used, even ones filled in from contacts.
+  let reachNote: string | undefined
+  if (p.tool === "call_contact" && deps.outbound?.check) {
+    const r = await deps.outbound.check(input as CallContactInput)
+    if (r.problem) throw new ProposalError(r.problem, 400)
+    input = { ...input, ...(r.phone && { phone: r.phone }), ...(r.email && { email: r.email }), ...(r.channels && { channels: r.channels }) }
+    reachNote = r.note
+  }
+  const meeting = p.tool === "call_contact" && typeof input.meetingId === "string" && /^[A-Za-z0-9_@.-]{3,200}$/.test(input.meetingId) ? await workspace.getEvent(input.meetingId).catch(() => null) : null
+  const warning = [p.warning, reachNote?.replace(/\.$/, ""), await warningFor(workspace, session.timeZone, p.tool, input, existing)].filter(Boolean).join(". ") || undefined
   const doc = await createProposal(db, {
     sessionId: session._id,
     mode,
@@ -96,7 +106,7 @@ export async function propose(
     sourceLabel: p.sourceLabel,
     tool: p.tool,
     input,
-    summary: describeProposal(p.tool, input, existing?.title, existing?.start),
+    summary: describeProposal(p.tool, input, (existing ?? meeting)?.title, (existing ?? meeting)?.start),
     warning,
   })
   if (p.notify !== false && pushConfigured()) {
@@ -133,6 +143,7 @@ export async function approveProposal(db: Db, session: SessionDoc, id: string, e
     const patch = Object.fromEntries(Object.entries(edits ?? {}).filter(([k]) => allowed.includes(k)))
     const input = await validInput(ctx.workspace, claimed.tool, { ...claimed.input, ...patch })
     const existing = claimed.tool === "update_event" ? await ctx.workspace.getEvent(String(input.eventId)).catch(() => null) : null
+    if (claimed.tool === "update_event" && !existing) throw new ProposalError("That event isn't in your calendar any more, so nothing was changed.", 404)
     const slot = slotFor(claimed.tool, input, existing)
     if (slot) {
       if (slot.moves && startsInPast(slot.start, nowLocal(session.timeZone))) throw new ProposalError(PASSED, 409)

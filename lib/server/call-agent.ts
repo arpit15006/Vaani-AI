@@ -227,15 +227,19 @@ export async function confirmOnCall(db: Db, session: SessionDoc, ids: string[], 
       results.push({ _id: id, status: "failed", error: err instanceof ProposalError ? err.message : "That didn't go through." } as unknown as ProposalDoc)
     }
   }
-  if (!approve) return { say: "Okay, I won't.", proposals: results.map(publicProposal) }
+  // Saying no to a change someone asked for: the user hears that they haven't been told.
+  const untold = results.map((p) => p.followUp).filter(Boolean).join(" ")
+  if (!approve) return { say: `Okay, I won't.${untold ? ` ${untold}` : ""}`, proposals: results.map(publicProposal) }
   const failedOnes = results.filter((p) => p.status === "failed")
   const done = results.filter((p) => p.status === "approved")
   const emailed = done.some((p) => p.tool === "send_email")
   let say: string
   const followUp = done.map((p) => p.followUp).filter(Boolean).join(" ")
   const calling = done.find((p) => p.tool === "call_contact")
-  const link = (calling?.result as { calling?: { via?: string; emailed?: boolean; whatsappUrl?: string | null } } | undefined)?.calling
-  const linkSay = link?.via === "link" ? `Done. ${[link.emailed && "I've emailed them a link to talk to me", link.whatsappUrl && "the WhatsApp message is on screen for you to send"].filter(Boolean).join(", and ")}. I'll let you know how it goes.` : null
+  const link = (calling?.result as { calling?: { via?: string; name?: string; emailed?: boolean; whatsappUrl?: string | null; note?: string } } | undefined)?.calling
+  const who = link?.name?.trim().split(/\s+/)[0] || "them"
+  const sent = link ? [link.emailed && `I've emailed ${who} a link to talk to me`, link.whatsappUrl && (link.emailed ? "the WhatsApp message is on screen for you to send" : `The WhatsApp message for ${who} is on screen: tap Send`)].filter(Boolean).join(", and ") : ""
+  const linkSay = link?.via === "link" ? `Done. ${sent}.${link.note ? ` ${link.note}` : ""} I'll let you know how it goes.` : null
   if (!failedOnes.length) say = calling ? (linkSay ?? "Done. I'm calling them now, and I'll ring you with how it went.") : emailed ? "Done. It's sending now, and you can still undo it in Vaani for a few seconds." : followUp ? `Done. ${followUp}` : "Done."
   else if (!done.length) say = `That didn't go through: ${(failedOnes[0].error ?? "something went wrong").replace(/\.$/, "")}.`
   else say = `I did ${done.length} of them, but one didn't go through: ${(failedOnes[0].error ?? "something went wrong").replace(/\.$/, "")}.`

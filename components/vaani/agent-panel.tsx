@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, type ReactNode } from "react"
-import { Brain, ChevronDown, Inbox, PhoneCall, PhoneOutgoing, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
+import { Brain, ChevronDown, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
 import { ConnectPanel } from "./connect-panel"
 import { MemoryPanel } from "./memory-panel"
 import { RoutinesPanel } from "./routines-panel"
@@ -114,7 +114,7 @@ export function AgentPanel({
       <CollapsibleSection id="morning-call" icon={PhoneCall} title="Morning call" hint="Vaani calls you with your briefing at the time you choose, on your iPhone or this browser.">
         <MorningCallPanel />
       </CollapsibleSection>
-      <CollapsibleSection id="calls" icon={PhoneOutgoing} title="People she talks to for you" hint="Ask in chat: 'remind Priya about tomorrow'. She sends a link by email or WhatsApp, and shows you the script first.">
+      <CollapsibleSection id="calls" icon={MessagesSquare} title="Conversations she has for you" hint="Ask in chat: 'reach out to Priya about tomorrow'. She sends a link by email or WhatsApp, and shows you what she'll say first.">
         <CallsPanel />
       </CollapsibleSection>
       <CollapsibleSection

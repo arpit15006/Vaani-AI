@@ -192,21 +192,26 @@ async function meetingWith(workspace: Workspace, name: string, email: string | u
 
 /**
  * A number and an email for someone, from the people Vaani knows: contacts saved for her (from the
- * iPhone or typed in), then Google contacts. Only a clear match counts: one person, a strong name match.
+ * iPhone or typed in), then Google contacts. Only a clear match counts: the best fit, with nobody
+ * else about as good. `unsure`: the people it couldn't choose between.
  */
-async function knownReach(db: Db, session: SessionDoc, workspace: Workspace, name: string, email: string | undefined, timeZone: string): Promise<{ phone?: string; email?: string }> {
+async function knownReach(db: Db, session: SessionDoc, workspace: Workspace, name: string, email: string | undefined, timeZone: string): Promise<{ phone?: string; email?: string; unsure?: string[] }> {
   const saved = await listContacts(db, session)
   const byEmail = email ? saved.find((c) => c.email === email) : undefined
   if (byEmail) return { phone: byEmail.phone, email: byEmail.email }
   const google = session.google ? await cachedContacts(db, memoryOwner(session).owner, () => workspace.listContacts()) : []
   const phones = matchPhones(name, saved, google, defaultCountryCode(timeZone)).filter((m) => m.score >= 0.9)
-  const people = new Set(phones.map((m) => m.name.toLowerCase()))
-  const out: { phone?: string; email?: string } = {}
-  if (phones.length && people.size === 1) out.phone = phones[0].phone
+  // "Priya Sharma" beats "Priya Verma" for "Priya Sharma"; for "Priya" they're a tie, and nobody is guessed.
+  const close = phones.filter((m) => m.score > phones[0].score - 0.06)
+  const out: { phone?: string; email?: string; unsure?: string[] } = {}
+  if (close.length && (new Set(close.map((m) => m.name.toLowerCase())).size === 1 || new Set(close.map((m) => m.phone)).size === 1)) out.phone = close[0].phone
+  else if (close.length) out.unsure = [...new Set(close.map((m) => m.name))].slice(0, 3)
   if (!email) {
     const matches = findPeople(buildDirectory({ contacts: google, ownerEmail: workspace.owner().email }), name).filter((m) => m.score >= 0.9)
-    if (matches.length && new Set(matches.map((m) => m.email)).size === 1) out.email = matches[0].email
-    else if (phones[0]?.email && people.size === 1) out.email = phones[0].email
+    const best = matches.filter((m) => m.score > matches[0].score - 0.06)
+    if (best.length && new Set(best.map((m) => m.email)).size === 1) out.email = best[0].email
+    else if (new Set(best.map((m) => m.name)).size > 1) out.unsure ??= [...new Set(best.map((m) => m.name))]
+    else if (out.phone && close[0]?.email) out.email = close[0].email
   }
   return out
 }
@@ -238,6 +243,106 @@ interface StartDeps {
   joinSip?: typeof placeSipCall
 }
 
+interface Reach {
+  name: string
+  phone: string | null
+  email?: string
+  /** A link's channels: what was asked for, where there's an address or a number for it. */
+  channels: TalkChannel[]
+  /** A channel asked for that can't be used, said plainly ("No WhatsApp: I don't have a number for Priya."). */
+  note?: string
+  saved: PhoneContactDoc | null
+}
+
+/**
+ * Who she'll reach and how: the number and address the model passed, checked, and whatever it left
+ * out (it sometimes drops the number on a retry) filled in from people she already knows, but only
+ * when one person clearly fits the name. Throws OutboundError with a sentence she can say.
+ */
+async function resolveReach(db: Db, session: SessionDoc, input: CallInput, p: { workspace: Workspace; timeZone: string; link: boolean }): Promise<Reach> {
+  const name = input.name.trim().replace(/\s+/g, " ").slice(0, 80)
+  if (!name) throw new OutboundError("I need a name and what to tell them.", 400)
+  const who = firstName(name)
+  let phone = input.phone?.trim() ? normalizePhone(input.phone, defaultCountryCode(p.timeZone)) : null
+  if (input.phone?.trim() && !phone) throw new OutboundError("That number doesn't look right. Tell me the number with its country code.", 400)
+  if (phone && samePhone(phone, "+10000000000")) throw new OutboundError("That isn't a real number.", 400)
+  const givenEmail = input.email?.trim().toLowerCase()
+  if (givenEmail && !EMAIL_RE.test(givenEmail)) throw new OutboundError("That email address doesn't look right.", 400)
+
+  const asked = input.channels?.length ? [...new Set(input.channels)] : (["email", "whatsapp"] as TalkChannel[])
+  let known: { phone?: string; email?: string; unsure?: string[] } = {}
+  if ((!phone && (!p.link || asked.includes("whatsapp"))) || (!givenEmail && p.link && asked.includes("email"))) {
+    known = await knownReach(db, session, p.workspace, name, givenEmail, p.timeZone).catch(() => ({}))
+  }
+  if (!phone && known.phone) phone = known.phone
+  const unsure = known.unsure?.length ? `I know more than one ${who} (${known.unsure.join(", ")}). Which one do you mean?` : null
+  if (!phone && !p.link) throw new OutboundError(unsure ?? "I don't have a usable number for them. Tell me the number with its country code.", 400)
+
+  const saved = phone ? await collections(db).phoneContacts.findOne({ sessionId: session._id, phone }) : givenEmail ? await collections(db).phoneContacts.findOne({ sessionId: session._id, email: givenEmail }) : null
+  const email = givenEmail || saved?.email || known.email || undefined
+  if (!p.link) return { name, phone, email, channels: [], saved }
+
+  // A talk link: by email when there's an address, on WhatsApp when there's a number, as asked.
+  const channels = asked.filter((c) => (c === "email" ? Boolean(email) : Boolean(phone)))
+  if (!channels.length) {
+    if (unsure) throw new OutboundError(unsure, 400)
+    if (!email && !phone) throw new OutboundError(`I don't have an email address or a phone number for ${who}. Tell me one of them.`, 400)
+    if (asked.includes("email") && !email) throw new OutboundError(`I don't have an email address for ${who}. Tell me the address${phone ? ", or I can use WhatsApp" : ""}.`, 400)
+    throw new OutboundError(`I don't have a number for ${who} for WhatsApp. Tell me the number${email ? ", or I can email them" : ""}.`, 400)
+  }
+  // Asked for both, only one is possible: it goes, and the user hears what didn't.
+  const skipped = input.channels?.length ? asked.filter((c) => !channels.includes(c)) : []
+  const note = skipped.includes("whatsapp")
+    ? known.unsure?.length
+      ? `No WhatsApp: I know more than one ${who}, so I didn't guess the number.`
+      : `No WhatsApp: I don't have a number for ${who}.`
+    : skipped.includes("email")
+      ? `No email: I don't have an address for ${who}.`
+      : undefined
+  return { name, phone, email, channels, ...(note && { note }), saved }
+}
+
+/**
+ * The meeting it's about, from the calendar as it is right now. A meeting id she couldn't have looked
+ * up ("<meetingId>") or one that's gone: the message still carries the details, so it goes without the
+ * calendar link rather than not at all. A reminder about one that's already over is refused (most likely
+ * the wrong meeting was picked); a reschedule or a message about it is the user's call.
+ */
+async function meetingFor(input: CallInput, workspace: Workspace, name: string, email: string | undefined, local: string): Promise<OutboundCallDoc["meeting"]> {
+  let meeting: OutboundCallDoc["meeting"]
+  if (input.meetingId && /^[A-Za-z0-9_@.-]{3,200}$/.test(input.meetingId)) {
+    const e = await workspace.getEvent(input.meetingId).catch(() => null)
+    if (e) meeting = { id: e.id, title: e.title.slice(0, 120), start: e.start, end: e.end }
+  }
+  if (meeting && input.purpose === "remind" && meeting.end <= local) {
+    throw new OutboundError(`The ${meeting.title} was ${spokenWhen(meeting.start, local.slice(0, 10))}, so it's already over. Which meeting should I remind ${firstName(name)} about?`, 400)
+  }
+  // About a meeting but none came with it: the one coming up with this person, if there's exactly one.
+  if (!meeting && (input.purpose === "remind" || input.purpose === "reschedule")) meeting = await meetingWith(workspace, name, email, local)
+  return meeting
+}
+
+/**
+ * The same checks as placing it, without placing it: for the approval card, so a missing address or a
+ * wrong meeting goes back to the model before the user approves anything. The card then shows the number
+ * and address that will be used, and what won't go.
+ */
+export async function checkReach(db: Db, session: SessionDoc, input: CallInput, deps: { workspace: Workspace; timeZone: string; now?: Date }): Promise<{ problem?: string; phone?: string; email?: string; channels?: TalkChannel[]; note?: string }> {
+  try {
+    const reason = await unavailableReason(db, session)
+    if (reason) return { problem: reason }
+    const link = lineOf(await voiceSetup(db))?.kind === "link"
+    const r = await resolveReach(db, session, input, { workspace: deps.workspace, timeZone: deps.timeZone, link })
+    if (!input.message.trim()) return { problem: "I need a name and what to tell them." }
+    await meetingFor(input, deps.workspace, r.name, r.email, nowLocal(deps.timeZone, deps.now ?? new Date()))
+    if (!link) return { ...(r.phone && { phone: r.phone }) }
+    return { ...(r.phone && r.channels.includes("whatsapp") && { phone: r.phone }), ...(r.email && r.channels.includes("email") && { email: r.email }), channels: r.channels, ...(r.note && { note: r.note }) }
+  } catch (err) {
+    if (err instanceof OutboundError) return { problem: err.message }
+    throw err
+  }
+}
+
 /** Vets the request, writes the call, and asks the provider to dial. Throws OutboundError with a sentence she can say. */
 export async function startCall(db: Db, session: SessionDoc, input: CallInput, deps: StartDeps): Promise<OutboundCallDoc> {
   const reason = await unavailableReason(db, session)
@@ -247,59 +352,33 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
   const local = nowLocal(deps.timeZone, now)
   const today = local.slice(0, 10)
   const line = lineOf(setup)!
-  const name = input.name.trim().replace(/\s+/g, " ").slice(0, 80)
-  let phone = input.phone?.trim() ? normalizePhone(input.phone, defaultCountryCode(deps.timeZone)) : null
-  if (input.phone?.trim() && !phone) throw new OutboundError("That number doesn't look right. Tell me the number with its country code.", 400)
   const message = input.message.trim().replace(/\s+/g, " ").slice(0, 600)
-  if (!name || !message) throw new OutboundError("I need a name and what to tell them.", 400)
+  if (!input.name.trim() || !message) throw new OutboundError("I need a name and what to tell them.", 400)
   // The connected account's own name: the sandbox's owner is someone else.
   const owner = { ...deps.workspace.owner(), name: session.google?.name?.trim() || deps.workspace.owner().name }
-  if (phone && samePhone(phone, "+10000000000")) throw new OutboundError("That isn't a real number.", 400)
-  const givenEmail = input.email?.trim().toLowerCase()
-  if (givenEmail && !EMAIL_RE.test(givenEmail)) throw new OutboundError("That email address doesn't look right.", 400)
-
-  // Whatever the model left out (it sometimes drops the number on a retry), filled in from people
-  // she already knows, but only when one person clearly fits the name.
-  const wanted = input.channels?.length ? input.channels : (["email", "whatsapp"] as TalkChannel[])
-  let known: { phone?: string; email?: string } = {}
-  if ((!phone && (line.kind !== "link" || wanted.includes("whatsapp"))) || (!givenEmail && line.kind === "link" && wanted.includes("email"))) {
-    known = await knownReach(db, session, deps.workspace, name, givenEmail, deps.timeZone).catch(() => ({}))
-  }
-  if (!phone && known.phone) phone = known.phone
-  if (!phone && line.kind !== "link") throw new OutboundError("I don't have a usable number for them. Tell me the number with its country code.", 400)
+  const { name, phone, email, channels, note, saved } = await resolveReach(db, session, input, { workspace: deps.workspace, timeZone: deps.timeZone, link: line.kind === "link" })
+  // The meeting, and times she may offer, from the calendar as it is right now.
+  const meeting = await meetingFor(input, deps.workspace, name, email, local)
 
   const col = collections(db).outboundCalls
   const dayStart = new Date(now.getTime() - DAY_MS)
-  const saved = phone ? await collections(db).phoneContacts.findOne({ sessionId: session._id, phone }) : givenEmail ? await collections(db).phoneContacts.findOne({ sessionId: session._id, email: givenEmail }) : null
-  const email = givenEmail || saved?.email || known.email || undefined
-  // A talk link: by email when there's an address, on WhatsApp when there's a number, as asked.
-  let channels: TalkChannel[] = []
-  if (line.kind === "link") {
-    const asked = input.channels?.length ? [...new Set(input.channels)] : (["email", "whatsapp"] as TalkChannel[])
-    channels = asked.filter((c) => (c === "email" ? Boolean(email) : Boolean(phone)))
-    if (!channels.length) {
-      throw new OutboundError(asked.includes("email") && !email ? `I don't have an email address for ${firstName(name)}. Tell me the address, or I can use WhatsApp.` : `I don't have a number for ${firstName(name)} for WhatsApp. Tell me the number, or I can email them.`, 400)
-    }
-  }
+  // The same person by number or by address (a link may have gone by email only, another by WhatsApp only),
+  // including the address that came with this number earlier today, and the other way round.
+  const today24h = { sessionId: session._id, createdAt: { $gte: dayStart }, status: { $ne: "failed" as const } }
+  const byReach = (phones: (string | null | undefined)[], emails: (string | undefined)[]) => [
+    ...[...new Set(phones.filter(Boolean))].map((p) => ({ "contact.phone": p })),
+    ...[...new Set(emails.filter(Boolean))].map((e) => ({ "contact.email": e })),
+  ]
+  const seen = await col.find({ ...today24h, $or: byReach([phone], [email]) }, { projection: { contact: 1 } }).toArray()
   const [monthSecs, todayCount, contactToday] = await Promise.all([
     monthSeconds(db, now),
-    col.countDocuments({ sessionId: session._id, createdAt: { $gte: dayStart }, status: { $ne: "failed" } }),
-    col.countDocuments({ sessionId: session._id, ...(phone ? { "contact.phone": phone } : { "contact.email": email }), createdAt: { $gte: dayStart }, status: { $ne: "failed" } }),
+    col.countDocuments(today24h),
+    col.countDocuments({ ...today24h, $or: byReach([phone, ...seen.map((c) => c.contact.phone)], [email, ...seen.map((c) => c.contact.email)]) }),
   ])
-  const problem = startProblem({ localNow: local, monthSecs, todayCount, contactToday, reserveSecs: input.short ? CONFIRM_CALL_SECS : MAX_CALL_SECS, anyHour: line.kind === "link" })
+  const problem = startProblem({ localNow: local, monthSecs, todayCount, contactToday, reserveSecs: input.short ? CONFIRM_CALL_SECS : MAX_CALL_SECS, link: line.kind === "link" })
   if (problem) throw new OutboundError(problem, 429)
   if (!(await hitLimit(db, "outbound-start", session._id, 12, DAY_MS, now.getTime())).ok) throw new OutboundError("That's a lot of calls today. More tomorrow.", 429)
 
-  // The meeting, and times she may offer, from the calendar as it is right now.
-  let meeting: OutboundCallDoc["meeting"]
-  // A meeting id she couldn't have looked up ("<meetingId>") or one that's gone: the message still
-  // carries the details, so it goes without the calendar link rather than not at all.
-  if (input.meetingId && /^[A-Za-z0-9_@.-]{3,200}$/.test(input.meetingId)) {
-    const e = await deps.workspace.getEvent(input.meetingId).catch(() => null)
-    if (e) meeting = { id: e.id, title: e.title.slice(0, 120), start: e.start, end: e.end }
-  }
-  // About a meeting but none came with it: the one coming up with this person, if there's exactly one.
-  if (!meeting && (input.purpose === "remind" || input.purpose === "reschedule")) meeting = await meetingWith(deps.workspace, name, givenEmail, local)
   const mayReschedule = Boolean(input.mayReschedule) || input.purpose === "reschedule"
   let options: { start: string; end: string }[] = []
   if (mayReschedule) {
@@ -347,7 +426,7 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
   })
   // What the agent reads at the start of the call, kept so the SIP path can hand it over when ElevenLabs asks.
   await col.updateOne({ _id: doc._id }, { $set: { initiation: { variables, override } } })
-  if (line.kind === "link") return sendTalkLink(db, { ...doc, initiation: { variables, override } }, { userName: owner.name, today, baseUrl: setup.baseUrl, now, channels, workspace: deps.workspace })
+  if (line.kind === "link") return sendTalkLink(db, { ...doc, initiation: { variables, override } }, { userName: owner.name, today, baseUrl: setup.baseUrl, now, channels, note, workspace: deps.workspace })
   try {
     let set: Partial<OutboundCallDoc>
     if (line.kind === "eleven") {
@@ -381,7 +460,7 @@ function aboutLine(call: Pick<OutboundCallDoc, "meeting" | "purpose">, today: st
   return call.purpose === "ask" ? "a quick question" : call.purpose === "reschedule" ? "moving a meeting" : "a quick message"
 }
 
-async function sendTalkLink(db: Db, doc: OutboundCallDoc, p: { userName: string; today: string; baseUrl: string; now: Date; channels: TalkChannel[]; workspace: Workspace }): Promise<OutboundCallDoc> {
+async function sendTalkLink(db: Db, doc: OutboundCallDoc, p: { userName: string; today: string; baseUrl: string; now: Date; channels: TalkChannel[]; note?: string; workspace: Workspace }): Promise<OutboundCallDoc> {
   const col = collections(db).outboundCalls
   const token = talkToken()
   const url = `${p.baseUrl}/talk/${token}`
@@ -405,8 +484,10 @@ async function sendTalkLink(db: Db, doc: OutboundCallDoc, p: { userName: string;
     await col.updateOne({ _id: doc._id }, { $set: { provider: "link", status: "failed", error: (emailError ?? "Nothing to send it with.").slice(0, 300), updatedAt: new Date() } })
     throw new OutboundError(`The email to ${firstName(doc.contact.name)} couldn't be sent right now.`, 502)
   }
-  const talk = { token, url, sentAt: p.now, expiresAt, channels: p.channels, ...(emailedAt && { emailedAt }), ...(whatsappUrl && { whatsappUrl }) }
-  await col.updateOne({ _id: doc._id }, { $set: { provider: "link", talk, status: "calling", startedAt: p.now, updatedAt: p.now, ...(emailError && { error: `Email failed: ${emailError}`.slice(0, 300) }) } })
+  // The email failed but WhatsApp is ready: the link still goes, and the user hears the email didn't.
+  const note = [p.note, emailError && `The email to ${firstName(doc.contact.name)} didn't go through, so it's WhatsApp only.`].filter(Boolean).join(" ") || undefined
+  const talk = { token, url, sentAt: p.now, expiresAt, channels: p.channels, ...(emailedAt && { emailedAt }), ...(whatsappUrl && { whatsappUrl }), ...(note && { note }) }
+  await col.updateOne({ _id: doc._id }, { $set: { provider: "link", talk, status: "calling", startedAt: p.now, updatedAt: p.now } })
   return { ...doc, provider: "link", talk, status: "calling", startedAt: p.now }
 }
 
@@ -418,7 +499,8 @@ export async function talkFor(db: Db, token: string, now = new Date()) {
   const session = await collections(db).sessions.findOne({ _id: call.sessionId }, { projection: { "google.name": 1 } })
   const userName = firstName(session?.google?.name?.trim() || "Your contact")
   const today = nowLocal(call.timeZone, now).slice(0, 10)
-  const state = call.status === "calling" || call.status === "queued" ? (call.talk.expiresAt < now ? "expired" : "open") : "done"
+  // Settled without a conversation (never opened in time, or nobody spoke): to them, the link simply expired.
+  const state = call.status === "calling" || call.status === "queued" ? (call.talk.expiresAt < now ? "expired" : "open") : call.status === "no_answer" || call.status === "failed" ? "expired" : "done"
   return { state: state as "open" | "expired" | "done", userName, contactName: firstName(call.contact.name), about: aboutLine(call, today), expiresAt: call.talk.expiresAt.toISOString() }
 }
 
@@ -437,8 +519,8 @@ export async function startTalk(db: Db, token: string, deps: { signed?: typeof s
   const col = collections(db).outboundCalls
   const call = await col.findOne({ "talk.token": token })
   if (!call?.talk) throw new TalkError("This link isn't valid.", 404)
+  if (call.status === "no_answer" || call.status === "failed" || call.talk.expiresAt < now) throw new TalkError("This link has expired.", 410)
   if (call.status !== "calling" && call.status !== "queued") throw new TalkError("This conversation is already over. Thank you!", 410)
-  if (call.talk.expiresAt < now) throw new TalkError("This link has expired.", 410)
   if ((call.talk.starts ?? 0) >= TALK_STARTS) throw new TalkError("This link has been used too many times.", 429)
   // A conversation already on it: still going (another tab), or over (then the sweep settles it).
   if (call.conversationId) {
@@ -450,19 +532,55 @@ export async function startTalk(db: Db, token: string, deps: { signed?: typeof s
   const setup = await voiceSetup(db)
   if (!setup?.agentId) throw new TalkError("Vaani isn't available right now.", 503)
   const { signed_url } = await (deps.signed ?? signedUrl)(setup.agentId)
-  await col.updateOne({ _id: call._id }, { $inc: { "talk.starts": 1 }, $set: { "talk.openedAt": call.talk.openedAt ?? now, updatedAt: now } })
+  // A link is opened hours after it was sent: the meeting as the calendar has it now, and "today" as it is now.
+  const meeting = await currentMeeting(db, call)
+  await col.updateOne({ _id: call._id }, { $inc: { "talk.starts": 1 }, $set: { "talk.openedAt": call.talk.openedAt ?? now, updatedAt: now, ...(meeting && { meeting }) } })
   const override = call.initiation?.override as { tts?: { voice_id?: string } } | undefined
+  const dynamicVariables: Record<string, string> = call.initiation?.variables ? { ...call.initiation.variables, ...timeVariables({ ...call, ...(meeting && { meeting }) }, nowLocal(call.timeZone, now)) } : { call_id: call._id }
   return {
     signedUrl: signed_url,
-    dynamicVariables: call.initiation?.variables ?? { call_id: call._id },
+    dynamicVariables,
     ...(override?.tts?.voice_id && { overrides: { tts: { voiceId: override.tts.voice_id } } }),
   }
+}
+
+/** The meeting as the calendar has it now, when it moved since the link went out; null when unchanged or unknown. */
+async function currentMeeting(db: Db, call: OutboundCallDoc): Promise<OutboundCallDoc["meeting"] | null> {
+  if (!call.meeting) return null
+  const session = await collections(db).sessions.findOne({ _id: call.sessionId })
+  if (!session) return null
+  const e = await buildWorkspace(session, call.timeZone).getEvent(call.meeting.id).catch(() => null)
+  if (!e || (e.start === call.meeting.start && e.end === call.meeting.end && e.title.slice(0, 120) === call.meeting.title)) return null
+  return { id: e.id, title: e.title.slice(0, 120), start: e.start, end: e.end }
+}
+
+/** The agent's variables that depend on the clock, said relative to now ("tomorrow" sent last night is "today"). */
+function timeVariables(call: OutboundCallDoc, local: string): Record<string, string> {
+  const today = local.slice(0, 10)
+  const v = variablesFor({
+    callId: call._id,
+    userName: "",
+    contactName: "",
+    purpose: purposeLine(call.purpose, call.meeting, today),
+    message: call.message,
+    ...(call.meeting && { meeting: { title: call.meeting.title, when: `${spokenWhen(call.meeting.start, today)}${call.meeting.end <= local ? " (already over)" : ""}` } }),
+    mayReschedule: call.mayReschedule,
+    // Times she may offer that have since passed are offered no more.
+    options: call.options.filter((o) => o.start > local).map((o) => spokenWhen(o.start, today)),
+    today: `${today} (${local.slice(11, 16)})`,
+    timeZone: call.timeZone,
+  })
+  return { purpose: v.purpose, meeting: v.meeting, options: v.options, today: v.today }
 }
 
 /** The browser is connected: the conversation id, so the sweep and the webhook can settle the call. */
 export async function talkStarted(db: Db, token: string, conversationId: unknown, now = new Date()): Promise<boolean> {
   if (!isTalkToken(token) || typeof conversationId !== "string" || !/^conv_[A-Za-z0-9]{8,64}$/.test(conversationId)) return false
-  const r = await collections(db).outboundCalls.updateOne({ "talk.token": token, status: { $in: ["calling", "queued"] } }, { $set: { conversationId, agentJoinedAt: now, updatedAt: now } })
+  // Never over another live conversation (two tabs racing): the first one to connect is the one followed.
+  const r = await collections(db).outboundCalls.updateOne(
+    { "talk.token": token, status: { $in: ["calling", "queued"] }, $or: [{ conversationId: { $exists: false } }, { conversationId }] },
+    { $set: { conversationId, agentJoinedAt: now, updatedAt: now } },
+  )
   return r.matchedCount === 1
 }
 
@@ -565,31 +683,38 @@ export async function finishCall(db: Db, call: OutboundCallDoc, conv: Conversati
       o.proposedEnd = proposedEnd
     }
   }
-  if (o.kind === "reschedule" && o.proposedStart && claimed.meeting) {
+  const localNow = nowLocal(claimed.timeZone, now)
+  // A time that's already behind us (the agent let it through, or the analysis guessed a year) can't be approved: it's reported, not proposed.
+  let changeReady: boolean | undefined
+  if (o.kind === "reschedule" && o.proposedStart && o.proposedStart > localNow && claimed.meeting) {
+    changeReady = false
     try {
       const p = await propose(db, session, {
         source: "call",
-        sourceLabel: `Call with ${firstName(claimed.contact.name)}`,
+        sourceLabel: claimed.provider === "link" ? `Conversation with ${firstName(claimed.contact.name)}` : `Call with ${firstName(claimed.contact.name)}`,
         tool: "update_event",
         input: { eventId: claimed.meeting.id, newDate: o.proposedStart.slice(0, 10), newStartTime: o.proposedStart.slice(11, 16) },
         notify: false,
       })
       proposalId = p._id
-      if (p.warning && o.free !== false) await col.updateOne({ _id: claimed._id }, { $set: { "outcome.free": !/clash/i.test(p.warning) && !/passed/i.test(p.warning) } })
+      changeReady = true
+      // The calendar as it is now, checked in code, wins over what check_time said during the call.
+      if (!/Couldn't check/.test(p.warning ?? "")) await col.updateOne({ _id: claimed._id }, { $set: { "outcome.free": !/Clashes with/.test(p.warning ?? "") } })
     } catch (err) {
       console.error("[vaani] reschedule proposal failed:", err instanceof Error ? err.message : err)
     }
   }
   const fresh = (await col.findOne({ _id: claimed._id })) ?? claimed
-  const lines = callbackFor(fresh, today)
+  const lines = callbackFor(fresh, today, { localNow, changeReady })
   const callbackId = await callbackBriefing(db, session, fresh, { ...lines, proposalIds: proposalId ? [proposalId] : [] }, now)
   await col.updateOne({ _id: claimed._id }, { $set: { followUp: { ...(proposalId && { proposalId }), callbackId, status: proposalId ? "waiting" : "none" }, updatedAt: now } })
 
   // Ring the phone only when there's something to decide; otherwise a notification is enough.
   const apns = apnsConfig()
   if (apns && lines.question) await ringPhones(db, session._id, { id: callbackId }, createVoipSender(apns)).catch(() => 0)
+  const who = firstName(claimed.contact.name)
   await notify(db, session, {
-    title: lines.question ? `${firstName(claimed.contact.name)} suggested another time` : `Called ${firstName(claimed.contact.name)}`,
+    title: lines.question ? `${who} suggested another time` : claimed.provider === "link" ? (claimed.status === "no_answer" ? `${who} didn't open the link` : `Talked to ${who}`) : `Called ${who}`,
     body: lines.say.slice(0, 180),
     url: proposalId ? "/chat?review=1" : "/chat",
   })
@@ -647,25 +772,28 @@ export async function afterProposalDecided(db: Db, session: SessionDoc, proposal
   const userName = session.google?.name?.trim() || ws.owner().name
   const today = nowLocal(call.timeZone, now).slice(0, 10)
   const who = firstName(call.contact.name)
+  const link = call.provider === "link"
+  let emailFailed = false
   if (call.contact.email) {
     try {
       await ws.sendEmail({
         to: call.contact.email,
         subject: `${call.meeting.title}: moved to ${spokenWhen(start, today)}`,
-        body: `Hi ${who},\n\nAs discussed on the phone, ${firstName(userName)} is fine with ${spokenWhen(start, today)}, so the ${call.meeting.title} is moved to then. It's in the calendar.\n\nThanks,\nVaani, ${firstName(userName)}'s assistant`,
+        body: `Hi ${who},\n\nAs ${link ? "we discussed" : "discussed on the phone"}, ${firstName(userName)} is fine with ${spokenWhen(start, today)}, so the ${call.meeting.title} is moved to then. It's in the calendar.\n\nThanks,\nVaani, ${firstName(userName)}'s assistant`,
       })
       await col.updateOne({ _id: call._id }, { $set: { "followUp.status": "told", "followUp.toldBy": "email", updatedAt: now } })
       return `I've emailed ${who} to confirm.`
     } catch (err) {
+      emailFailed = true
       console.error("[vaani] confirmation email failed:", err instanceof Error ? err.message : err)
     }
   }
-  // Reached by a talk link with no email: the confirmation is a WhatsApp message, ready for the user to send.
-  if (call.provider === "link") {
-    if (!call.contact.phone) return `I couldn't let ${who} know: I have no email or number for them. You might want to tell them yourself.`
+  // Reached by a talk link with no email (or the email failed): the confirmation is a WhatsApp message, ready for the user to send.
+  if (link) {
+    if (!call.contact.phone) return emailFailed ? `The meeting is moved, but my email to ${who} didn't go through, so they don't know yet. You might want to tell them yourself.` : `The meeting is moved, but I couldn't let ${who} know: I have no email or number for them. You might want to tell them yourself.`
     const whatsappUrl = waLink(call.contact.phone, confirmationMessage({ userName, contactName: call.contact.name, text: `Hi ${who}, ${firstName(userName)} is fine with ${spokenWhen(start, today)}, so the ${call.meeting.title} is moved to then. It's in the calendar. Thanks!` }))
     await col.updateOne({ _id: call._id }, { $set: { "followUp.status": "told", "followUp.toldBy": "whatsapp", "followUp.whatsappUrl": whatsappUrl, updatedAt: now } })
-    return `A WhatsApp message for ${who} is ready on screen: tap Send to let them know.`
+    return `${emailFailed ? `My email to ${who} didn't go through, so a` : "A"} WhatsApp message for ${who} is ready on screen: tap Send to let them know.`
   }
   try {
     const confirm = await startCall(
@@ -905,7 +1033,9 @@ export function publicCall(c: OutboundCallDoc) {
     channels: c.talk?.channels ?? [],
     emailed: Boolean(c.talk?.emailedAt),
     /** Opens WhatsApp with the message filled in, for the user to send (until the link is used or expires). */
-    whatsappUrl: c.talk?.whatsappUrl && (c.status === "calling" || c.status === "queued") ? c.talk.whatsappUrl : null,
+    whatsappUrl: c.talk?.whatsappUrl && (c.status === "calling" || c.status === "queued") && c.talk.expiresAt.getTime() > Date.now() ? c.talk.whatsappUrl : null,
+    /** A channel asked for that didn't go ("No WhatsApp: I don't have a number for Priya."). */
+    note: c.talk?.note ?? null,
   }
 }
 

@@ -56,7 +56,7 @@ describe("the script", () => {
     const s = scriptFor(draft, "2026-10-01")
     expect(s.opening).toBe("Hi Priya, this is Vaani, Arpit's assistant. Is this a good moment?")
     expect(s.says).toBe("Arpit is running fifteen minutes late.")
-    expect(s.ifAsked).toContain("ring you to ask")
+    expect(s.ifAsked).toContain("then ask you")
     expect(s.ifAsked).toContain("tomorrow at 10 am")
     expect(s.ifAsked).toContain("never agrees")
   })

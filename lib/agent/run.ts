@@ -17,7 +17,7 @@ import { currentTask } from "./task"
 import { leakGuard } from "./leak-guard"
 import { selectTools } from "./router"
 import { contextNote, INSTRUCTIONS, VOICE_NOTE } from "./instructions"
-import { APPROVAL_REQUIRED, createTools, validateChange, type ToolDeps } from "./tools"
+import { APPROVAL_REQUIRED, createTools, validateChange, type CallContactInput, type ToolDeps } from "./tools"
 import type { VaaniMetadata, VaaniTrace, VaaniUIMessage } from "./types"
 import { WorkspaceError, type CalendarEvent, type DemoState, type Workspace } from "@/lib/workspace/types"
 import { findConflicts, startsInPast } from "@/lib/scheduling"
@@ -455,6 +455,16 @@ export async function runVaani(opts: {
             const start = `${input.newDate ?? existing.start.slice(0, 10)}T${input.newStartTime ?? existing.start.slice(11)}`
             const duration = input.newDurationMinutes ?? minutesBetween(existing.start, existing.end)
             return approvalFor(await calendarCheck(workspace, localNow(), start, duration, { exclude: [existing.id], checkPast: Boolean(input.newDate || input.newStartTime) }), which)
+          },
+          // Reaching someone: what can't work (no address, a meeting that's over) goes back to the model now, and
+          // the card says which number or address will be used when it wasn't in the request, and what won't go.
+          call_contact: async (input: CallContactInput) => {
+            const r = await opts.toolDeps?.outbound?.check?.(input).catch(() => null)
+            if (!r) return "user-approval" as const
+            if (r.problem) return { type: "denied" as const, reason: `${r.problem} Ask the user, then call call_contact again.` }
+            const filled = [r.email && r.email !== input.email?.trim().toLowerCase() && `email ${r.email}`, r.phone && !input.phone && `WhatsApp ${r.phone}`].filter(Boolean)
+            const reasons = [filled.length && `From your contacts: ${filled.join(", ")}`, r.note?.replace(/\.$/, "")].filter(Boolean)
+            return reasons.length ? { type: "user-approval" as const, reason: reasons.join(". ") } : ("user-approval" as const)
           },
           delete_event: async (input: { eventId: string }) => {
             const existing = await workspace.getEvent(input.eventId).catch(() => null)

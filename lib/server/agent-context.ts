@@ -17,7 +17,7 @@ import { getWeather } from "@/lib/weather"
 import { DemoWorkspace } from "@/lib/workspace/demo"
 import type { Contact } from "@/lib/workspace/types"
 import { defaultCountryCode } from "@/lib/voice/phone"
-import { listContacts as listPhoneContacts, matchPhones, publicCall, startCall } from "./outbound"
+import { checkReach, listContacts as listPhoneContacts, matchPhones, publicCall, startCall } from "./outbound"
 import { modeOf } from "./session-payload"
 import { buildWorkspace } from "./workspace"
 
@@ -82,8 +82,9 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
       outbound: {
         start: async (input) => {
           const call = publicCall(await startCall(db, session, input, { workspace, timeZone }))
-          return { id: call.id, status: call.status, via: call.via as "phone" | "link", emailed: call.emailed, whatsappUrl: call.whatsappUrl, script: call.script }
+          return { id: call.id, status: call.status, via: call.via as "phone" | "link", emailed: call.emailed, whatsappUrl: call.whatsappUrl, note: call.note, script: call.script }
         },
+        check: (input) => checkReach(db, session, input, { workspace, timeZone }),
       },
     }),
     memory: {

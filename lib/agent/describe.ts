@@ -35,7 +35,9 @@ export function describeProposal(tool: ActionTool, input: Record<string, unknown
     {
       const by = Array.isArray(input.channels) && input.channels.length ? (input.channels as string[]).map((c) => (c === "email" ? "email" : "WhatsApp")).join(" and ") : null
       const reach = [s(input.email), s(input.phone)].filter(Boolean).join(", ")
-      return `Talk to ${s(input.name)}${reach ? ` (${reach})` : ""} for you${by ? `, link by ${by},` : ""} and say: "${s(input.message).slice(0, 160)}${s(input.message).length > 160 ? "…" : ""}"`
+      // The meeting it's about, by name: a wrong one picked by the model is the user's to catch here.
+      const about = eventTitle ? ` about "${eventTitle}"${when}` : ""
+      return `Reach out to ${s(input.name)}${reach ? ` (${reach})` : ""}${about} ${by ? `by ${by} ` : ""}and say: "${s(input.message).slice(0, 160)}${s(input.message).length > 160 ? "…" : ""}"`
     }
   }
 }

@@ -12,6 +12,8 @@ import { APPROVAL_REQUIRED, unescapeNewlines } from "./describe"
 import { recipientProblem, splitRecipients } from "@/lib/email/recipients"
 import { buildDirectory, findPeople, type PersonMatch } from "@/lib/people/directory"
 
+export type CallContactInput = { name: string; phone?: string; email?: string; channels?: ("email" | "whatsapp")[]; purpose: "remind" | "message" | "reschedule" | "ask"; message: string; meetingId?: string; mayReschedule?: boolean }
+
 export interface ToolDeps {
   /** Injected so the route can apply the Tavily budget and tests can fake it. */
   search?: (query: string, opts: SearchOptions) => Promise<SearchResponse>
@@ -32,14 +34,21 @@ export interface ToolDeps {
   }
   /** Phone calls Vaani makes for the user (connected accounts with a phone line only). */
   outbound?: {
-    start: (input: { name: string; phone?: string; email?: string; channels?: ("email" | "whatsapp")[]; purpose: "remind" | "message" | "reschedule" | "ask"; message: string; meetingId?: string; mayReschedule?: boolean }) => Promise<{
+    start: (input: CallContactInput) => Promise<{
       id: string
       status: string
       via: "phone" | "link"
       emailed: boolean
       whatsappUrl: string | null
+      /** A channel asked for that didn't go, in a sentence. */
+      note?: string | null
       script: { opening: string; says: string; ifAsked: string }
     }>
+    /**
+     * Before the approval card: what can't work (a sentence for the model to relay), else the number,
+     * address and channels that will be used, and what won't go.
+     */
+    check?: (input: CallContactInput) => Promise<{ problem?: string; phone?: string; email?: string; channels?: ("email" | "whatsapp")[]; note?: string }>
   }
   /** User's timezone, for "now" in slot search. */
   timeZone?: string
@@ -341,17 +350,17 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
 
     call_contact: tool({
       description:
-        "Talk to someone for the user by voice: Vaani sends them a link (by email and/or WhatsApp) and they talk to her in the browser. To remind them about a meeting, pass on a message, ask to move a meeting, or ask a question. She reports back and never agrees to anything without the user (user approves the script first). Get the address and number from find_contact.",
+        "Reach out to someone for the user: Vaani sends them a link (by email and/or WhatsApp) and they talk to her in the browser. To remind them about a meeting, pass on a message, ask to move a meeting, or ask a question. She reports back and never agrees to anything without the user (user approves the script first). Get the address and number from find_contact.",
       inputSchema: callContactInput,
       execute: async (input) => {
         if (!deps.outbound) return { unavailable: "Phone calls need a connected Google account with a phone line set up. Offer to email instead." }
         const call = await deps.outbound.start(input)
-        const sent = [call.emailed && "emailed them the link", call.whatsappUrl && "the WhatsApp message is ready on screen for the user to tap Send"].filter(Boolean).join(", and ")
+        const sent = [call.emailed && "you emailed them the link", call.whatsappUrl && "the WhatsApp message is ready on screen for the user to tap Send"].filter(Boolean).join(", and ")
         return {
-          calling: { id: call.id, status: call.status, name: input.name, via: call.via, emailed: call.emailed, whatsappUrl: call.whatsappUrl },
+          calling: { id: call.id, status: call.status, name: input.name, via: call.via, emailed: call.emailed, whatsappUrl: call.whatsappUrl, ...(call.note && { note: call.note }) },
           next:
             call.via === "link"
-              ? `Say ${sent}; once they've talked to you, you'll let the user know how it went.`
+              ? `Say ${sent}${call.note ? `, and tell the user: "${call.note}"` : ""}; once they've talked to you, you'll let the user know how it went.`
               : "Say you're calling them now and will report back when it's done; the user gets a call from you with the outcome.",
         }
       },

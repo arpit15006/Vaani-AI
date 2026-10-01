@@ -50,7 +50,7 @@ struct PeopleView: View {
         ContentUnavailableView {
             Label("No one yet", systemImage: "person.2")
         } description: {
-            Text("On a paired iPhone, Vaani reaches people for you here: she calls them, or sends a link they open to talk to her. Add the people she may reach, then ask her: “remind Priya about tomorrow”.")
+            Text("On a paired iPhone, Vaani reaches out to people for you: she sends them a link by email or WhatsApp, and they talk to her in their browser. Add the people she may reach, then ask her: “reach out to Priya about tomorrow”.")
         }
     }
 
@@ -95,7 +95,7 @@ struct PeopleView: View {
                 Text("Conversations")
             } footer: {
                 if let voice = app.voice, voice.available {
-                    Text("\(voice.minutesLeft) of \(voice.minutesPerMonth) call minutes left this month. A call is cut off after three minutes, and she only phones people between 8 am and 9 pm their time. What was said is kept for a month.")
+                    Text("\(voice.minutesLeft) of \(voice.minutesPerMonth) conversation minutes left this month. Each conversation ends after three minutes at most. What was said is kept for a month.")
                         .font(Theme.sans(12))
                         .monospacedDigit()
                 }

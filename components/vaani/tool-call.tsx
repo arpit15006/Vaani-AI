@@ -21,8 +21,7 @@ import {
   Repeat,
   Send,
   ShieldCheck,
-  X,
-} from "lucide-react"
+  X, MessagesSquare } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { TOOL_LABELS } from "@/lib/agent/tool-labels"
@@ -46,7 +45,7 @@ const TOOL_ICONS: Record<string, typeof Mail> = {
   create_routine: Repeat,
   list_routines: Repeat,
   delete_routine: Repeat,
-  call_contact: Phone,
+  call_contact: MessagesSquare,
 }
 
 function formatWhen(local?: string) {

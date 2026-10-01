@@ -77,23 +77,23 @@ export function scriptFor(d: Draft, today?: string): { opening: string; says: st
   const says = d.message.trim().replace(/\s+/g, " ")
   const offers = d.options.length ? ` She can offer ${d.options.map((o) => spokenWhen(o.start, today)).join(", ")}.` : ""
   const ifAsked = d.mayReschedule
-    ? `If ${contact} asks to move it, she'll take their time, check your calendar, say she'll confirm with you, and ring you to ask.${offers} She never agrees to anything for you.`
+    ? `If ${contact} asks to move it, she'll take their time, check your calendar, say she'll confirm with you, and then ask you.${offers} She never agrees to anything for you.`
     : `If ${contact} asks to move it, she'll say she'll check with you and get back. She never agrees to anything for you.`
   return { opening, says, ifAsked }
 }
 
 /** Why she can't start a call right now, or null. All times are the user's local clock. */
-export function startProblem(p: { localNow: string; monthSecs: number; todayCount: number; contactToday: number; reserveSecs?: number; capMinutes?: number; anyHour?: boolean }): string | null {
+export function startProblem(p: { localNow: string; monthSecs: number; todayCount: number; contactToday: number; reserveSecs?: number; capMinutes?: number; anyHour?: boolean; link?: boolean }): string | null {
   const hour = Number(p.localNow.slice(11, 13))
   // A link waits until they open it, so it can go at any hour; only a ringing phone keeps quiet hours.
-  if (!p.anyHour && (hour < CALL_HOURS.from || hour >= CALL_HOURS.to)) {
+  if (!p.anyHour && !p.link && (hour < CALL_HOURS.from || hour >= CALL_HOURS.to)) {
     const next = hour >= CALL_HOURS.to ? "tomorrow" : "this"
     return `It's ${spokenClock(p.localNow.slice(11, 16))}: too late for a call. I can call from ${CALL_HOURS.from} ${next} morning.`
   }
   const cap = (p.capMinutes ?? MINUTES_PER_MONTH) * 60
-  if (p.monthSecs + (p.reserveSecs ?? MAX_CALL_SECS) > cap) return "This month's calling minutes are used up. They reset next month."
-  if (p.todayCount >= CALLS_PER_DAY) return `That's ${CALLS_PER_DAY} calls today already. More tomorrow.`
-  if (p.contactToday >= CALLS_PER_CONTACT_PER_DAY) return `I've already called them ${CALLS_PER_CONTACT_PER_DAY} times today. Once more would be a lot.`
+  if (p.monthSecs + (p.reserveSecs ?? MAX_CALL_SECS) > cap) return p.link ? "This month's talk minutes are used up. They reset next month." : "This month's calling minutes are used up. They reset next month."
+  if (p.todayCount >= CALLS_PER_DAY) return p.link ? `That's ${CALLS_PER_DAY} people reached today already. More tomorrow.` : `That's ${CALLS_PER_DAY} calls today already. More tomorrow.`
+  if (p.contactToday >= CALLS_PER_CONTACT_PER_DAY) return p.link ? `I've already sent them a link ${CALLS_PER_CONTACT_PER_DAY} times today. Once more would be a lot.` : `I've already called them ${CALLS_PER_CONTACT_PER_DAY} times today. Once more would be a lot.`
   return null
 }
 
@@ -164,15 +164,30 @@ export function endFor(start: string, meeting?: { start: string; end: string }):
   return addMinutes(start, meeting ? Math.max(5, minutesBetween(meeting.start, meeting.end)) : 30)
 }
 
-/** What she tells the user afterwards, and the one question if a change is waiting. */
-export function callbackFor(call: Pick<OutboundCallDoc, "contact" | "outcome" | "status" | "meeting" | "summary" | "purpose"> & { provider?: OutboundCallDoc["provider"]; error?: string }, today: string): { say: string; question?: string } {
+/** Outside the hours a meeting would normally be moved to (same as check_time). */
+const offHours = (local: string) => Number(local.slice(11, 13)) < 8 || Number(local.slice(11, 13)) >= 21
+
+/**
+ * What she tells the user afterwards, and the one question if a change is waiting.
+ * `localNow`: a suggested time already behind it is reported, never asked about.
+ * `changeReady: false`: the change couldn't be set up, so there's nothing a yes could do.
+ */
+export function callbackFor(
+  call: Pick<OutboundCallDoc, "contact" | "outcome" | "status" | "meeting" | "summary" | "purpose"> & { provider?: OutboundCallDoc["provider"]; error?: string },
+  today: string,
+  opts: { localNow?: string; changeReady?: boolean } = {},
+): { say: string; question?: string } {
   const who = firstName(call.contact.name)
+  const link = call.provider === "link"
   const o = call.outcome ?? { kind: "unknown" as const }
   const notes = o.notes ? ` ${o.notes.replace(/\s+/g, " ").trim().replace(/[.!?]?$/, ".")}` : ""
-  // Reached through a WhatsApp link: nobody "picked up", they opened it or didn't.
-  if (call.provider === "link" && call.status === "no_answer") return { say: `I sent ${who} a link to talk to me, but they haven't opened it. Want me to send it again?` }
-  if (call.provider === "link" && call.status === "failed") return { say: `My message to ${who} didn't go through.${call.error ? ` ${call.error.replace(/[.!?]?$/, ".")}` : ""}` }
-  switch (call.status === "done" || call.status === "voicemail" ? o.kind : call.status) {
+  // Reached through a link: nobody "picked up", they opened it or didn't.
+  if (link && call.status === "no_answer") return { say: `I sent ${who} a link to talk to me, but they haven't opened it. Want me to send it again?` }
+  // A conversation that broke off still counts for whatever was settled in it.
+  const settled = o.kind !== "unknown" && o.kind !== "no_answer"
+  if (link && call.status === "failed" && !settled) return { say: `${who} opened my link, but the connection dropped before we could really talk. Want me to send it again?` }
+  const kind = call.status === "done" || call.status === "voicemail" || (call.status === "failed" && settled) ? o.kind : call.status
+  switch (kind) {
     case "no_answer":
       return { say: `I called ${who}, but there was no answer. Want me to try again later, or send a message instead?` }
     case "failed":
@@ -182,20 +197,24 @@ export function callbackFor(call: Pick<OutboundCallDoc, "contact" | "outcome" | 
     case "agreed":
       return { say: `I spoke to ${who}. ${call.meeting ? "They're all set for it." : "They've got the message."}${notes}` }
     case "declined":
-      return { say: `I spoke to ${who}. They can't make it.${notes} Want me to find another time?` }
+      return call.meeting ? { say: `I spoke to ${who}. They can't make the ${call.meeting.title}.${notes} Want me to find another time?` } : { say: `I spoke to ${who}. They said no.${notes}` }
     case "callback_later":
-      return { say: `${who} couldn't talk just now.${notes || " They asked me to try again later."}` }
+      return link
+        ? { say: `${who} opened my link but couldn't talk just now.${notes || " They asked to talk later."} Want me to send it again later?` }
+        : { say: `${who} couldn't talk just now.${notes || " They asked me to try again later."}` }
     case "reschedule": {
-      const when = o.proposedStart ? spokenWhen(o.proposedStart, today) : "another time"
-      const meeting = call.meeting ? `the ${call.meeting.title}` : "it"
-      const fit = o.proposedStart ? (o.free === false ? " That clashes with something in your calendar." : o.free ? " You're free then." : "") : ""
-      return {
-        say: `I spoke to ${who}. They'd like to move ${meeting} to ${when}.${fit}${notes}`,
-        question: o.proposedStart && call.meeting ? `Shall I move it to ${when} and let ${who} know?` : undefined,
-      }
+      const meeting = call.meeting ? `the ${call.meeting.title}` : "a meeting"
+      if (!o.proposedStart) return { say: `I spoke to ${who}. They'd like to move ${meeting}, but we didn't settle on a time.${notes}` }
+      const when = spokenWhen(o.proposedStart, today)
+      if (opts.localNow && o.proposedStart <= opts.localNow) return { say: `I spoke to ${who}. They suggested ${when} for ${meeting}, but that time has already passed, so nothing has changed.${notes} Want me to ask them for another time?` }
+      const fit = offHours(o.proposedStart) ? " That's outside working hours." : o.free === false ? " That clashes with something in your calendar." : o.free ? " You're free then." : ""
+      // Which meeting is unknown (none with them this week, or more than one): there's no change to approve.
+      if (!call.meeting) return { say: `I spoke to ${who}. They'd like to move a meeting with you to ${when}, but I couldn't tell which one, so nothing has changed.${fit}${notes} Tell me which meeting and I'll set it up for you to approve.` }
+      if (opts.changeReady === false) return { say: `I spoke to ${who}. They'd like to move ${meeting} to ${when}.${fit}${notes} I couldn't set that up as a change for you to approve, so nothing has moved.` }
+      return { say: `I spoke to ${who}. They'd like to move ${meeting} to ${when}.${fit}${notes}`, question: `Shall I move it to ${when} and let ${who} know?` }
     }
     default:
-      return { say: `I spoke to ${who}.${call.summary ? ` ${call.summary}` : ""}${notes}` }
+      return { say: `I spoke to ${who}.${call.summary ? ` ${call.summary}` : ""}${notes}${call.summary || notes ? "" : " I couldn't make out how it ended; what they said is in the app."}` }
   }
 }
 
