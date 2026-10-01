@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Your briefings: every morning call kept on the phone, newest first. Tap one
+/// Briefings: how she briefs you (length, sections, what she asks on the call) at
+/// the top, and below, every morning call kept on the phone, newest first. Tap one
 /// to read what she said, and play it again. Swipe to delete one, or clear them all.
 struct BriefingsView: View {
     @Environment(AppState.self) private var app
@@ -9,15 +10,38 @@ struct BriefingsView: View {
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             List {
-                if !store.calls.isEmpty {
-                    if store.hasToday {
+                // How she briefs you: length, sections and what she asks (the same options as on the web).
+                Section {
+                    BriefingCard()
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                } header: {
+                    PageHeader(title: "How she briefs you", detail: "What she reads and asks on the morning call. Kept on this iPhone.")
+                }
+
+                Section {
+                    if store.calls.isEmpty {
+                        ContentUnavailableView("No briefings yet", systemImage: "text.bubble", description: Text("After each morning call, what she said is kept here, on your iPhone."))
+                            .font(Theme.sans(15))
+                            .padding(.vertical, 8)
+                            .listRowBackground(Color.white.opacity(0.04))
+                    } else if store.hasToday {
                         Label("Today's briefing is on your iPhone", systemImage: "arrow.down.circle.fill")
                             .font(Theme.sans(14, .medium))
                             .foregroundStyle(Theme.answer)
                             .listRowBackground(Color.clear)
                             .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
                     }
+                } header: {
+                    PageHeader(title: "Past briefings")
+                        .padding(.top, 12)
+                        .id("past")
+                }
+
+                if !store.calls.isEmpty {
                     ForEach(groups, id: \.title) { group in
                         Section(group.title) {
                             ForEach(group.calls) { call in
@@ -52,10 +76,14 @@ struct BriefingsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Backdrop())
-            .overlay {
-                if store.calls.isEmpty {
-                    ContentUnavailableView("No briefings yet", systemImage: "text.bubble", description: Text("After each morning call, what she said is kept here, on your iPhone."))
-                }
+            #if DEBUG
+            // Screenshots: "-demo -tab briefings -scrollTo history".
+            .task {
+                guard UserDefaults.standard.string(forKey: "scrollTo") == "history", ProcessInfo.processInfo.arguments.contains("-demo") else { return }
+                try? await Task.sleep(for: .seconds(0.5))
+                proxy.scrollTo("past", anchor: .top)
+            }
+            #endif
             }
             .navigationTitle("Your briefings")
             .navigationDestination(for: String.self) { id in
@@ -83,6 +111,31 @@ struct BriefingsView: View {
             if out.last?.title == title { out[out.count - 1].calls.append(call) } else { out.append((title, [call])) }
         }
         return out
+    }
+}
+
+/// A heading over a part of the page, with an optional line under it.
+private struct PageHeader: View {
+    let title: String
+    var detail: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(Theme.sans(20, .semibold))
+                .tracking(-0.4)
+                .foregroundStyle(Theme.text)
+                .accessibilityAddTraits(.isHeader)
+            if let detail {
+                Text(detail)
+                    .font(Theme.sans(13))
+                    .foregroundStyle(Theme.secondary)
+            }
+        }
+        .textCase(nil)
+        .padding(.leading, 4)
+        .padding(.bottom, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

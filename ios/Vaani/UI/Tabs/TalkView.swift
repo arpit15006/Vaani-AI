@@ -10,6 +10,10 @@ struct TalkView: View {
     @State private var chatting = false
     @State private var busy: Set<String> = []
     @State private var problem: String?
+    /// How tall the buttons (or the call controls) at the bottom are, to keep the orb clear of them.
+    @State private var bottomHeight: CGFloat = 0
+
+    private static let statusHeight: CGFloat = 32
 
     private var stage: CallSession.Stage? { session?.stage }
     private var player: BriefingPlayer? { session?.player }
@@ -26,15 +30,29 @@ struct TalkView: View {
         NavigationStack {
             GeometryReader { geo in
                 let h = geo.size.height
-                let orb = min(geo.size.width * 0.5, stage == .ended ? h * 0.1 : isLive ? h * 0.19 : h * 0.24)
+                let orb = orbSize(width: geo.size.width, height: h)
+                let box = stage == .ended ? orb * 1.6 : orb * 1.2
+                // The orb sits in the middle of the page; it only moves up when what's below needs the room.
+                let centred = h / 2 - box / 2 - Self.statusHeight
+                let fits = h - Self.statusHeight - box - (bottomHeight + 12) - middleRoom(height: h)
+                let lead = max(0, min(centred, fits))
                 VStack(spacing: 0) {
                     statusLine
-                        .padding(.top, 4)
+                        .frame(height: Self.statusHeight)
+                    Color.clear.frame(height: lead)
+                    // Its glow reaches past the edges; the layout only counts the page's width.
                     orbButton(size: orb)
-                        .frame(height: orb * 1.6)
+                        .frame(width: max(0, geo.size.width - 40), height: box)
                     middle
-                        .frame(maxHeight: .infinity, alignment: .top)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     bottom
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            if bottomHeight == 0 {
+                                bottomHeight = height
+                            } else {
+                                withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) { bottomHeight = height }
+                            }
+                        }
                         .padding(.bottom, 12)
                 }
                 .padding(.horizontal, 20)
@@ -42,14 +60,20 @@ struct TalkView: View {
                 .animation(.spring(response: 0.45, dampingFraction: 0.85), value: session?.pendingConfirm)
             }
             .background(Backdrop(glow: isLive ? 1.4 : 1))
+            // Immersive: no title, the orb is the page. The tab bar stays.
             .navigationTitle("Talk")
+            .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(isPresented: $chatting) {
                 if let chat { ChatView(chat: chat) }
             }
         }
         #if DEBUG
-        // Screenshots: "-demo -tab talk -screen chat".
-        .task { if app.demo, UserDefaults.standard.string(forKey: "screen") == "chat" { openChat() } }
+        // Screenshots: "-demo -tab talk -screen chat" (or "chat-sample", or "talk" to start talking).
+        .task {
+            guard app.demo else { return }
+            let screen = UserDefaults.standard.string(forKey: "screen") ?? ""
+            if screen.hasPrefix("chat") { openChat() } else if screen == "talk" { begin() }
+        }
         #endif
         .sensoryFeedback(.impact(weight: .light), trigger: stage)
         .onChange(of: isLive) { _, live in
@@ -67,6 +91,28 @@ struct TalkView: View {
                 session = nil
                 chat = nil
             }
+        }
+    }
+
+    // MARK: Layout
+
+    /// Large and breathing when idle, a little smaller while she talks (room for the captions), small once it's over.
+    private func orbSize(width: CGFloat, height: CGFloat) -> CGFloat {
+        switch stage {
+        case nil, .failed?: min(width * 0.46, height * 0.25)
+        case .ended?: height * 0.1
+        default: min(width * 0.46, height * 0.22)
+        }
+    }
+
+    /// The least room the words under the orb need, so they never run into the buttons.
+    private func middleRoom(height: CGFloat) -> CGFloat {
+        switch stage {
+        case nil: 112
+        case .connecting?: 32
+        case .failed?: 72
+        case .ended?: height
+        default: min(170, height * 0.24)
         }
     }
 
@@ -148,19 +194,21 @@ struct TalkView: View {
     }
 
     private var idleIntro: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             Text("Talk to Vaani")
                 .font(Theme.sans(26, .semibold))
-                .tracking(-0.5)
+                .tracking(-0.6)
                 .foregroundStyle(Theme.text)
-            Text("Ask anything, or have her do it: “what's on tomorrow?”, “move my 4 PM to 5”, “reply to Priya”. She reads every change back first.")
+                .accessibilityAddTraits(.isHeader)
+            Text("Ask anything, or have her do it: “move my 4 PM to 5”. She reads every change back first.")
                 .font(Theme.sans(15))
                 .foregroundStyle(Theme.secondary)
                 .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineSpacing(2)
+                .minimumScaleFactor(0.85)
+                .padding(.horizontal, 8)
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 4)
     }
 
     @ViewBuilder private var liveCaptions: some View {

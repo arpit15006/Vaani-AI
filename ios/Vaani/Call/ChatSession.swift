@@ -50,6 +50,18 @@ final class ChatSession {
         self.api = api
         self.demo = demo
         messages = demo ? [] : Self.load()
+        #if DEBUG
+        // Screenshots: "-demo -tab talk -screen chat-sample".
+        if demo, UserDefaults.standard.string(forKey: "screen") == "chat-sample" { messages = Self.sample }
+        #endif
+    }
+
+    /// Her answer is on its way and can be stopped (not an Approve or Cancel being carried out).
+    var canStop: Bool { request != nil }
+
+    /// Stops her answer where it is: what she said so far stays, the rest isn't asked for.
+    func stop() {
+        request?.cancel()
     }
 
     /// The change waiting for an answer, if any.
@@ -239,6 +251,20 @@ final class ChatSession {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
     }
+
+    #if DEBUG
+    private static var sample: [Message] {
+        let now = Date()
+        return [
+            Message(role: .user, text: "What's on my calendar today?", at: now.addingTimeInterval(-3 * 3600)),
+            Message(role: .vaani, text: "You have **three things** today:\n\n- 10:00 AM Design sync with Priya\n- 1:30 PM Lunch with Rohan\n- 4:00 PM Interview prep\n\nYour afternoon is free after 5.", at: now.addingTimeInterval(-3 * 3600 + 20)),
+            Message(role: .user, text: "Move the interview prep to 5 PM and tell Priya I'll send the deck by noon", at: now.addingTimeInterval(-60)),
+            Message(role: .vaani, text: "Here's what I'll do. Approve and it's done.", at: now.addingTimeInterval(-50), change: Change(ids: ["a"], summary: "Move “Interview prep” to 5:00 PM today", warning: nil)),
+            Message(role: .vaani, text: "Done. Priya's message is ready on WhatsApp: *“I'll send the deck by noon.”* See [the agenda](https://example.com).", at: now.addingTimeInterval(-40), proposals: [Proposal(id: "p", tool: "talk_link", summary: "Message Priya", warning: nil, status: "approved", draft: nil, whatsapp: "https://wa.me/?text=Hi")]),
+            Message(role: .note, text: "You're offline, so Vaani couldn't answer. Check your connection.", at: now.addingTimeInterval(-10), retry: "Any important emails?"),
+        ]
+    }
+    #endif
 
     /// Unpairing: the conversation goes with the account.
     static func deleteSaved() {

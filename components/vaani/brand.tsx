@@ -41,3 +41,23 @@ export function Initials({ name, className }: { name: string; className?: string
     </span>
   )
 }
+
+/**
+ * The large voice orb for an empty chat: it breathes, with a soft glow and slow
+ * rings, like the call screen. Still when the user prefers reduced motion.
+ */
+export function VaaniHeroOrb({ className }: { className?: string }) {
+  return (
+    <div aria-hidden className={cn("relative grid size-40 place-items-center sm:size-48", className)}>
+      <span className="absolute inset-0 rounded-full bg-[radial-gradient(circle,rgba(25,175,253,0.28),transparent_68%)] blur-2xl animate-[vaani-breathe_5s_ease-in-out_infinite] motion-reduce:animate-none" />
+      {[0, 1].map((i) => (
+        <span
+          key={i}
+          className="absolute inset-8 rounded-full border border-foreground/15 animate-[vaani-ring_4.4s_ease-out_infinite] motion-reduce:hidden"
+          style={{ animationDelay: `${i * 2.2}s` }}
+        />
+      ))}
+      <span className="vaani-orb relative size-[62%] rounded-full shadow-[0_24px_60px_-18px_rgba(0,0,0,0.55)] animate-[vaani-breathe_5s_ease-in-out_infinite] motion-reduce:animate-none" />
+    </div>
+  )
+}

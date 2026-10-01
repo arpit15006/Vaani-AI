@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// How the call goes: how much she reads, which sections, and what she asks.
-/// Shown in Settings, under its "Briefing" header.
+/// Shown at the top of the Briefings page, under "How she briefs you".
 struct BriefingCard: View {
     @State private var length = CallPreferences.length
     @State private var rules: [String: CallPreferences.Rule] = Dictionary(uniqueKeysWithValues: CallPreferences.optional.map { ($0.id, CallPreferences.rule($0.id)) })

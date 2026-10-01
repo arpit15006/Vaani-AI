@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button"
 import { ThemeToggle } from "@/components/ui/theme-toggle"
 import { GoogleConnectPill } from "./google-connect"
 import { BriefingCard } from "./briefing-card"
-import { VaaniMark, VaaniOrb } from "./brand"
+import { VaaniHeroOrb, VaaniMark, VaaniOrb } from "./brand"
 import { MessageActions } from "./message-actions"
 import { RichText } from "./rich-text"
 import { BatchApproval, ChangesCard, PlanChecklist } from "./plan"
@@ -758,14 +758,12 @@ function ChatPane({
       )}
       <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={scrollRef} onScroll={onScroll} className="relative flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-3xl flex-col gap-7 px-4 py-8 sm:px-6">
+        <div className={cn("mx-auto flex max-w-3xl flex-col gap-7 px-4 py-8 sm:px-6", messages.length === 0 && "min-h-full")}>
           <BriefingCard timeZone={timeZone} lang={language === "hi" ? "hi" : "en"} onListen={listenTo} />
           {messages.length === 0 && (
-            <div className="animate-rise flex flex-col items-center gap-8 pt-6 text-center sm:pt-12">
-              <div className="relative">
-                <span aria-hidden className="absolute -inset-10 rounded-full bg-foreground/10 blur-3xl" />
-                <VaaniOrb className="relative size-20 sm:size-24" />
-              </div>
+            // An empty chat: the orb in the middle of the screen, the greeting and suggestions under it.
+            <div className="animate-rise flex flex-1 flex-col items-center justify-center gap-7 text-center">
+              <VaaniHeroOrb className="-mb-4" />
               <div className="space-y-3">
                 <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
                   Namaste{google ? `, ${google.name.split(" ")[0]}` : ""},{" "}

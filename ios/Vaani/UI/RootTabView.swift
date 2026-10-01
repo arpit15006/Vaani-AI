@@ -31,6 +31,7 @@ struct RootTabView: View {
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
+        .environment(\.showTab) { tab = $0 }
         .onAppear(perform: openFirstPage)
     }
 
@@ -47,7 +48,8 @@ struct RootTabView: View {
             tab = chosen
         } else if let target = defaults.string(forKey: "scrollTo") {
             switch target {
-            case "briefing", "voice", "ring": tab = .settings
+            case "briefing": tab = .briefings
+            case "voice", "ring": tab = .settings
             case "history": tab = .briefings
             case "calls", "people": tab = .people
             default: tab = .today
@@ -57,6 +59,11 @@ struct RootTabView: View {
         }
         #endif
     }
+}
+
+extension EnvironmentValues {
+    /// Switches to another page of the tab bar (e.g. Settings › Briefing options opens Briefings).
+    @Entry var showTab: @MainActor @Sendable (AppTab) -> Void = { _ in }
 }
 
 extension AppState {

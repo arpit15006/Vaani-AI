@@ -4,6 +4,9 @@ import SwiftUI
 /// and this iPhone's pairing.
 struct SettingsView: View {
     @Environment(AppState.self) private var app
+    @Environment(\.showTab) private var showTab
+    /// The briefing length (CallPreferences.length), observed so the row follows a change on the Briefings page.
+    @AppStorage("vaani.length") private var length = BriefingLength.standard.rawValue
     @State private var confirmUnpair = false
 
     var body: some View {
@@ -13,8 +16,8 @@ struct SettingsView: View {
                     SettingsSection("Ring", footer: "Applies to the morning call and its backup alarm.") {
                         RingCard()
                     }
-                    SettingsSection("Briefing", footer: "What she reads and asks on the morning call. Kept on this iPhone.") {
-                        BriefingCard()
+                    SettingsSection("Briefing") {
+                        briefingOptions
                     }
                     SettingsSection("Voice") {
                         VoiceCard()
@@ -38,6 +41,44 @@ struct SettingsView: View {
         } message: {
             Text("Vaani stops calling this iPhone, and its alarms, saved briefings and chat are removed from it. Pair again from Vaani on the web.")
         }
+    }
+
+    // MARK: Briefing (the options live on the Briefings page)
+
+    private var briefingOptions: some View {
+        Button {
+            showTab(.briefings)
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(Theme.raised))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Briefing options")
+                        .font(Theme.sans(16, .semibold))
+                        .foregroundStyle(Theme.text)
+                    Text("\((BriefingLength(rawValue: length) ?? .standard).name) · sections and what she asks, on the Briefings page")
+                        .font(Theme.sans(13))
+                        .foregroundStyle(Theme.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .foregroundStyle(Theme.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+            .contentShape(Rectangle())
+            .glassEffect(.regular.tint(Theme.surface.opacity(0.55)).interactive(), in: .rect(cornerRadius: 28))
+            .overlay(RoundedRectangle(cornerRadius: 28).strokeBorder(Theme.hairline, lineWidth: 0.5))
+        }
+        .pressable()
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens the Briefings page")
     }
 
     // MARK: Account
