@@ -271,6 +271,14 @@ describe("facts from messy real data", () => {
     expect(said).not.toMatch(/newsletter|Morning Brew|digest/i)
   })
 
+  it("with nothing unread, recaps the latest mail instead of just 'clear'", () => {
+    const f = base({ recent: [{ ...mail("r1", "Priya Sharma <priya@co.com>", "Onboarding screens"), receivedAt: "2026-09-24T17:00" }, { ...mail("r2", "Rahul <rahul@co.com>", "Your resume"), receivedAt: "2026-09-22T09:00" }] })
+    expect(f.recap.map((r) => r.when)).toEqual(["yesterday", "on Tuesday"])
+    const inbox = templateScript(f).find((s) => s.id === "inbox")!.text
+    expect(inbox).toMatch(/^Nothing new in your inbox\. The latest were Priya Sharma about Onboarding screens, yesterday and Rahul about Your resume, on Tuesday\./)
+    expect(checkScript(templateScript(f), f).filter((p) => !/words in total/.test(p))).toEqual([])
+  })
+
   it("uses no forecast rather than another day's", () => {
     const f = base({ weather: { location: "Pune", current: { temperatureC: 24, feelsLikeC: 24, humidity: 60, windKmh: 5, conditions: "clear" }, daily: [{ date: "2026-09-24", minC: 20, maxC: 30, rainChance: 0, conditions: "clear" }] } })
     expect(f.weather).toBeUndefined()

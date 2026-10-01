@@ -221,6 +221,14 @@ final class AppState {
         if settings.enabled { await reapply() }
     }
 
+    /// The voice changed: the server keeps it, so it can make the call's audio ahead of time.
+    func voiceChanged() {
+        guard isPaired, !demo else { return }
+        let api = self.api
+        let settings = self.settings
+        Task { _ = try? await api.save(settings) }
+    }
+
     /// Schedules the alarm first (the part that must work offline), then tells the server.
     func update(_ new: CallSettings) async {
         defer {

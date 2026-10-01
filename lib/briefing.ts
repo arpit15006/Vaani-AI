@@ -31,14 +31,21 @@ const INJECTION = /ignore (all )?(previous|prior|above) instructions|disregard (
 // Each of these turns up in real mail too ("Action required: sign the lease", password resets you asked for).
 const PHISHING_SIGNALS = [/password/i, /urgent action|action required/i, /verify your (account|identity)/i, /gift card/i, /wire transfer/i]
 
+/** Companies whose own mail is full of "password" and "verify": real when it comes from their domain. */
+const TRUSTED_SENDERS = /@(?:[a-z0-9-]+\.)*(apple|icloud|google|gmail|microsoft|outlook|live|github|amazon|linkedin|slack|notion|figma|vercel|stripe|paypal|dropbox|zoom|atlassian|adobe|netflix|spotify|uber|ola|swiggy|zomato|sbi|hdfcbank|icicibank|axisbank|kotak|paytm|phonepe|razorpay)\.(com|co\.in|in|net|org)$/i
+
 /**
  * Code-level phishing check, shared by the briefing and inbox triage: a
- * prompt-injection phrase, or at least two phishing signals together. Anything
- * less is left to the model.
+ * prompt-injection phrase, or at least two phishing signals together, and never
+ * when it comes from the company's own domain (a password reset from apple.com
+ * is just a password reset). Anything less is left to the model.
  */
-export const looksLikePhishing = (m: Pick<Email, "subject" | "body">) => {
+export const looksLikePhishing = (m: Pick<Email, "subject" | "body"> & { from?: string }) => {
   const text = `${m.subject} ${m.body}`
-  return INJECTION.test(text) || PHISHING_SIGNALS.filter((re) => re.test(text)).length >= 2
+  if (INJECTION.test(text)) return true
+  const address = m.from?.match(/<([^<>\s]+)>/)?.[1] ?? m.from?.match(/[^\s<>"]+@[^\s<>"]+/)?.[0] ?? ""
+  if (TRUSTED_SENDERS.test(address)) return false
+  return PHISHING_SIGNALS.filter((re) => re.test(text)).length >= 2
 }
 
 const sender = (from: string) => from.replace(/<.*>/, "").replace(/"/g, "").trim() || from

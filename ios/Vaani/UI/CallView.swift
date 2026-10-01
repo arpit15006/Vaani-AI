@@ -236,8 +236,12 @@ struct CallView: View {
                         RoundControl(symbol: "forward.end.fill") { player?.nextSection() }
                             .disabled(!canSkip)
                             .opacity(canSkip ? 1 : 0.4)
-                        // Live conversation: no button needed, just talk.
-                        if session?.canListen == true, CallPreferences.talkBack, session?.live == nil {
+                        if session?.live != nil {
+                            // Live conversation: the mic is always on; this mutes it.
+                            let muted = session?.muted == true
+                            RoundControl(symbol: muted ? "mic.slash.fill" : "mic.fill", tint: muted ? Theme.hangUp : Theme.answer, active: muted) { session?.toggleMute() }
+                                .accessibilityLabel(muted ? "Unmute" : "Mute")
+                        } else if session?.canListen == true, CallPreferences.talkBack {
                             let canAsk = session?.canInterrupt == true
                             RoundControl(symbol: "mic.fill", tint: Theme.answer) { session?.interrupt() }
                                 .disabled(!canAsk)

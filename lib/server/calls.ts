@@ -58,14 +58,14 @@ const upcoming = (overrides: Record<string, string> | undefined, timeZone: strin
 export async function getCallSettings(db: Db, session: SessionDoc) {
   const s = await collections(db).callSettings.findOne({ _id: session._id })
   return s
-    ? { enabled: s.enabled, time: s.time, days: s.days, timeZone: s.timeZone, city: s.city ?? null, webPush: s.webPush, ring: s.ring ?? "alarm", perDay: s.perDay ?? {}, overrides: upcoming(s.overrides, s.timeZone) }
+    ? { enabled: s.enabled, time: s.time, days: s.days, timeZone: s.timeZone, city: s.city ?? null, webPush: s.webPush, ring: s.ring ?? "alarm", perDay: s.perDay ?? {}, overrides: upcoming(s.overrides, s.timeZone), voice: s.voice ?? null }
     : { ...DEFAULT_SETTINGS, timeZone: session.timeZone, city: null }
 }
 
 export async function saveCallSettings(
   db: Db,
   session: SessionDoc,
-  patch: { enabled: boolean; time: string; days: number[]; timeZone: string; city?: string | null; webPush?: boolean; ring?: "alarm" | "call"; perDay?: Record<string, string>; overrides?: Record<string, string> },
+  patch: { enabled: boolean; time: string; days: number[]; timeZone: string; city?: string | null; webPush?: boolean; ring?: "alarm" | "call"; perDay?: Record<string, string>; overrides?: Record<string, string>; voice?: string | null },
   now = new Date(),
 ) {
   const existing = await collections(db).callSettings.findOne({ _id: session._id })
@@ -80,6 +80,7 @@ export async function saveCallSettings(
     ring: patch.ring ?? existing?.ring ?? "alarm",
     perDay: patch.perDay ?? existing?.perDay ?? {},
     overrides: patch.overrides ?? existing?.overrides ?? {},
+    ...((patch.voice === undefined ? existing?.voice : patch.voice) ? { voice: patch.voice === undefined ? existing?.voice : patch.voice! } : {}),
     updatedAt: now,
     expiresAt: new Date(now.getTime() + DEVICE_TTL_MS),
   }
@@ -111,17 +112,20 @@ export async function buildBriefing(
   const now = opts.now ?? new Date()
   const ws = buildWorkspace(session, opts.timeZone)
   const day = opts.callAt.slice(0, 10)
-  // model === null means "ring now, no model": skip triage too, the template must be instant.
+  // Mail and calendar are always read fresh. Triage (a model call per new email) runs unless the call
+  // must start this instant (model === null); the facts and template never depend on it.
   if (opts.triage !== false && opts.model !== null) await triageSession(db, session, { now }).catch((err) => console.warn("[vaani] call triage skipped:", err instanceof Error ? err.message : err))
 
   const city = session.google ? opts.city : DEMO_CITY
-  const [events, unread, weather, waiting] = await Promise.allSettled([
+  const [events, unread, weather, waiting, recent] = await Promise.allSettled([
     ws.listEvents({ from: `${day}T00:00`, to: `${day}T23:59` }),
     // The Primary tab only: promotions, social and newsletters never make the call.
     ws.listEmails({ unreadOnly: true, primaryOnly: true, limit: UNREAD_LIMIT }),
     // Two days: a call just after midnight (prepared the evening before) still gets its own day's forecast.
     city ? cached(db, cacheKey("weather", { city, days: 2 }), 30 * 60_000, () => getWeather(city, 2)) : Promise.reject(new Error("no city")),
     collections(db).proposals.countDocuments({ sessionId: session._id, status: "pending" }),
+    // The latest mail, read or not: a recap when nothing is unread.
+    ws.listEmails({ primaryOnly: true, limit: 3 }),
   ])
   const mail = unread.status === "fulfilled" ? unread.value : []
   const triaged = await collections(db)
@@ -132,6 +136,7 @@ export async function buildBriefing(
     callAt: opts.callAt,
     events: events.status === "fulfilled" ? events.value : [],
     unread: mail,
+    recent: recent.status === "fulfilled" ? recent.value : [],
     triage: new Map(triaged.map((t) => [t.emailId, { category: t.category as Category, summary: t.summary, hasDraft: Boolean(t.proposalId) }])),
     waiting: waiting.status === "fulfilled" ? waiting.value : 0,
     weather: weather.status === "fulfilled" ? weather.value : null,
@@ -225,12 +230,40 @@ export async function prepareCall(
       { $set: { ...b, status: "ready", preparedAt: new Date(), callAt: call.callAt }, $unset: { leaseUntil: "", prepareAt: "" } },
       { returnDocument: "after" },
     )
-    return done ?? (await c.findOne({ _id, status: "ready" }))
+    const ready = done ?? (await c.findOne({ _id, status: "ready" }))
+    // The realistic voice, made now so the call starts without a wait (its sentences are then cached).
+    if (ready && session.google) void warmVoice(db, session, ready).catch((err) => console.warn("[vaani] voice warm-up skipped:", err instanceof Error ? err.message : err))
+    return ready
   } catch (err) {
     // Let the next minute's pass retry straight away.
     await c.updateOne({ _id, status: "preparing", leaseUntil: lease }, { $set: { leaseUntil: new Date(0) } })
     throw err
   }
+}
+
+/**
+ * Makes every sentence of a prepared briefing in the phone's realistic voice,
+ * so the morning call plays straight from the cache. Only when a voice is set
+ * and credits allow; the phone falls back to the device voice otherwise.
+ */
+export async function warmVoice(db: Db, session: SessionDoc, b: CallBriefingDoc) {
+  const s = await collections(db).callSettings.findOne({ _id: session._id }, { projection: { voice: 1 } })
+  if (!s?.voice) return 0
+  const { splitForSynthesis, takeSentences } = await import("@/lib/voice/speech")
+  const { speakRealistic, TtsUnavailable } = await import("./tts")
+  const texts = b.sections.flatMap((sec) => [sec.text, sec.quick ?? "", sec.more ?? ""]).filter(Boolean)
+  const sentences = texts.flatMap((t) => takeSentences(t, true).sentences).flatMap((sentence) => splitForSynthesis(sentence))
+  let made = 0
+  for (const text of [...new Set(sentences)]) {
+    try {
+      await speakRealistic(db, session, { text, purpose: "call", voice: s.voice })
+      made++
+    } catch (err) {
+      if (err instanceof TtsUnavailable) break // no credits or not allowed: stop, don't keep asking
+      throw err
+    }
+  }
+  return made
 }
 
 // ---- The scheduler pass (every minute) ----
@@ -454,12 +487,11 @@ export async function briefingForCaller(db: Db, session: SessionDoc, opts: { tim
       if (!b) b = await prepareOrWait(db, session, place, { date, callAt: scheduledAt }, { now, id, model: minutesToCall > READY_BY_MIN ? undefined : null })
     } else if (date === today) {
       // Any other time today: as of now, under its own id so the scheduled call keeps its own.
+      // Made fresh every time (a minute-level id, deleted first): what's in the inbox right now.
       const id = `${sid}:${today}~${local.slice(11, 16).replace(":", "")}`
-      b = await c.findOne({ _id: id, status: "ready" })
-      if (!b) {
-        await budget()
-        b = await prepareOrWait(db, session, place, { date: today, callAt: local }, { now, id, triage: false, scriptTimeoutMs: 6000, attempts: 1 })
-      }
+      await c.deleteOne({ _id: id })
+      await budget()
+      b = await prepareOrWait(db, session, place, { date: today, callAt: local }, { now, id, scriptTimeoutMs: 8000, attempts: 1 })
       asOfNow = true
     } else {
       throw new CallError("Tomorrow's briefing is prepared shortly before the call.", 404)

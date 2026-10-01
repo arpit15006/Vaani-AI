@@ -279,7 +279,8 @@ export class GoogleWorkspace implements Workspace {
         ),
       ),
     )
-    return messages.map((m) => this.toEmail(m, m.snippet ?? ""))
+    // Moved to the bin or spam between the search and the fetch: never read out.
+    return messages.filter((m) => !m.labelIds?.some((l) => l === "TRASH" || l === "SPAM")).map((m) => this.toEmail(m, m.snippet ?? ""))
   }
 
   async readEmail(id: string): Promise<Email> {

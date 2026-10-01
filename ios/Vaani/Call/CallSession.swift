@@ -207,6 +207,11 @@ final class CallSession {
         if let voice = VoiceCatalog.realisticID, let api, !demo {
             player.cloud = { text in try await api.tts(text, voice: voice, purpose: "call") }
         }
+        // The microphone opens before she speaks: turning it on later re-routes the audio.
+        if CallPreferences.talkBack, canListen, api != nil || demo {
+            await listener.idle()
+            startLive()
+        }
         player.prepare(inCall: callKit, speaker: onSpeaker)
         followRoute()
         activity.start(message: test ? "Test call" : RingPreferences.message)
@@ -256,13 +261,6 @@ final class CallSession {
             if let l = answer.length { length = l }
             skip = answer.skip
             only = answer.only
-        }
-
-        // From here on it's a live conversation: talk any time, even over her.
-        if CallPreferences.talkBack, canListen, api != nil || demo, !ended {
-            // The question's microphone closes first: only one can listen at a time.
-            await listener.idle()
-            startLive()
         }
 
         // 4. The briefing.
@@ -333,7 +331,15 @@ final class CallSession {
             }
             #endif
             let hints = hintWords(for: question)
-            if canListen {
+            if let live {
+                // The live microphone is already open: the next thing you say is the answer.
+                live.hints = hints
+                Task {
+                    guard token == self.question, self.pending != nil else { return }
+                    let heard = await self.nextUtterance(timeout: timeout)
+                    self.resolve(heard, token: token)
+                }
+            } else if canListen {
                 Task {
                     // Answered with a tap before the microphone even opened.
                     guard token == self.question, self.pending != nil else { return }
@@ -461,6 +467,16 @@ final class CallSession {
 
     // MARK: Earpiece or speaker
 
+    /// Muted: she can't hear you until you tap the mic again (the briefing keeps going).
+    private(set) var muted = false
+
+    func toggleMute() {
+        guard !ended, let live else { return }
+        muted.toggle()
+        live.muted = muted
+        if muted, readingHeld, !handlingInterruption { resumeReading() }
+    }
+
     /// The Speaker button: switches mid-sentence, like the Phone app.
     func toggleSpeaker() {
         guard !ended else { return }
@@ -479,7 +495,8 @@ final class CallSession {
             MainActor.assumeIsolated {
                 guard let self, !self.ended else { return }
                 self.onHeadset = AppAudio.onHeadset
-                if !self.onHeadset { self.onSpeaker = AppAudio.onSpeaker }
+                // iOS moved the audio by itself (the mic engine starting, a chapter change): put it back where you chose.
+                if !self.onHeadset, !self.callKit, AppAudio.onSpeaker != self.onSpeaker { AppAudio.route(speaker: self.onSpeaker) }
                 self.updateProximity()
             }
         }
@@ -524,11 +541,16 @@ final class CallSession {
                 player.pause()
                 player.holding = true
                 setStage(.listening(.anything))
-                // Only noise (no words came): she carries on after a moment.
-                let since = lastHeardAt
+                // Only noise (no words came): she carries on, but only after eight quiet seconds
+                // since the last thing she heard, so you get time to think and finish.
                 Task {
-                    try? await Task.sleep(for: .seconds(4))
-                    if readingHeld, !handlingInterruption, lastHeardAt == since, live?.transcript.isEmpty != false { resumeReading() }
+                    while readingHeld, !handlingInterruption, !ended {
+                        try? await Task.sleep(for: .seconds(1))
+                        let quietFor = Date().timeIntervalSince(lastHeardAt)
+                        let stillTalking = live?.transcript.isEmpty == false
+                        if stillTalking { lastHeardAt = .now; continue }
+                        if quietFor >= 8 { resumeReading(); break }
+                    }
                 }
             } else if player.aside != nil {
                 // You talked over her own line (an answer, a question): she stops mid-word, and the rest of that answer is dropped.

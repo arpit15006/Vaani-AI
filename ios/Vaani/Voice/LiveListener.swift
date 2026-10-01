@@ -28,6 +28,10 @@ final class LiveListener {
     var onEvent: (Event) -> Void = { _ in }
     /// Names and phrases to listen out for ("Priya", "standup").
     var hints: [String] = []
+    /// Muted: the microphone stays open (switching it off re-routes the audio) but nothing heard counts.
+    var muted = false {
+        didSet { if muted { newRequest() } }
+    }
 
     private var engine: AVAudioEngine?
     private var recognizer: SFSpeechRecognizer?
@@ -100,6 +104,11 @@ final class LiveListener {
         while running, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(80))
             guard running, let feed = box.feed else { continue }
+            if muted {
+                transcript = ""
+                level = 0
+                continue
+            }
             let now = feed.snapshot()
             level = level * 0.6 + now.level * 0.4
             let herVoice = echo()
@@ -112,7 +121,8 @@ final class LiveListener {
                     onEvent(.speechStarted)
                 }
             }
-            if announced, let changed = now.changedAt, now.final || Date().timeIntervalSince(changed) > 1.1 {
+            // Two seconds of quiet means you've finished (people pause mid-sentence to think).
+            if announced, let changed = now.changedAt, now.final || Date().timeIntervalSince(changed) > 2.0 {
                 let said = yours
                 newRequest()
                 if !said.isEmpty { onEvent(.utterance(said)) }

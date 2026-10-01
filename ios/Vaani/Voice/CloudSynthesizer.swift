@@ -93,9 +93,10 @@ nonisolated final class CloudSynthesizer: AVSpeechSynthesizer, @unchecked Sendab
 
     // MARK: Playing
 
-    /// The next few sentences are fetched while one plays, so there's no gap between them.
+    /// The next sentences are fetched while one plays (four at a time, in parallel: each is a
+    /// round trip to the server and ElevenLabs, longer than a short sentence takes to say).
     private func prefetch() {
-        for u in queue.prefix(2) where clips[ObjectIdentifier(u)] == nil {
+        for u in queue.prefix(4) where clips[ObjectIdentifier(u)] == nil {
             let text = u.speechString
             let fetch = self.fetch
             clips[ObjectIdentifier(u)] = Task { try? await fetch(text) }

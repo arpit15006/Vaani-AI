@@ -68,8 +68,8 @@ struct VaaniAPI: Sendable {
     }
 
     func save(_ settings: CallSettings) async throws -> CallSettings {
-        struct Body: Encodable { let enabled: Bool; let time: String; let days: [Int]; let timeZone: String; let ring: String; let perDay: [String: String]; let overrides: [String: String] }
-        return try await request("PUT", "api/call/settings", body: Body(enabled: settings.enabled, time: settings.time, days: settings.days, timeZone: TimeZone.current.identifier, ring: settings.ringStyle, perDay: settings.perDay ?? [:], overrides: settings.overrides ?? [:]))
+        struct Body: Encodable { let enabled: Bool; let time: String; let days: [Int]; let timeZone: String; let ring: String; let perDay: [String: String]; let overrides: [String: String]; let voice: String? }
+        return try await request("PUT", "api/call/settings", body: Body(enabled: settings.enabled, time: settings.time, days: settings.days, timeZone: TimeZone.current.identifier, ring: settings.ringStyle, perDay: settings.perDay ?? [:], overrides: settings.overrides ?? [:], voice: VoiceCatalog.realisticID))
     }
 
     /// Something said on the call ("reply to Priya that..."). Changes come back as drafts to approve.
@@ -176,7 +176,7 @@ struct VaaniAPI: Sendable {
     func tts(_ text: String, voice: String?, purpose: String) async throws -> CloudClip {
         struct Body: Encodable { let text: String; let voice: String?; let purpose: String }
         struct Out: Decodable { let audio: String; let words: [CloudClip.Word] }
-        let out: Out = try await request("POST", "api/tts", body: Body(text: text, voice: voice, purpose: purpose), timeout: 12)
+        let out: Out = try await request("POST", "api/tts", body: Body(text: text, voice: voice, purpose: purpose), timeout: 8)
         guard let data = Data(base64Encoded: out.audio) else { throw Failure.server("The realistic voice sent something unreadable.") }
         return CloudClip(audio: data, words: out.words)
     }

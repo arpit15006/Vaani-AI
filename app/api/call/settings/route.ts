@@ -44,6 +44,8 @@ export async function PUT(req: Request) {
     ring: body.ring === "call" || body.ring === "alarm" ? body.ring : undefined,
     perDay,
     overrides,
+    // The phone's realistic voice (an ElevenLabs id), or null to clear it.
+    voice: body.voice === undefined ? undefined : typeof body.voice === "string" && /^[A-Za-z0-9]{1,40}$/.test(body.voice) ? body.voice : null,
   })
   return Response.json(withNext(saved, ctx.session))
 }

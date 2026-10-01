@@ -272,6 +272,8 @@ export interface CallSettingsDoc {
   perDay?: Record<string, string>
   /** One-off times for single dates ("call me earlier tomorrow"), "YYYY-MM-DD" -> "HH:mm". */
   overrides?: Record<string, string>
+  /** The ElevenLabs voice the phone speaks with, so the call's audio can be made ahead of time. */
+  voice?: string
   updatedAt: Date
   expiresAt: Date
 }

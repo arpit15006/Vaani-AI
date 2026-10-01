@@ -65,6 +65,8 @@ export interface CallFacts {
   inboxUnavailable: boolean
   /** More unread mail than was fetched: say "at least". */
   unreadAtLeast: boolean
+  /** Nothing unread: the latest emails, newest first, so the inbox section still says something useful. */
+  recap: { from: string; subject: string; when: string }[]
 }
 
 export interface FactsInput {
@@ -74,6 +76,8 @@ export interface FactsInput {
   /** Today's events, any order. */
   events: CalendarEvent[]
   unread: Email[]
+  /** The most recent primary emails (read or not), for a recap when nothing is unread. */
+  recent?: Email[]
   /** Triage results by email id. */
   triage: Map<string, { category: Category; summary: string; hasDraft: boolean }>
   waiting: number
@@ -90,6 +94,16 @@ const isAllDay = (e: CalendarEvent, date: string) => minutesBetween(e.start, e.e
 const hhmm = (local: string) => local.slice(11, 16)
 const displayName = (from: string) => spoken(from.replace(/<.*>/, "").replace(/"/g, "")) || from.split("@")[0]
 const address = (from: string) => (/<([^>]+)>/.exec(from)?.[1] ?? from).trim().toLowerCase()
+
+/** "this morning", "yesterday", "on Monday": when an email came, relative to the call's day. */
+function spokenWhen(receivedAt: string, today: string): string {
+  const day = receivedAt.slice(0, 10)
+  if (day === today) return Number(receivedAt.slice(11, 13)) < 12 ? "this morning" : "today"
+  const diff = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / 86_400_000)
+  if (diff === 1) return "yesterday"
+  if (diff < 7) return `on ${new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" })}`
+  return "last week"
+}
 
 /** Text safe to say out loud: no markdown-ish symbols, single spaces. */
 export const spoken = (s: string) => s.replace(/[#*_`>|~]+/g, " ").replace(/\s+/g, " ").trim()
@@ -208,6 +222,7 @@ export function buildCallFacts(i: FactsInput): CallFacts {
     calendarUnavailable: i.calendarOk === false,
     inboxUnavailable: i.inboxOk === false,
     unreadAtLeast: Boolean(i.unreadCapped) && emails.length > 0,
+    recap: emails.length === 0 ? (i.recent ?? []).slice(0, 3).map((m) => ({ from: displayName(m.from), subject: spoken(m.subject) || "no subject", when: spokenWhen(m.receivedAt, date) })) : [],
   }
   facts.attention = attentionFor(facts, timed)
   return facts

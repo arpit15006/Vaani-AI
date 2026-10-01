@@ -60,7 +60,10 @@ export function templateScript(f: CallFacts): CallSection[] {
   if (f.inboxUnavailable) {
     add("inbox", [UNREACHABLE_INBOX])
   } else if (c.unread === 0) {
-    add("inbox", [`Your inbox is clear, no unread email`])
+    add("inbox", [
+      `Nothing new in your inbox`,
+      ...(f.recap.length ? [`The latest were ${list(f.recap.map((m) => `${m.from} about ${m.subject}, ${m.when}`))}`] : []),
+    ])
   } else {
     const worth = f.emails.filter((m) => m.category === "urgent" || m.category === "needs_reply").slice(0, 3)
     add("inbox", [
@@ -115,7 +118,7 @@ export function addDepth(sections: CallSection[], f: CallFacts): CallSection[] {
   quick.inbox = f.inboxUnavailable
     ? say([UNREACHABLE_INBOX])
     : c.unread === 0
-      ? "Your inbox is clear."
+      ? say([`Nothing new in your inbox`, f.recap[0] && `The last one was ${f.recap[0].from} about ${f.recap[0].subject}, ${f.recap[0].when}`])
       : say([`${f.unreadAtLeast ? `At least ${c.unread} unread emails` : plural(c.unread, "unread email")}${c.urgent ? `, ${c.urgent} urgent` : ""}${c.needsReply ? `, ${c.needsReply} waiting for a reply` : ""}`])
   const notable = f.emails.filter((m) => m.category !== "phishing")
   if (notable.length && !f.inboxUnavailable) {

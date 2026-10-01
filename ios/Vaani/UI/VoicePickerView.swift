@@ -93,6 +93,7 @@ struct VoicePickerView: View {
             guard usable else { return }
             chosen = id
             VoiceCatalog.chooseRealistic(id: v.id, name: v.name)
+            app.voiceChanged()
             chosenID = VoiceCatalog.chosenID
             playSample(v)
         } label: {
@@ -156,6 +157,7 @@ struct VoicePickerView: View {
         Button {
             chosen = v.id
             chosenID = v.id
+            app.voiceChanged()
             sample?.pause()
             player.preview(v)
         } label: {

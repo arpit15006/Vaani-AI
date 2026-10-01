@@ -109,6 +109,8 @@ nonisolated struct CallSettings: Codable, Equatable, Sendable {
     var overrides: [String: String]? = nil
     /// Whose data the call reads: "google" (your real calendar and Gmail) or "demo" (the sample workspace).
     var mode: String? = nil
+    /// The ElevenLabs voice the phone speaks with (the server makes the call's audio ahead of time).
+    var voice: String? = nil
 
     var ringStyle: String { ring ?? "alarm" }
 
