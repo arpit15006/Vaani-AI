@@ -124,8 +124,18 @@ export async function runVoiceSetup(db: Db, input: SetupInput): Promise<{ setup:
       sip = { phoneNumberId: have.phone_number_id, number: sipNumber }
       steps.push(`SIP hand-over on ${sipNumber} (already there)`)
     } else {
-      sip = { phoneNumberId: (await createSipTrunkNumber({ phone_number: sipNumber, label: "Vaani (Twilio hand-over)", agent_id: agentId, allowed_numbers: [sipNumber] })).phone_number_id, number: sipNumber }
-      steps.push(`created the SIP hand-over record for ${sipNumber}`)
+      try {
+        sip = { phoneNumberId: (await createSipTrunkNumber({ phone_number: sipNumber, label: "Vaani (Twilio hand-over)", agent_id: agentId, allowed_numbers: [sipNumber] })).phone_number_id, number: sipNumber }
+        steps.push(`created the SIP hand-over record for ${sipNumber}`)
+      } catch (err) {
+        // A shared trial number is often registered by someone else. The label only has to match what
+        // our call script dials, so any SIP record of this workspace does.
+        const spare = numbers.find((n) => n.provider === "sip_trunk" && n.supports_inbound !== false)
+        if (!spare || !/already exists/i.test(err instanceof Error ? err.message : "")) throw err
+        await assignAgent(spare.phone_number_id, agentId)
+        sip = { phoneNumberId: spare.phone_number_id, number: spare.phone_number }
+        steps.push(`${sipNumber} is taken at ElevenLabs; using the workspace's SIP record ${spare.phone_number} for the hand-over`)
+      }
     }
   }
   if (phoneNumberId) {

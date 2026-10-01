@@ -43,7 +43,7 @@ export const updateTool = (id: string, tool_config: unknown) => call<{ id: strin
 export const createAgent = (body: unknown) => call<{ agent_id: string }>("/v1/convai/agents/create", { method: "POST", json: body })
 export const updateAgent = (id: string, body: unknown) => call<{ agent_id: string }>(`/v1/convai/agents/${id}`, { method: "PATCH", json: body })
 export const getAgent = (id: string) => call<{ agent_id: string; name?: string }>(`/v1/convai/agents/${id}`)
-export const listPhoneNumbers = () => call<{ phone_number_id: string; phone_number: string; label?: string; supports_outbound?: boolean; assigned_agent?: { agent_id: string } | null }[]>("/v1/convai/phone-numbers")
+export const listPhoneNumbers = () => call<{ phone_number_id: string; phone_number: string; label?: string; provider?: string; supports_inbound?: boolean; supports_outbound?: boolean; assigned_agent?: { agent_id: string } | null }[]>("/v1/convai/phone-numbers")
 export const importTwilioNumber = (p: { phone_number: string; label: string; sid: string; token: string; agent_id?: string }) =>
   call<{ phone_number_id: string }>("/v1/convai/phone-numbers", { method: "POST", json: { provider: "twilio", ...p } })
 export const createSipTrunkNumber = (p: { phone_number: string; label: string; agent_id: string; allowed_numbers?: string[] }) =>
