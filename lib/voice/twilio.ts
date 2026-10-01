@@ -96,8 +96,14 @@ export async function ensureSipDomain(c: TwilioConfig, p: { voiceUrl: string; pa
   if (cred) await call(c, `/SIP/CredentialLists/${list.sid}/Credentials/${cred.sid}.json`, { Password: p.password })
   else await call(c, `/SIP/CredentialLists/${list.sid}/Credentials.json`, { Username: username, Password: p.password })
 
-  const mapped = (await call<{ contents: { credential_list_sid: string }[] }>(c, `/SIP/Domains/${domain.sid}/Auth/Calls/CredentialListMappings.json`)).contents ?? []
-  if (!mapped.some((m) => m.credential_list_sid === list.sid)) await call(c, `/SIP/Domains/${domain.sid}/Auth/Calls/CredentialListMappings.json`, { CredentialListSid: list.sid })
+  const mappings = await call<{ contents?: { sid: string }[]; credential_list_mappings?: { sid: string }[] }>(c, `/SIP/Domains/${domain.sid}/Auth/Calls/CredentialListMappings.json`)
+  const mapped = [...(mappings.contents ?? []), ...(mappings.credential_list_mappings ?? [])]
+  if (!mapped.some((m) => m.sid === list.sid)) {
+    // Attaching twice is refused; that just means it's attached.
+    await call(c, `/SIP/Domains/${domain.sid}/Auth/Calls/CredentialListMappings.json`, { CredentialListSid: list.sid }).catch((err) => {
+      if (!(err instanceof TwilioError && /already associated/i.test(err.message))) throw err
+    })
+  }
   return { sid: domain.sid, domain: domain.domain_name, credentialListSid: list.sid, username }
 }
 
