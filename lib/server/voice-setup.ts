@@ -66,7 +66,7 @@ export async function runVoiceSetup(db: Db, input: SetupInput): Promise<{ setup:
     voiceId: input.voiceId ?? DEFAULT_VOICE,
     initWebhook: { url: `${baseUrl}/api/voice/init`, secretId: secretIds.toolKey },
     // Groq, through our own endpoint (the tool key is the bearer), so the request is trimmed and failures are recorded.
-    llm: llm === "groq" ? { kind: "groq", model: process.env.VOICE_AGENT_MODEL || "llama-3.3-70b-versatile", secretId: secretIds.toolKey, url: `${baseUrl}/api/voice/llm` } : { kind: "eleven", model: llm },
+    llm: llm === "groq" ? { kind: "groq", model: process.env.VOICE_AGENT_MODEL || "openai/gpt-oss-120b", secretId: secretIds.toolKey, url: `${baseUrl}/api/voice/llm` } : { kind: "eleven", model: llm },
   })
   let agentId = existing?.agentId
   if (agentId) {

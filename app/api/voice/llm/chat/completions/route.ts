@@ -5,8 +5,8 @@ import { jsonError } from "@/lib/server/http"
 export const maxDuration = 60
 
 const GROQ = "https://api.groq.com/openai/v1/chat/completions"
-const MODEL = () => process.env.VOICE_AGENT_MODEL || "llama-3.3-70b-versatile"
-const FALLBACK = "openai/gpt-oss-120b"
+const MODEL = () => process.env.VOICE_AGENT_MODEL || "openai/gpt-oss-120b"
+const FALLBACK = "openai/gpt-oss-20b"
 /** Only the fields Groq's chat completions take; anything else the agent platform adds is dropped. */
 const KEEP = ["messages", "tools", "tool_choice", "temperature", "max_tokens", "max_completion_tokens", "top_p", "stop", "seed", "stream_options", "parallel_tool_calls"] as const
 
@@ -46,7 +46,14 @@ export async function POST(req: Request) {
   if (body.max_completion_tokens !== undefined && body.max_tokens === undefined) body.max_tokens = body.max_completion_tokens
   delete body.max_completion_tokens
 
-  const ask = (model: string) => fetch(GROQ, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ ...body, model }), signal: AbortSignal.timeout(45_000) })
+  // On a phone call every second shows: the reasoning models think briefly and keep the thinking out of the stream.
+  const ask = (model: string) =>
+    fetch(GROQ, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({ ...body, model, ...(model.includes("gpt-oss") && { reasoning_effort: "low", reasoning_format: "hidden" }) }),
+      signal: AbortSignal.timeout(45_000),
+    })
   let res = await ask(MODEL())
   if (!res.ok) {
     const first = await res.text().catch(() => "")
