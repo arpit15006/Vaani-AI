@@ -26,6 +26,7 @@ import type { VaaniUIMessage } from "@/lib/agent/types"
 import { describeApproval, replyLang, takeSentences } from "@/lib/voice/speech"
 import { takeSpeakable, vocabularyFrom } from "@/lib/voice/streaming"
 import { describeProposal, isWriteTool } from "@/lib/agent/describe"
+import { openWhatsAppTab, wantsWhatsApp } from "@/lib/whatsapp-window"
 import { TOOL_LABELS } from "@/lib/agent/tool-labels"
 import { isLangCode, LANG_OPTIONS, LANGS, type LangCode } from "@/lib/voice/languages"
 import { interpretApprovalReply } from "@/lib/voice/transcript"
@@ -546,6 +547,12 @@ function ChatPane({
   }
 
   function respond(approvalId: string, approved: boolean) {
+    // A talk link going out on WhatsApp: open the tab now, while this is still a click.
+    if (approved) {
+      for (const m of messages)
+        for (const part of m.parts)
+          if (part.type === "tool-call_contact" && "approval" in part && part.approval?.id === approvalId && wantsWhatsApp(part.input)) openWhatsAppTab(part.toolCallId)
+    }
     addToolApprovalResponse({ id: approvalId, approved, reason: approved ? undefined : REJECT_REASON })
   }
 

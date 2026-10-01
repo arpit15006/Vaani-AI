@@ -83,9 +83,10 @@ export function scriptFor(d: Draft, today?: string): { opening: string; says: st
 }
 
 /** Why she can't start a call right now, or null. All times are the user's local clock. */
-export function startProblem(p: { localNow: string; monthSecs: number; todayCount: number; contactToday: number; reserveSecs?: number; capMinutes?: number }): string | null {
+export function startProblem(p: { localNow: string; monthSecs: number; todayCount: number; contactToday: number; reserveSecs?: number; capMinutes?: number; anyHour?: boolean }): string | null {
   const hour = Number(p.localNow.slice(11, 13))
-  if (hour < CALL_HOURS.from || hour >= CALL_HOURS.to) {
+  // A link waits until they open it, so it can go at any hour; only a ringing phone keeps quiet hours.
+  if (!p.anyHour && (hour < CALL_HOURS.from || hour >= CALL_HOURS.to)) {
     const next = hour >= CALL_HOURS.to ? "tomorrow" : "this"
     return `It's ${spokenClock(p.localNow.slice(11, 16))}: too late for a call. I can call from ${CALL_HOURS.from} ${next} morning.`
   }

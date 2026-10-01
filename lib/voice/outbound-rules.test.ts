@@ -82,6 +82,10 @@ describe("when she may call", () => {
     expect(startProblem({ ...ok, localNow: "2026-10-01T08:00" })).toBeNull()
     expect(startProblem({ ...ok, localNow: "2026-10-01T20:59" })).toBeNull()
   })
+  it("sends links at any hour", () => {
+    expect(startProblem({ ...ok, localNow: "2026-10-01T23:30", anyHour: true })).toBeNull()
+    expect(startProblem({ ...ok, localNow: "2026-10-01T03:00", anyHour: true })).toBeNull()
+  })
   it("keeps a minute in reserve and never starts a call it can't finish", () => {
     expect(startProblem({ ...ok, monthSecs: 14 * 60 - 180 })).toBeNull()
     expect(startProblem({ ...ok, monthSecs: 14 * 60 - 179 })).toContain("used up")

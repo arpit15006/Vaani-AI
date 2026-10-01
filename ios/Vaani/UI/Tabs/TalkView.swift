@@ -52,7 +52,13 @@ struct TalkView: View {
         .task { if app.demo, UserDefaults.standard.string(forKey: "screen") == "chat" { openChat() } }
         #endif
         .sensoryFeedback(.impact(weight: .light), trigger: stage)
-        .onChange(of: isLive) { _, live in UIApplication.shared.isIdleTimerDisabled = live }
+        .onChange(of: isLive) { _, live in
+            UIApplication.shared.isIdleTimerDisabled = live
+            // Over: a WhatsApp message she prepared opens now, ready to send (not mid-conversation).
+            if !live, let link = session?.drafts.first(where: { $0.status == "approved" && $0.whatsapp != nil })?.whatsapp.flatMap(URL.init(string:)) {
+                UIApplication.shared.open(link)
+            }
+        }
         // The morning call (or a replay) takes over the audio: this conversation ends.
         .onChange(of: app.call) { _, call in if call != nil { session?.end() } }
         .onChange(of: app.isPaired) { _, paired in

@@ -28,6 +28,7 @@ import { cn } from "@/lib/utils"
 import { TOOL_LABELS } from "@/lib/agent/tool-labels"
 import { describeSchedule, type Schedule } from "@/lib/routines"
 import { renderEmail, type EmailSender } from "@/lib/email/template"
+import { closeWhatsAppTab, sendToWhatsAppTab } from "@/lib/whatsapp-window"
 
 type AnyToolPart = ToolUIPart | DynamicToolUIPart
 
@@ -294,26 +295,13 @@ export function ToolCall({
     | { actionId?: string; scheduled?: { actionId: string; sendAt: string }; calling?: { id: string; status: string; name: string; via?: "phone" | "link"; emailed?: boolean; whatsappUrl?: string | null }; unavailable?: string }
     | null
 
-  // A talk link: emailed by itself; WhatsApp waits for the user to tap Send.
+  // A talk link: emailed by itself; WhatsApp opens for the user to tap Send.
   if (output?.calling?.via === "link") {
     const c = output.calling
-    return (
-      <div className="flex w-fit max-w-full flex-wrap items-center gap-2 rounded-2xl border border-border/70 bg-background/70 px-3 py-2 shadow-xs backdrop-blur text-xs">
-        <Phone className="size-3.5 text-brand" aria-hidden />
-        <span className="font-medium">{c.emailed ? `Emailed ${c.name} a link to talk to Vaani` : `Link for ${c.name} is ready`}</span>
-        {c.whatsappUrl && (
-          <a
-            href={c.whatsappUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[#25d366] px-3 font-semibold text-white hover:brightness-95 focus-visible:ring-2 focus-visible:ring-[#25d366]/50 focus-visible:outline-none"
-          >
-            Send on WhatsApp
-          </a>
-        )}
-      </div>
-    )
+    return <TalkLinkResult toolCallId={part.toolCallId} name={c.name} emailed={Boolean(c.emailed)} whatsappUrl={c.whatsappUrl ?? null} />
   }
+  // Refused or failed: the WhatsApp tab opened on approval has nothing to show.
+  if (part.type === "tool-call_contact" && (part.state === "output-error" || part.state === "output-denied")) closeWhatsAppTab(part.toolCallId)
 
   // A phone call she's placing: the result arrives later, by her calling you back.
   if (output?.calling) {
@@ -408,3 +396,27 @@ export function ToolCall({
 const OCCURRENCE = /^(Changes|Deletes) [^\n]*?(?=\. |$)/
 const occurrenceNote = (reason?: string) => reason?.match(OCCURRENCE)?.[0] ?? null
 const warningOf = (reason?: string) => (reason ? reason.replace(OCCURRENCE, "").replace(/^\.\s*/, "").trim() || null : null)
+
+/** A talk link's result: emailed, and WhatsApp opened for you (or a button, if the browser held the tab back). */
+function TalkLinkResult({ toolCallId, name, emailed, whatsappUrl }: { toolCallId: string; name: string; emailed: boolean; whatsappUrl: string | null }) {
+  useEffect(() => {
+    if (whatsappUrl) sendToWhatsAppTab(toolCallId, whatsappUrl)
+    else closeWhatsAppTab(toolCallId)
+  }, [toolCallId, whatsappUrl])
+  return (
+    <div className="flex w-fit max-w-full flex-wrap items-center gap-2 rounded-2xl border border-border/70 bg-background/70 px-3 py-2 text-xs shadow-xs backdrop-blur">
+      <Phone className="size-3.5 text-brand" aria-hidden />
+      <span className="font-medium">{emailed ? `Emailed ${name} a link to talk to Vaani` : `Link for ${name} is ready`}</span>
+      {whatsappUrl && (
+        <a
+          href={whatsappUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[#25d366] px-3 font-semibold text-white hover:brightness-95 focus-visible:ring-2 focus-visible:ring-[#25d366]/50 focus-visible:outline-none"
+        >
+          Send on WhatsApp
+        </a>
+      )}
+    </div>
+  )
+}

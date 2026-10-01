@@ -573,6 +573,13 @@ describe("a talk link by email or WhatsApp, talked through in the browser (free)
     expect(call.talk!.channels).toEqual(["email", "whatsapp"])
   })
 
+  it("sends a link at night too: nobody's phone rings", async () => {
+    const me = await owner()
+    const call = await startCall(db, me, { name: "Utkarsh", phone: "+919202773152", channels: ["whatsapp"], purpose: "remind", message: "Reminder about tomorrow." }, { workspace: mailbox(me).ws, timeZone: TZ, now: ist("23:40"), place })
+    expect(call.status).toBe("calling")
+    expect(call.talk!.whatsappUrl).toBeTruthy()
+  })
+
   it("sends only by the channels asked for, and says what's missing", async () => {
     const me = await owner()
     const { ws, sent } = mailbox(me)

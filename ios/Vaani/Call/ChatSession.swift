@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// The typed conversation with Vaani (Talk › Tap to chat), like chat on the web:
 /// her answer streams in as it forms, look-ups show what she's doing, and a
@@ -163,6 +164,8 @@ final class ChatSession {
                 update(message.id) { $0.change?.state = approve ? .approved : .cancelled }
                 let sendable = r.proposals.filter { $0.whatsapp != nil }
                 messages.append(Message(role: .vaani, text: r.say, proposals: sendable.isEmpty ? nil : sendable))
+                // WhatsApp can't be sent for you: it opens with her message filled in, ready to send.
+                if approve, let link = sendable.first?.whatsapp.flatMap(URL.init(string:)) { await UIApplication.shared.open(link) }
             } catch {
                 // Still waiting: Approve or Cancel can be tapped again.
                 update(message.id) { $0.change?.state = .waiting }

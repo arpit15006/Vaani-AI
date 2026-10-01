@@ -241,7 +241,7 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
     col.countDocuments({ sessionId: session._id, createdAt: { $gte: dayStart }, status: { $ne: "failed" } }),
     col.countDocuments({ sessionId: session._id, ...(phone ? { "contact.phone": phone } : { "contact.email": email }), createdAt: { $gte: dayStart }, status: { $ne: "failed" } }),
   ])
-  const problem = startProblem({ localNow: local, monthSecs, todayCount, contactToday, reserveSecs: input.short ? CONFIRM_CALL_SECS : MAX_CALL_SECS })
+  const problem = startProblem({ localNow: local, monthSecs, todayCount, contactToday, reserveSecs: input.short ? CONFIRM_CALL_SECS : MAX_CALL_SECS, anyHour: line.kind === "link" })
   if (problem) throw new OutboundError(problem, 429)
   if (!(await hitLimit(db, "outbound-start", session._id, 12, DAY_MS, now.getTime())).ok) throw new OutboundError("That's a lot of calls today. More tomorrow.", 429)
 

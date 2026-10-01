@@ -60,10 +60,6 @@ async function warningFor(workspace: Workspace, timeZone: string, tool: ActionTo
     const passed = slot.moves && startsInPast(slot.start, nowLocal(timeZone)) ? `${PASSED} (${slot.start.replace("T", " ")})` : undefined
     return [passed, await clashWarning(workspace, slot)].filter(Boolean).join(". ") || undefined
   }
-  if (tool === "call_contact") {
-    const hour = Number(nowLocal(timeZone).slice(11, 13))
-    if (hour < 8 || hour >= 21) return "It's outside calling hours (8 to 21). Approving now still calls right away."
-  }
   if (tool === "send_email") {
     // Same check as the chat: an address that appears nowhere in the user's mail is worth a second look.
     const owner = workspace.owner().email.toLowerCase()

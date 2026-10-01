@@ -5,6 +5,7 @@ import { AlertTriangle, Bot, Check, Pencil, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import type { DemoState } from "@/lib/workspace/types"
 import { cn } from "@/lib/utils"
+import { closeWhatsAppTab, openWhatsAppTab, sendToWhatsAppTab } from "@/lib/whatsapp-window"
 
 export interface Proposal {
   id: string
@@ -19,6 +20,8 @@ export interface Proposal {
   actionId: string | null
   /** What Vaani did after a decision on a reschedule that came from a phone call ("I've emailed Priya to confirm."). */
   followUp: string | null
+  /** A talk link's WhatsApp message, ready to send. */
+  whatsapp?: string | null
   createdAt: string
 }
 
@@ -90,18 +93,26 @@ export function ProposalsPanel({ state, onWorkspace }: { state: ReturnType<typeo
     const edits = editing?.id === p.id ? { subject: editing.subject, body: editing.body } : undefined
     const setStatus = (status: Proposal["status"]) => setProposals((prev) => prev?.map((x) => (x.id === p.id ? { ...x, status } : x)) ?? null)
     setStatus(op === "approve" ? "running" : "rejected")
+    // A talk link going out on WhatsApp: open the tab now, while this is still a click.
+    if (op === "approve" && p.tool === "call_contact" && /WhatsApp/.test(p.summary)) openWhatsAppTab(p.id)
     await hold(async () => {
       try {
         const res = await fetch(`/api/proposals/${p.id}/${op}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ edits }) })
         const data = await res.json().catch(() => ({}))
         if (!res.ok) {
+          closeWhatsAppTab(p.id)
           setStatus(before)
           setError(data.error ?? "That didn't work.")
           return
         }
+        if (data.whatsapp) {
+          sendToWhatsAppTab(p.id, data.whatsapp)
+          setProposals((prev) => prev?.map((x) => (x.id === p.id ? { ...x, whatsapp: data.whatsapp } : x)) ?? null)
+        } else closeWhatsAppTab(p.id)
         setEditing((e) => (e?.id === p.id ? null : e))
         if (data.workspace && onWorkspace) onWorkspace(data.workspace)
       } catch {
+        closeWhatsAppTab(p.id)
         setStatus(before)
         setError("That didn't go through. Check your connection and try again.")
       }
@@ -145,6 +156,16 @@ export function ProposalsPanel({ state, onWorkspace }: { state: ReturnType<typeo
           </div>
           <p className="font-medium">{p.summary}</p>
           {p.followUp && (p.status === "approved" || p.status === "rejected") && <p className="text-xs text-muted-foreground">{p.followUp}</p>}
+          {p.whatsapp && p.status === "approved" && (
+            <a
+              href={p.whatsapp}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-9 w-fit items-center rounded-full bg-[#25d366] px-3.5 text-xs font-semibold text-white hover:brightness-95 focus-visible:ring-2 focus-visible:ring-[#25d366]/50 focus-visible:outline-none"
+            >
+              Send on WhatsApp
+            </a>
+          )}
           {p.warning && (
             <p className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
