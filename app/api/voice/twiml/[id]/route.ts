@@ -1,20 +1,38 @@
-import { getDb } from "@/lib/db/mongo"
+import { collections, getDb } from "@/lib/db/mongo"
 import { twimlFor } from "@/lib/server/outbound"
 import { sorryTwiml, twilioConfig, validTwilioSignature } from "@/lib/voice/twilio"
 
 export const maxDuration = 30
 
-/** POST /api/voice/twiml/:id: Twilio fetches this when the person answers; it hands the call to the agent. Signed by Twilio. */
-export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+/** POST (or GET) /api/voice/twiml/:id: Twilio fetches this when the person answers; it hands the call to the agent. Signed by Twilio. */
+async function handle(req: Request, id: string) {
   const tw = twilioConfig()
-  const form = Object.fromEntries((await req.formData().catch(() => new FormData())).entries()) as Record<string, string>
-  if (!tw || !validTwilioSignature(tw.token, req.url, form, req.headers.get("x-twilio-signature"))) return new Response("Unauthorized.", { status: 401 })
-  const { id } = await params
+  const form = req.method === "POST" ? (Object.fromEntries((await req.formData().catch(() => new FormData())).entries()) as Record<string, string>) : {}
+  // Twilio signs the URL it requested; behind a proxy, rebuild it from the forwarded host too.
+  const given = new URL(req.url)
+  const forwarded = `${req.headers.get("x-forwarded-proto") ?? given.protocol.replace(":", "")}://${req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? given.host}${given.pathname}${given.search}`
+  const signature = req.headers.get("x-twilio-signature")
+  const ok = Boolean(tw) && [req.url, forwarded].some((u) => validTwilioSignature(tw!.token, u, form, signature))
+  const db = await getDb().catch(() => null)
+  // What Twilio actually sent, for the call's record (trial accounts hide Twilio's own debugger).
+  if (db && /^oc_[a-f0-9]{12}$/.test(id)) {
+    await collections(db)
+      .outboundCalls.updateOne({ _id: id }, { $push: { hits: { $each: [{ at: new Date(), method: req.method, ok, signed: Boolean(signature), url: forwarded, status: form.CallStatus ?? null }], $slice: -10 } } })
+      .catch(() => null)
+  }
+  if (!ok) return new Response("Unauthorized.", { status: 401 })
   try {
-    const db = await getDb()
-    return new Response(await twimlFor(db, id, form), { headers: { "content-type": "text/xml" } })
+    return new Response(await twimlFor(db!, id, form), { headers: { "content-type": "text/xml" } })
   } catch (err) {
     console.error("[vaani] twiml failed:", err instanceof Error ? err.message : err)
     return new Response(sorryTwiml(), { headers: { "content-type": "text/xml" } })
   }
+}
+
+export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  return handle(req, (await params).id)
+}
+
+export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  return handle(req, (await params).id)
 }

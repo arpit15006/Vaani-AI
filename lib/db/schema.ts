@@ -437,6 +437,8 @@ export interface OutboundCallDoc {
   carrierStatus?: string
   /** When the person picked up (the SIP path hands over at that moment). */
   answeredAt?: Date
+  /** Requests Twilio made for the call script (the trial hides Twilio's own debugger). */
+  hits?: { at: Date; method: string; ok: boolean; signed: boolean; url: string; status: string | null }[]
   /** What the agent is told at the start, kept for the SIP path (ElevenLabs asks for it when it answers). */
   initiation?: { variables: Record<string, string>; override: Record<string, unknown> }
   startedAt?: Date
