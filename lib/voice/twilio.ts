@@ -72,6 +72,18 @@ export function validTwilioSignature(token: string, url: string, form: Record<st
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
+/** A token for the call-script URL, so a request can prove it came from the URL we gave Twilio (trial accounts don't sign). */
+export function scriptToken(callId: string, secret: string): string {
+  return createHmac("sha256", secret).update(`twiml:${callId}`).digest("base64url").slice(0, 32)
+}
+
+export function validScriptToken(callId: string, secret: string | undefined, given: string | null): boolean {
+  if (!secret || !given) return false
+  const a = Buffer.from(scriptToken(callId, secret))
+  const b = Buffer.from(given)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
 const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
 
 /** The call script: connect the answered call to the phone agent over SIP, carrying the call id as a header. */

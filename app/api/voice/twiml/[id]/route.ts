@@ -1,6 +1,6 @@
 import { collections, getDb } from "@/lib/db/mongo"
 import { twimlFor } from "@/lib/server/outbound"
-import { sorryTwiml, twilioConfig, validTwilioSignature } from "@/lib/voice/twilio"
+import { sorryTwiml, twilioConfig, validScriptToken, validTwilioSignature } from "@/lib/voice/twilio"
 
 export const maxDuration = 30
 
@@ -12,7 +12,8 @@ async function handle(req: Request, id: string) {
   const given = new URL(req.url)
   const forwarded = `${req.headers.get("x-forwarded-proto") ?? given.protocol.replace(":", "")}://${req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? given.host}${given.pathname}${given.search}`
   const signature = req.headers.get("x-twilio-signature")
-  const ok = Boolean(tw) && [req.url, forwarded].some((u) => validTwilioSignature(tw!.token, u, form, signature))
+  // Twilio's signature when there is one; otherwise the token in the URL only we and Twilio know (trial accounts don't sign).
+  const ok = (Boolean(tw) && [req.url, forwarded].some((u) => validTwilioSignature(tw!.token, u, form, signature))) || validScriptToken(id, process.env.VOICE_TOOL_SECRET, given.searchParams.get("k"))
   const db = await getDb().catch(() => null)
   // What Twilio actually sent, for the call's record (trial accounts hide Twilio's own debugger).
   if (db && /^oc_[a-f0-9]{12}$/.test(id)) {

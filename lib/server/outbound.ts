@@ -12,7 +12,7 @@ import { SESSION_TTL_MS } from "@/lib/db/sessions"
 import { findConflicts, findFreeSlots } from "@/lib/scheduling"
 import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
 import { agentsConfigured, AgentsError, getConversation, placeCall, type Conversation } from "@/lib/voice/eleven-agents"
-import { callStatus, dial, sipHandoverTwiml, sorryTwiml, twilioConfig, type TwilioCallStatus } from "@/lib/voice/twilio"
+import { callStatus, dial, scriptToken, sipHandoverTwiml, sorryTwiml, twilioConfig, type TwilioCallStatus } from "@/lib/voice/twilio"
 import { variablesFor } from "@/lib/voice/agent-def"
 import { soundsAlike } from "@/lib/voice/names"
 import { callbackFor, CONFIRM_CALL_SECS, confirmMessage, endFor, firstName, MAX_CALL_SECS, MINUTES_PER_MONTH, purposeLine, scriptFor, settle, spokenWhen, startProblem, asOutcome, parseProposedTime } from "@/lib/voice/outbound-rules"
@@ -271,7 +271,7 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
       set = { provider: "eleven", conversationId: r.conversation_id ?? undefined, callSid: r.callSid ?? undefined }
     } else {
       const base = setup.baseUrl
-      const r = await (deps.dial ?? dial)(twilioConfig()!, { to: phone, url: `${base}/api/voice/twiml/${doc._id}`, statusUrl: `${base}/api/voice/status`, ringSeconds: 25 })
+      const r = await (deps.dial ?? dial)(twilioConfig()!, { to: phone, url: `${base}/api/voice/twiml/${doc._id}?k=${scriptToken(doc._id, process.env.VOICE_TOOL_SECRET ?? "")}`, statusUrl: `${base}/api/voice/status`, ringSeconds: 25 })
       set = { provider: "twilio_sip", callSid: r.sid, carrierStatus: r.status }
     }
     await col.updateOne({ _id: doc._id }, { $set: { ...set, status: "calling", startedAt: now, updatedAt: now } })

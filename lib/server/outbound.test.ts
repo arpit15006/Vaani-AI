@@ -370,7 +370,8 @@ describe("dialled by us, handed over by SIP (a Twilio trial)", () => {
     expect(call.provider).toBe("twilio_sip")
     expect(call.callSid).toBe("CA1")
     expect(call.conversationId).toBeUndefined()
-    expect(dialed[0]).toMatchObject({ to: "+919876543210", url: `https://v.example/api/voice/twiml/${call._id}` })
+    expect(dialed[0].to).toBe("+919876543210")
+    expect(dialed[0].url).toMatch(new RegExp(`^https://v.example/api/voice/twiml/${call._id}\\?k=[A-Za-z0-9_-]{32}$`))
     expect(placed).toHaveLength(0)
 
     // They pick up: Twilio fetches the script, which hands over to the agent.
