@@ -472,6 +472,7 @@ private struct ContactPicker: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> CNContactPickerViewController {
         let picker = CNContactPickerViewController()
         picker.delegate = context.coordinator
+        // Only numbers are shown (tapping an email here would open Mail); an email comes along when iOS has fetched it.
         picker.displayedPropertyKeys = [CNContactPhoneNumbersKey]
         picker.predicateForEnablingContact = NSPredicate(format: "phoneNumbers.@count > 0")
         picker.predicateForSelectionOfContact = NSPredicate(format: "phoneNumbers.@count == 1")
@@ -498,9 +499,8 @@ private struct ContactPicker: UIViewControllerRepresentable {
 
         // The picker calls back on the main thread; the protocol just doesn't say so.
         nonisolated func contactPicker(_ picker: CNContactPickerViewController, didSelect contact: CNContact) {
-            let name = CNContactFormatter.string(from: contact, style: .fullName) ?? ""
-            let phone = contact.phoneNumbers.first?.value.stringValue ?? ""
-            let email = contact.emailAddresses.first.map { String($0.value) }
+            let (name, email) = Self.details(of: contact)
+            let phone = contact.isKeyAvailable(CNContactPhoneNumbersKey) ? contact.phoneNumbers.first?.value.stringValue ?? "" : ""
             MainActor.assumeIsolated {
                 onPick(Self.entries(name: name, phone: phone, email: email))
                 onDone()
@@ -508,13 +508,23 @@ private struct ContactPicker: UIViewControllerRepresentable {
         }
 
         nonisolated func contactPicker(_ picker: CNContactPickerViewController, didSelect property: CNContactProperty) {
-            let name = CNContactFormatter.string(from: property.contact, style: .fullName) ?? ""
+            let (name, email) = Self.details(of: property.contact)
             let phone = (property.value as? CNPhoneNumber)?.stringValue ?? ""
-            let email = property.contact.emailAddresses.first.map { String($0.value) }
             MainActor.assumeIsolated {
                 onPick(Self.entries(name: name, phone: phone, email: email))
                 onDone()
             }
+        }
+
+        /// The picker hands back a contact with only some fields fetched, and reading any other one
+        /// throws (and crashes the app), so every field is checked before it's read.
+        nonisolated static func details(of contact: CNContact) -> (name: String, email: String?) {
+            func field(_ key: String, _ value: @autoclosure () -> String) -> String { contact.isKeyAvailable(key) ? value() : "" }
+            var name = [field(CNContactGivenNameKey, contact.givenName), field(CNContactFamilyNameKey, contact.familyName)].filter { !$0.isEmpty }.joined(separator: " ")
+            if name.isEmpty { name = field(CNContactNicknameKey, contact.nickname) }
+            if name.isEmpty { name = field(CNContactOrganizationNameKey, contact.organizationName) }
+            let email = contact.isKeyAvailable(CNContactEmailAddressesKey) ? contact.emailAddresses.first.map { String($0.value) } : nil
+            return (name, email)
         }
 
         nonisolated static func entries(name: String, phone: String, email: String?) -> [(name: String, phone: String, email: String?)] {
