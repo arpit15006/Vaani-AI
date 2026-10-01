@@ -87,6 +87,11 @@ export async function runVoiceSetup(db: Db, input: SetupInput): Promise<{ setup:
   let phoneNumberId = existing?.phoneNumberId
   let phoneNumber = existing?.phoneNumber
   const numbers = await listPhoneNumbers().catch(() => [])
+  // An earlier run may have taken a trunk for a number; forget it.
+  if (phoneNumberId && numbers.some((n) => n.phone_number_id === phoneNumberId && n.provider !== "twilio")) {
+    phoneNumberId = undefined
+    phoneNumber = undefined
+  }
   if (input.twilio) {
     const number = normalizePhone(input.twilio.number, "+1")
     if (!number) throw new Error("twilio.number must be E.164, like +14155550100")
@@ -100,8 +105,8 @@ export async function runVoiceSetup(db: Db, input: SetupInput): Promise<{ setup:
     }
     phoneNumber = number
   } else if (!phoneNumberId) {
-    // Only a line that can dial out counts (a SIP trunk with no outbound side can't).
-    const usable = numbers.find((n) => n.supports_outbound !== false)
+    // Only an imported Twilio number counts here; the SIP trunks are the agent's own, for the conference path.
+    const usable = numbers.find((n) => n.provider === "twilio" && n.supports_outbound !== false)
     if (usable) {
       phoneNumberId = usable.phone_number_id
       phoneNumber = usable.phone_number
