@@ -167,7 +167,7 @@ export function renderEmail(opts: {
 }): RenderedEmail {
   const name = opts.sender.name.trim() || opts.sender.email
   const firstName = name.split(/\s+/)[0]
-  const { width = 109, height = 86 } = opts.logoSize ?? {}
+  const { width = 136, height = 120 } = opts.logoSize ?? {}
   const site = opts.appUrl?.replace(/\/$/, "")
   const vaani = site ? `<a href="${escapeHtml(site)}" style="color:${MUTED};text-decoration:none;font-weight:600">Vaani</a>` : "Vaani"
 
@@ -206,7 +206,7 @@ ${preheader(plainButtons(opts.body))}
       <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#fafafa;border:1px solid #ededed;border-radius:16px">
         <tr>
           <td width="44" style="padding:16px 0 16px 16px">
-            <div style="width:44px;height:44px;border-radius:22px;background-color:${ACCENT};background-image:linear-gradient(135deg,#525252,#0a0a0a);color:#ffffff;font:600 15px/44px ${FONT};text-align:center;letter-spacing:0.02em">${escapeHtml(initials(name))}</div>
+            <div style="width:44px;height:44px;border-radius:22px;background-color:#262626;color:#ffffff;font:600 15px/44px ${FONT};text-align:center;letter-spacing:0.02em">${escapeHtml(initials(name))}</div>
           </td>
           <td style="padding:16px 16px 16px 14px">
             <p style="margin:0;font:600 15px/1.35 ${FONT};color:${INK}">${escapeHtml(name)}</p>

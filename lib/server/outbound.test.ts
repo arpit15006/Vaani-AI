@@ -156,16 +156,18 @@ describe("placing a call", () => {
     expect(placed[0].override).toEqual({ tts: { voice_id: "voiceXYZ" } })
   })
 
-  it("refuses the demo, late hours, bad numbers and a missing meeting", async () => {
+  it("refuses the demo, late hours and bad numbers; a missing meeting doesn't stop it", async () => {
     const demo = await createSession(db, TZ)
     await expect(startCall(db, demo, { name: "P", phone: "+919876543210", purpose: "message", message: "Hello there." }, { workspace: workspaceOf(demo), timeZone: TZ, place })).rejects.toThrow(/connected Google/)
     const me = await owner()
     const ws = workspaceOf(me)
     await expect(startCall(db, me, { name: "P", phone: "+919876543210", purpose: "message", message: "Hello there." }, { workspace: ws, timeZone: TZ, now: ist("22:30"), place })).rejects.toThrow(/too late/)
     await expect(startCall(db, me, { name: "P", phone: "12", purpose: "message", message: "Hello there." }, { workspace: ws, timeZone: TZ, now: ist("10:00"), place })).rejects.toThrow(/number/)
-    await expect(startCall(db, me, { name: "P", phone: "+919876543210", purpose: "remind", message: "Hello there.", meetingId: "nope" }, { workspace: ws, timeZone: TZ, now: ist("10:00"), place })).rejects.toThrow(/can't find that meeting/)
     expect(placed).toHaveLength(0)
     expect(await collections(db).outboundCalls.countDocuments()).toBe(0)
+    // A meeting that isn't there any more: the call still goes, without it.
+    const gone = await startCall(db, me, { name: "P", phone: "+919876543210", purpose: "remind", message: "Hello there.", meetingId: "nope" }, { workspace: ws, timeZone: TZ, now: ist("10:00"), place })
+    expect(gone.meeting).toBeUndefined()
   })
 
   it("keeps the line's refusal as a failed call with a sayable reason", async () => {
@@ -571,6 +573,39 @@ describe("a talk link by email or WhatsApp, talked through in the browser (free)
     expect(text.startsWith("*Vaani* · Arpit's assistant")).toBe(true)
     expect(text).toContain(url)
     expect(call.talk!.channels).toEqual(["email", "whatsapp"])
+  })
+
+  it("fills in a number or email she already knows, and goes without a meeting it can't find", async () => {
+    const me = await owner()
+    await addContact(db, me, { name: "Utkarsh", phone: "+919202773152", source: "iphone" })
+    const { ws, sent } = mailbox(me)
+    const call = await startCall(db, me, { name: "Utkarsh", email: "utkarsh@example.com", channels: ["email", "whatsapp"], purpose: "remind", message: "Meeting tomorrow at 10.", meetingId: "<meetingId>" }, { workspace: ws, timeZone: TZ, now: ist("21:30"), place })
+    expect(sent).toHaveLength(1)
+    expect(call.contact.phone).toBe("+919202773152")
+    expect(call.talk!.whatsappUrl!.startsWith("https://wa.me/919202773152")).toBe(true)
+    expect(call.meeting).toBeUndefined()
+    // Two people who fit the name: no guessing.
+    await addContact(db, me, { name: "Utkarsh Rao", phone: "+919000000002", source: "manual" })
+    const unsure = await startCall(db, me, { name: "Utkarsh", email: "u2@example.com", channels: ["email", "whatsapp"], purpose: "message", message: "Hello there." }, { workspace: ws, timeZone: TZ, now: ist("21:31"), place })
+    expect(unsure.talk!.whatsappUrl).toBeUndefined()
+  })
+
+  it("finds the meeting with that person when none was passed, and a reschedule becomes a change to approve", async () => {
+    const me = await owner()
+    const ws = mailbox(me).ws
+    const created = await ws.createEvent({ title: "Meeting with Utkarsh", start: "2026-10-02T10:00", end: "2026-10-02T11:00" })
+    await collections(db).sessions.updateOne({ _id: me._id }, { $set: { workspace: ws.snapshot() } })
+    const fresh = (await collections(db).sessions.findOne({ _id: me._id }))!
+    const call = await startCall(db, { ...fresh, google: me.google }, { name: "Utkarsh", email: "utkarsh@example.com", channels: ["email"], purpose: "remind", message: "Meeting tomorrow at 10." }, { workspace: ws, timeZone: TZ, now: ist("21:30"), place })
+    expect(call.meeting?.id).toBe(created.id)
+    // And when the meeting wasn't attached at the start, the outcome finds it.
+    await collections(db).outboundCalls.updateOne({ _id: call._id }, { $unset: { meeting: 1 } })
+    await talkStarted(db, call.talk!.token, "conv_findmeet1")
+    const done = await finishCall(db, (await collections(db).outboundCalls.findOne({ _id: call._id }))!, conversation({ conversation_id: "conv_findmeet1", analysis: { transcript_summary: "s", data_collection_results: { outcome: { value: "reschedule" }, proposed_time: { value: "2026-10-02 12:30" } } } }), ist("21:40"))
+    expect(done?.meeting?.id).toBe(created.id)
+    const proposal = await collections(db).proposals.findOne({ _id: done!.followUp!.proposalId })
+    expect(proposal).toMatchObject({ tool: "update_event", input: { eventId: created.id, newDate: "2026-10-02", newStartTime: "12:30" } })
+    expect(done?.outcome?.proposedEnd).toBe("2026-10-02T13:30")
   })
 
   it("sends a link at night too: nobody's phone rings", async () => {

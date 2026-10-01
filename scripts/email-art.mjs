@@ -1,5 +1,7 @@
 // Renders the logo in the header of emails Vaani sends: the mark over the
-// VAANI wordmark, white on transparent, for the dark header band. Writes the
+// VAANI wordmark, white on its own dark badge. The badge matters: Gmail's dark
+// mode flips the header band to light but leaves images alone, and a white
+// wordmark on transparent would vanish there. Writes the
 // PNG for in-app previews and a base64 module the server embeds (cid:) in
 // each email, so it shows even when a mail client blocks remote images.
 //
@@ -12,7 +14,7 @@ const SCALE = 3
 const html = `<style>
   @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@800&display=block');
   *{margin:0;box-sizing:border-box} html,body{background:transparent}
-  #logo{display:inline-flex;flex-direction:column;align-items:center;gap:12px;padding:2px 4px}
+  #logo{display:inline-flex;flex-direction:column;align-items:center;gap:12px;padding:16px 22px 18px;background:#141414;border:1px solid rgba(255,255,255,.1);border-radius:22px}
   .word{font-family:Orbitron,sans-serif;font-weight:800;font-size:22px;line-height:1;letter-spacing:.22em;margin-right:-.22em;color:#fafafa}
 </style>
 <div id="logo">

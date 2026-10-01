@@ -18,6 +18,9 @@ import { variablesFor } from "@/lib/voice/agent-def"
 import { soundsAlike } from "@/lib/voice/names"
 import { callbackFor, CONFIRM_CALL_SECS, plainError, confirmMessage, endFor, firstName, MAX_CALL_SECS, MINUTES_PER_MONTH, purposeLine, scriptFor, settle, spokenWhen, startProblem, asOutcome, parseProposedTime } from "@/lib/voice/outbound-rules"
 import { defaultCountryCode, formatPhone, normalizePhone, samePhone } from "@/lib/voice/phone"
+import { cachedContacts } from "@/lib/db/people"
+import { memoryOwner } from "@/lib/db/memories"
+import { buildDirectory, findPeople } from "@/lib/people/directory"
 import type { Contact, Workspace } from "@/lib/workspace/types"
 import { apnsConfig, createVoipSender } from "./apns"
 import { ringPhones } from "./calls"
@@ -175,6 +178,39 @@ export function matchPhones(name: string, saved: PhoneContactDoc[], google: Cont
   return out.sort((a, b) => b.score - a.score).slice(0, 5)
 }
 
+/** The next meeting with this person in the coming week (by name in the title, or their address among the guests), if just one fits. */
+async function meetingWith(workspace: Workspace, name: string, email: string | undefined, localNow: string): Promise<OutboundCallDoc["meeting"]> {
+  const first = firstName(name).toLowerCase()
+  if (first.length < 2) return undefined
+  const events = await workspace.listEvents({ from: localNow, to: addMinutes(localNow, 7 * 24 * 60) }).catch(() => [])
+  const word = new RegExp(`\\b${first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i")
+  const theirs = events.filter((e) => e.end > localNow && (word.test(e.title) || (email && (e.attendees ?? []).some((a) => a.toLowerCase().includes(email)))))
+  if (theirs.length !== 1) return undefined
+  const e = theirs[0]
+  return { id: e.id, title: e.title.slice(0, 120), start: e.start, end: e.end }
+}
+
+/**
+ * A number and an email for someone, from the people Vaani knows: contacts saved for her (from the
+ * iPhone or typed in), then Google contacts. Only a clear match counts: one person, a strong name match.
+ */
+async function knownReach(db: Db, session: SessionDoc, workspace: Workspace, name: string, email: string | undefined, timeZone: string): Promise<{ phone?: string; email?: string }> {
+  const saved = await listContacts(db, session)
+  const byEmail = email ? saved.find((c) => c.email === email) : undefined
+  if (byEmail) return { phone: byEmail.phone, email: byEmail.email }
+  const google = session.google ? await cachedContacts(db, memoryOwner(session).owner, () => workspace.listContacts()) : []
+  const phones = matchPhones(name, saved, google, defaultCountryCode(timeZone)).filter((m) => m.score >= 0.9)
+  const people = new Set(phones.map((m) => m.name.toLowerCase()))
+  const out: { phone?: string; email?: string } = {}
+  if (phones.length && people.size === 1) out.phone = phones[0].phone
+  if (!email) {
+    const matches = findPeople(buildDirectory({ contacts: google, ownerEmail: workspace.owner().email }), name).filter((m) => m.score >= 0.9)
+    if (matches.length && new Set(matches.map((m) => m.email)).size === 1) out.email = matches[0].email
+    else if (phones[0]?.email && people.size === 1) out.email = phones[0].email
+  }
+  return out
+}
+
 // ---- Placing a call ----
 
 export interface CallInput {
@@ -211,10 +247,9 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
   const local = nowLocal(deps.timeZone, now)
   const today = local.slice(0, 10)
   const line = lineOf(setup)!
-  const phone = input.phone?.trim() ? normalizePhone(input.phone, defaultCountryCode(deps.timeZone)) : null
-  if (input.phone?.trim() && !phone) throw new OutboundError("That number doesn't look right. Tell me the number with its country code.", 400)
-  if (!phone && line.kind !== "link") throw new OutboundError("I don't have a usable number for them. Tell me the number with its country code.", 400)
   const name = input.name.trim().replace(/\s+/g, " ").slice(0, 80)
+  let phone = input.phone?.trim() ? normalizePhone(input.phone, defaultCountryCode(deps.timeZone)) : null
+  if (input.phone?.trim() && !phone) throw new OutboundError("That number doesn't look right. Tell me the number with its country code.", 400)
   const message = input.message.trim().replace(/\s+/g, " ").slice(0, 600)
   if (!name || !message) throw new OutboundError("I need a name and what to tell them.", 400)
   // The connected account's own name: the sandbox's owner is someone else.
@@ -223,10 +258,20 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
   const givenEmail = input.email?.trim().toLowerCase()
   if (givenEmail && !EMAIL_RE.test(givenEmail)) throw new OutboundError("That email address doesn't look right.", 400)
 
+  // Whatever the model left out (it sometimes drops the number on a retry), filled in from people
+  // she already knows, but only when one person clearly fits the name.
+  const wanted = input.channels?.length ? input.channels : (["email", "whatsapp"] as TalkChannel[])
+  let known: { phone?: string; email?: string } = {}
+  if ((!phone && (line.kind !== "link" || wanted.includes("whatsapp"))) || (!givenEmail && line.kind === "link" && wanted.includes("email"))) {
+    known = await knownReach(db, session, deps.workspace, name, givenEmail, deps.timeZone).catch(() => ({}))
+  }
+  if (!phone && known.phone) phone = known.phone
+  if (!phone && line.kind !== "link") throw new OutboundError("I don't have a usable number for them. Tell me the number with its country code.", 400)
+
   const col = collections(db).outboundCalls
   const dayStart = new Date(now.getTime() - DAY_MS)
   const saved = phone ? await collections(db).phoneContacts.findOne({ sessionId: session._id, phone }) : givenEmail ? await collections(db).phoneContacts.findOne({ sessionId: session._id, email: givenEmail }) : null
-  const email = givenEmail || saved?.email || undefined
+  const email = givenEmail || saved?.email || known.email || undefined
   // A talk link: by email when there's an address, on WhatsApp when there's a number, as asked.
   let channels: TalkChannel[] = []
   if (line.kind === "link") {
@@ -247,11 +292,14 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
 
   // The meeting, and times she may offer, from the calendar as it is right now.
   let meeting: OutboundCallDoc["meeting"]
-  if (input.meetingId) {
+  // A meeting id she couldn't have looked up ("<meetingId>") or one that's gone: the message still
+  // carries the details, so it goes without the calendar link rather than not at all.
+  if (input.meetingId && /^[A-Za-z0-9_@.-]{3,200}$/.test(input.meetingId)) {
     const e = await deps.workspace.getEvent(input.meetingId).catch(() => null)
-    if (!e) throw new OutboundError("I can't find that meeting in the calendar any more.", 404)
-    meeting = { id: e.id, title: e.title.slice(0, 120), start: e.start, end: e.end }
+    if (e) meeting = { id: e.id, title: e.title.slice(0, 120), start: e.start, end: e.end }
   }
+  // About a meeting but none came with it: the one coming up with this person, if there's exactly one.
+  if (!meeting && (input.purpose === "remind" || input.purpose === "reschedule")) meeting = await meetingWith(deps.workspace, name, givenEmail, local)
   const mayReschedule = Boolean(input.mayReschedule) || input.purpose === "reschedule"
   let options: { start: string; end: string }[] = []
   if (mayReschedule) {
@@ -507,6 +555,16 @@ export async function finishCall(db: Db, call: OutboundCallDoc, conv: Conversati
   // A reschedule becomes a proposal: the same card, undo log and clash checks as every other change.
   let proposalId: string | undefined
   const o = claimed.outcome!
+  // They asked to move a meeting the call didn't carry: find it now, so there's a change to approve.
+  if (o.kind === "reschedule" && o.proposedStart && !claimed.meeting) {
+    const found = await meetingWith(buildWorkspace(session, claimed.timeZone), claimed.contact.name, claimed.contact.email, nowLocal(claimed.timeZone, now)).catch(() => undefined)
+    if (found) {
+      const proposedEnd = endFor(o.proposedStart, found)
+      await col.updateOne({ _id: claimed._id }, { $set: { meeting: found, "outcome.proposedEnd": proposedEnd } })
+      claimed.meeting = found
+      o.proposedEnd = proposedEnd
+    }
+  }
   if (o.kind === "reschedule" && o.proposedStart && claimed.meeting) {
     try {
       const p = await propose(db, session, {
