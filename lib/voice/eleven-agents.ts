@@ -110,6 +110,30 @@ export function placeCall(p: { agentId: string; phoneNumberId: string; to: strin
   )
 }
 
+/**
+ * The call script that streams an answered Twilio call to the agent (no SIP, no number import):
+ * ElevenLabs opens the conversation with these variables and returns the TwiML to hand Twilio.
+ */
+export async function registerTwilioCall(p: { agentId: string; from: string; to: string; variables: Record<string, string | number | boolean>; override?: Record<string, unknown> }): Promise<{ twiml: string; conversationId: string | null }> {
+  const key = process.env.ELEVENLABS_API_KEY
+  if (!key) throw new AgentsError("ElevenLabs isn't set up.", 503)
+  const res = await fetch(`${API}/v1/convai/twilio/register-call`, {
+    method: "POST",
+    headers: { "xi-api-key": key, "content-type": "application/json" },
+    body: JSON.stringify({
+      agent_id: p.agentId,
+      from_number: p.from,
+      to_number: p.to,
+      direction: "outbound",
+      conversation_initiation_client_data: { dynamic_variables: p.variables, ...(p.override && Object.keys(p.override).length && { conversation_config_override: p.override }) },
+    }),
+    signal: AbortSignal.timeout(10_000),
+  })
+  const text = await res.text()
+  if (!res.ok || !text.includes("<Response")) throw new AgentsError(`register-call: ${res.status} ${text.slice(0, 200)}`, res.status || 502)
+  return { twiml: text, conversationId: text.match(/name="conversation_id" value="([^"]+)"/)?.[1] ?? null }
+}
+
 export interface Conversation {
   conversation_id: string
   status: "initiated" | "in-progress" | "processing" | "done" | "failed"

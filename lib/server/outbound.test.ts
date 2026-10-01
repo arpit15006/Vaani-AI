@@ -356,6 +356,7 @@ describe("dialled by us, handed over by SIP (a Twilio trial)", () => {
     process.env.TWILIO_ACCOUNT_SID = "AC1"
     process.env.TWILIO_AUTH_TOKEN = "tok"
     process.env.TWILIO_FROM_NUMBER = "+17372508034"
+    process.env.VOICE_LINE = "sip"
   }
   beforeEach(() => {
     dialed.splice(0)
@@ -438,6 +439,7 @@ describe("dialled by us into a conference the agent joins (a Twilio trial)", () 
     process.env.TWILIO_ACCOUNT_SID = "AC1"
     process.env.TWILIO_AUTH_TOKEN = "tok"
     process.env.TWILIO_FROM_NUMBER = "+17372508034"
+    process.env.VOICE_LINE = "sip"
   }
   beforeEach(() => {
     dialed.splice(0)
@@ -482,5 +484,50 @@ describe("dialled by us into a conference the agent joins (a Twilio trial)", () 
     await twimlFor(db, call._id, {}, ist("10:00:20"))
     expect(await joinAgent(db, call._id, { joinSip: async () => ({ success: false, message: "No route" }) }, ist("10:00:21"))).toBe(false)
     expect((await collections(db).outboundCalls.findOne({ _id: call._id }))?.error).toContain("No route")
+  })
+})
+
+describe("dialled by us, streamed to the agent (a Twilio trial)", () => {
+  const dialed: { to: string; url: string }[] = []
+  const fakeDial = async (_c: unknown, p: { to: string; url: string }) => {
+    dialed.push(p)
+    return { sid: `CA${dialed.length}`, status: "queued" as const }
+  }
+  beforeEach(async () => {
+    dialed.splice(0)
+    placed.splice(0)
+    await collections(db).voiceSetup.updateOne({ _id: "eleven" }, { $unset: { phoneNumberId: 1, phoneNumber: 1, conf: 1, sip: 1 } })
+    const { forgetSetupCache } = await import("./outbound")
+    forgetSetupCache()
+    process.env.TWILIO_ACCOUNT_SID = "AC1"
+    process.env.TWILIO_AUTH_TOKEN = "tok"
+    process.env.TWILIO_FROM_NUMBER = "+17372508034"
+    delete process.env.VOICE_LINE
+  })
+
+  it("on answer, opens the agent's conversation with the call's variables and returns its stream script", async () => {
+    const me = await owner()
+    const call = await startCall(db, me, { name: "Priya Sharma", phone: "+919876543210", purpose: "message", message: "The deck is sent." }, { workspace: workspaceOf(me), timeZone: TZ, now: ist("10:00"), place, dial: fakeDial })
+    expect(call.provider).toBe("twilio_stream")
+    expect(dialed[0].to).toBe("+919876543210")
+    const asked: { from: string; to: string; variables: Record<string, unknown> }[] = []
+    const xml = await twimlFor(db, call._id, { CallSid: "CA1" }, ist("10:00:20"), {
+      register: async (p) => {
+        asked.push(p)
+        return { twiml: '<Response><Connect><Stream url="wss://x"><Parameter name="conversation_id" value="conv_s1" /></Stream></Connect></Response>', conversationId: "conv_s1" }
+      },
+    })
+    expect(xml).toContain("<Stream")
+    expect(asked[0]).toMatchObject({ from: "+17372508034", to: "+919876543210", variables: { call_id: call._id, contact_name: "Priya" } })
+    expect((await collections(db).outboundCalls.findOne({ _id: call._id }))?.conversationId).toBe("conv_s1")
+    expect(await finishFromWebhook(db, conversation({ conversation_id: "conv_s1", analysis: { transcript_summary: "Told.", data_collection_results: { outcome: { value: "agreed" } } } }))).toBe(true)
+  })
+
+  it("apologises when the agent can't be reached, and keeps why", async () => {
+    const me = await owner()
+    const call = await startCall(db, me, { name: "Priya", phone: "+919876543210", purpose: "message", message: "Hello there." }, { workspace: workspaceOf(me), timeZone: TZ, now: ist("10:00"), place, dial: fakeDial })
+    const xml = await twimlFor(db, call._id, {}, ist("10:00:20"), { register: async () => { throw new Error("down") } })
+    expect(xml).toContain("<Say>")
+    expect((await collections(db).outboundCalls.findOne({ _id: call._id }))?.error).toContain("down")
   })
 })

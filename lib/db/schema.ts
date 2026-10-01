@@ -433,7 +433,7 @@ export interface OutboundCallDoc {
    * "eleven": ElevenLabs dialled through its imported number; "twilio_conf": we dialled with Twilio into a
    * conference the agent dials into over SIP; "twilio_sip": we dialled and handed over by SIP (paid accounts).
    */
-  provider?: "eleven" | "twilio_conf" | "twilio_sip"
+  provider?: "eleven" | "twilio_stream" | "twilio_conf" | "twilio_sip"
   /** The conference path: when the agent was asked to dial in. */
   agentJoinedAt?: Date
   conversationId?: string

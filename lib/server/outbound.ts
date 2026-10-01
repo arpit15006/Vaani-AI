@@ -11,7 +11,7 @@ import type { CallBriefingDoc, OutboundCallDoc, OutboundPurpose, PhoneContactDoc
 import { SESSION_TTL_MS } from "@/lib/db/sessions"
 import { findConflicts, findFreeSlots } from "@/lib/scheduling"
 import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
-import { agentsConfigured, AgentsError, getConversation, placeCall, placeSipCall, type Conversation } from "@/lib/voice/eleven-agents"
+import { agentsConfigured, AgentsError, getConversation, placeCall, placeSipCall, registerTwilioCall, type Conversation } from "@/lib/voice/eleven-agents"
 import { afterDialTwiml, callStatus, conferenceTwiml, dial, scriptToken, sipHandoverTwiml, sorryTwiml, twilioConfig, type TwilioCallStatus } from "@/lib/voice/twilio"
 import { variablesFor } from "@/lib/voice/agent-def"
 import { soundsAlike } from "@/lib/voice/names"
@@ -67,9 +67,11 @@ export async function unavailableReason(db: Db, session: SessionDoc): Promise<st
 }
 
 /** How calls go out: through ElevenLabs' imported number, or dialled by us with Twilio and handed over by SIP. */
-function lineOf(setup: VoiceSetupDoc | null): { kind: "eleven"; phoneNumberId: string } | { kind: "twilio_conf"; phoneNumberId: string } | { kind: "twilio_sip"; sipNumber: string } | null {
+function lineOf(setup: VoiceSetupDoc | null): { kind: "eleven"; phoneNumberId: string } | { kind: "twilio_stream" } | { kind: "twilio_conf"; phoneNumberId: string } | { kind: "twilio_sip"; sipNumber: string } | null {
   if (!setup?.agentId) return null
   if (setup.phoneNumberId) return { kind: "eleven", phoneNumberId: setup.phoneNumberId }
+  // No importable number (a Twilio trial): we dial, and the answered call's audio is streamed to the agent.
+  if (twilioConfig() && process.env.VOICE_LINE !== "sip") return { kind: "twilio_stream" }
   if (setup.conf && twilioConfig()) return { kind: "twilio_conf", phoneNumberId: setup.conf.phoneNumberId }
   if (setup.sip && twilioConfig()) return { kind: "twilio_sip", sipNumber: setup.sip.number }
   return null
@@ -497,7 +499,7 @@ export async function checkCall(db: Db, call: OutboundCallDoc, now = new Date())
   const age = now.getTime() - (call.startedAt ?? call.createdAt).getTime()
   if (!call.conversationId) {
     // Dialled by us: until the person answers there's no conversation, so Twilio's word is what there is.
-    if ((call.provider === "twilio_sip" || call.provider === "twilio_conf") && call.callSid && !(call.checkedAt && now.getTime() - call.checkedAt.getTime() < CHECK_EVERY_MS)) {
+    if (call.provider?.startsWith("twilio_") && call.callSid && !(call.checkedAt && now.getTime() - call.checkedAt.getTime() < CHECK_EVERY_MS)) {
       await col.updateOne({ _id: call._id }, { $set: { checkedAt: now } })
       const tw = twilioConfig()
       const st = tw ? await callStatus(tw, call.callSid).catch(() => null) : null
@@ -550,7 +552,7 @@ export async function finishFromWebhook(db: Db, conv: Conversation, now = new Da
 // ---- The SIP path: Twilio dials, ElevenLabs answers ----
 
 /** The call script Twilio fetches when the person picks up: hand the call to the agent, or apologise if it's too late. */
-export async function twimlFor(db: Db, callId: string, form: Record<string, string>, now = new Date()): Promise<string> {
+export async function twimlFor(db: Db, callId: string, form: Record<string, string>, now = new Date(), deps: { register?: typeof registerTwilioCall } = {}): Promise<string> {
   const call = /^oc_[a-f0-9]{12}$/.test(callId) ? await collections(db).outboundCalls.findOne({ _id: callId }) : null
   const setup = await voiceSetup(db)
   // The hand-over is over: Twilio tells us how it went (the SIP response code is the only diagnostic a trial account gets).
@@ -563,6 +565,18 @@ export async function twimlFor(db: Db, callId: string, form: Record<string, stri
   if (form.AnsweredBy?.startsWith("machine")) await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { carrierStatus: "machine" } })
   await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { answeredAt: now, updatedAt: now, ...(form.CallSid && !call.callSid && { callSid: form.CallSid }) } })
   const action = `${setup.baseUrl}/api/voice/twiml/${call._id}?k=${scriptToken(call._id, process.env.VOICE_TOOL_SECRET ?? "")}`
+  // The stream path: ElevenLabs opens the conversation with the call's variables and gives the script that streams to it.
+  if (call.provider === "twilio_stream") {
+    const tw = twilioConfig()
+    try {
+      const r = await (deps.register ?? registerTwilioCall)({ agentId: setup.agentId, from: tw?.from ?? "", to: call.contact.phone, variables: call.initiation?.variables ?? { call_id: call._id }, override: call.initiation?.override })
+      await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { ...(r.conversationId && { conversationId: r.conversationId }), agentJoinedAt: now, updatedAt: now } })
+      return r.twiml
+    } catch (err) {
+      await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { error: `The agent couldn't join: ${err instanceof Error ? err.message : "unknown"}`.slice(0, 300), updatedAt: now } })
+      return sorryTwiml()
+    }
+  }
   // The conference path: they wait in the room a moment while the agent dials in (the route schedules joinAgent).
   if (call.provider === "twilio_conf" && setup.conf) return conferenceTwiml(roomOf(call._id), { greet: true })
   if (!setup.sip) return sorryTwiml()
