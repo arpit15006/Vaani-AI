@@ -302,7 +302,7 @@ nonisolated struct ConfirmResult: Decodable, Sendable {
     let proposals: [Proposal]
 }
 
-// MARK: Calls she makes
+// MARK: People she reaches (calls and talk links)
 
 /// A phone call Vaani makes (or made) for the user, as served by GET /api/voice/calls.
 nonisolated struct OutboundCall: Codable, Equatable, Identifiable, Sendable {
@@ -396,21 +396,58 @@ nonisolated struct OutboundCall: Codable, Equatable, Identifiable, Sendable {
 
     /// Still on the line, or about to be: worth polling.
     var isLive: Bool { status == "queued" || status == "calling" }
+    /// A WhatsApp or email link they open to talk to Vaani in the browser (not a phone call).
+    var isLink: Bool { via == "link" }
 
+    /// How it's going, in plain words.
     var statusLabel: String {
-        if via == "link" {
+        if isLink {
             if isLive { return openedAt == nil ? "Link sent" : "Talking…" }
             if status == "no_answer" { return "Not opened" }
         }
         return switch status {
         case "queued": "Calling soon"
         case "calling": "Calling…"
-        case "done": "Done"
+        case "done": "Talked"
         case "no_answer": "No answer"
         case "voicemail": "Voicemail"
-        case "failed": "Couldn't connect"
-        default: status.capitalized
+        case "failed": "Didn't go through"
+        default: status.replacingOccurrences(of: "_", with: " ").capitalized
         }
+    }
+
+    /// Why it didn't go through: the server's sentence when it's a plain one from Vaani,
+    /// never a provider's code or message ("ContentSid Required").
+    var problem: String {
+        Self.plainSentence(error) ?? (isLink ? "The message couldn't be sent." : "The call couldn't be made.")
+    }
+
+    /// The text when it reads as a sentence for people: several words, no codes, ids or provider jargon.
+    static func plainSentence(_ text: String?) -> String? {
+        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, text.count <= 220 else { return nil }
+        let words = text.split(whereSeparator: \.isWhitespace)
+        guard words.count >= 3, let first = text.first, first.isUppercase, let last = text.last, ".!?".contains(last) else { return nil }
+        // Symbols that only show up in code, URLs and provider payloads.
+        if ["{", "}", "[", "]", "<", ">", "=", "_", "://", "\\"].contains(where: { text.contains($0) }) { return nil }
+        let jargon: Set<String> = ["twilio", "sid", "contentsid", "http", "https", "api", "exception", "null", "undefined", "nil", "json", "payload", "token", "errno", "stack"]
+        let fine: Set<String> = ["WhatsApp", "iPhone", "FaceTime", "iCloud"]
+        for word in words {
+            let w = word.trimmingCharacters(in: .punctuationCharacters.union(.symbols))
+            guard !w.isEmpty, !fine.contains(w) else { continue }
+            if jargon.contains(w.lowercased()) { return nil }
+            // An error number (21608), but not a phone number written with spaces.
+            if w.filter(\.isNumber).count >= 5, !w.hasPrefix("+") { return nil }
+            // An identifier: camelCase or PascalCase inside a word (ContentSid, messageId).
+            let inner = w.dropFirst()
+            if inner.contains(where: \.isUppercase), inner.contains(where: \.isLowercase) { return nil }
+            // Letters and digits mixed (HX12ab), apart from a time like "8am".
+            if w.contains(where: \.isNumber), w.contains(where: \.isLetter) {
+                let lw = w.lowercased()
+                let isTime = (lw.hasSuffix("am") || lw.hasSuffix("pm")) && lw.dropLast(2).allSatisfy { $0.isNumber || $0 == ":" || $0 == "." }
+                if !isTime { return nil }
+            }
+        }
+        return text
     }
 
     /// One line on what came of the call.
@@ -424,8 +461,8 @@ nonisolated struct OutboundCall: Codable, Equatable, Identifiable, Sendable {
         case "callback_later": return "Couldn't talk; try later"
         case "no_answer": return "No answer"
         default:
-            if status == "failed" { return error ?? "Couldn't connect" }
-            if status == "no_answer" { return "No answer" }
+            if status == "failed" { return problem }
+            if status == "no_answer" { return isLink ? "They didn't open the link" : "No answer" }
             if status == "voicemail" { return "Left a voicemail" }
             return summary ?? "Finished"
         }

@@ -2,168 +2,8 @@ import Contacts
 import ContactsUI
 import SwiftUI
 
-/// On the home screen: the calls she makes for you (minutes left, the latest few),
-/// and the people she's allowed to phone.
-struct CallsCard: View {
-    @Environment(AppState.self) private var app
-    @State private var showingAll = false
-    @State private var picking = false
-    @State private var typing = false
-    @State private var problems: [String] = []
-    @State private var saving = false
-    @State private var detail: OutboundCall?
-
-    private var recent: [OutboundCall] { Array((app.voice?.calls ?? []).prefix(3)) }
-
-    var body: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack {
-                    Eyebrow(text: "Calls she makes")
-                    Spacer()
-                    if !(app.voice?.calls ?? []).isEmpty {
-                        Button("See all") { showingAll = true }
-                            .font(Theme.sans(13, .medium))
-                            .foregroundStyle(Theme.secondary)
-                            .frame(minHeight: 44)
-                    }
-                }
-
-                if let voice = app.voice {
-                    if voice.available {
-                        Text("\(voice.minutesLeft) of \(voice.minutesPerMonth) minutes left this month")
-                            .font(Theme.sans(15))
-                            .foregroundStyle(Theme.secondary)
-                            .monospacedDigit()
-                    } else {
-                        Text(voice.reason ?? "Calls aren't available for this account yet.")
-                            .font(Theme.sans(15))
-                            .foregroundStyle(Theme.tertiary)
-                    }
-                } else {
-                    Text("Checking…")
-                        .font(Theme.sans(15))
-                        .foregroundStyle(Theme.tertiary)
-                }
-
-                if !recent.isEmpty {
-                    VStack(spacing: 0) {
-                        ForEach(recent) { call in
-                            Button { detail = call } label: { OutboundCallRow(call: call) }
-                                .pressable()
-                            if let url = call.whatsappUrl, call.openedAt == nil {
-                                WhatsAppButton(url: url).padding(.leading, 48).padding(.bottom, 10)
-                            } else if let url = call.followUp?.whatsappUrl {
-                                WhatsAppButton(url: url, label: "Send the confirmation").padding(.leading, 48).padding(.bottom, 10)
-                            }
-                            if call.id != recent.last?.id { Divider().overlay(Theme.hairline).padding(.leading, 48) }
-                        }
-                    }
-                }
-
-                // Who she may call
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("People she can call").font(Theme.sans(13)).foregroundStyle(Theme.tertiary)
-                    if app.contacts.isEmpty {
-                        Text("No one yet. Add someone and she can ring them for you.")
-                            .font(Theme.sans(14))
-                            .foregroundStyle(Theme.secondary)
-                    } else {
-                        ScrollView(.horizontal) {
-                            HStack(spacing: 8) {
-                                ForEach(app.contacts) { c in
-                                    ContactChip(contact: c) { remove(c) }
-                                }
-                            }
-                        }
-                        .scrollIndicators(.hidden)
-                        .scrollClipDisabled()
-                    }
-                    HStack(spacing: 10) {
-                        Button {
-                            picking = true
-                        } label: {
-                            Label("From Contacts", systemImage: "person.crop.circle.badge.plus")
-                                .font(Theme.sans(15, .medium))
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .buttonStyle(.glass)
-                        Button {
-                            typing = true
-                        } label: {
-                            Label("Type a number", systemImage: "keyboard")
-                                .font(Theme.sans(15, .medium))
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .buttonStyle(.glass)
-                    }
-                    .disabled(saving)
-                    if saving {
-                        HStack(spacing: 8) {
-                            ProgressView().tint(Theme.secondary)
-                            Text("Saving…").font(Theme.sans(13)).foregroundStyle(Theme.secondary)
-                        }
-                    }
-                    ForEach(problems, id: \.self) { p in
-                        Label(p, systemImage: "exclamationmark.circle")
-                            .font(Theme.sans(13))
-                            .foregroundStyle(Theme.attention)
-                    }
-                    Text("Say “call Priya and remind her about tomorrow” on a call or in chat. She reads you the script first and never agrees to anything without you.")
-                        .font(Theme.sans(12))
-                        .foregroundStyle(Theme.tertiary)
-                }
-            }
-        }
-        .animation(.smooth, value: problems)
-        .animation(.smooth, value: app.contacts)
-        .sheet(isPresented: $showingAll) {
-            CallsView()
-                .presentationDetents([.large])
-                .presentationBackground(.ultraThinMaterial)
-                .presentationCornerRadius(32)
-        }
-        .sheet(item: $detail) { call in
-            NavigationStack { OutboundCallDetail(call: call) }
-                .presentationDetents([.large])
-                .presentationBackground(.ultraThinMaterial)
-                .presentationCornerRadius(32)
-        }
-        .sheet(isPresented: $picking) {
-            ContactPicker(onPick: add) { picking = false }
-                .ignoresSafeArea()
-        }
-        .sheet(isPresented: $typing) {
-            NewContactSheet { name, phone, email in add([(name, phone, email)]) }
-                .presentationDetents([.height(380), .large])
-                .presentationBackground(.ultraThinMaterial)
-                .presentationCornerRadius(32)
-        }
-    }
-
-    private func add(_ people: [(name: String, phone: String, email: String?)]) {
-        guard !people.isEmpty else { return }
-        Task {
-            saving = true
-            do {
-                problems = try await app.add(contacts: people)
-            } catch {
-                problems = [error.localizedDescription]
-            }
-            saving = false
-        }
-    }
-
-    private func remove(_ c: PhoneContact) {
-        Task {
-            do {
-                try await app.remove(contact: c)
-            } catch {
-                problems = [error.localizedDescription]
-            }
-        }
-    }
-}
+// The pieces of the People page: a conversation's row and its page, the
+// people she may reach, and the ways to add them.
 
 /// WhatsApp can't be sent for you: this opens it with Vaani's message filled in.
 struct WhatsAppButton: View {
@@ -186,18 +26,19 @@ struct WhatsAppButton: View {
     }
 }
 
-/// One call: who, how it's going, and what came of it.
-private struct OutboundCallRow: View {
+/// One conversation: who, how it's going, and what came of it.
+struct OutboundCallRow: View {
     let call: OutboundCall
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: symbol)
+            Image(systemName: call.symbol)
                 .font(.system(size: 15))
-                .foregroundStyle(tint)
+                .foregroundStyle(call.tint)
                 .symbolEffect(.pulse, options: .repeating, isActive: call.status == "calling")
                 .frame(width: 34, height: 34)
                 .background(Circle().fill(Theme.raised))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(call.contact.name).font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text).lineLimit(1)
@@ -207,26 +48,44 @@ private struct OutboundCallRow: View {
                 Text(call.outcomeLine).font(Theme.sans(13)).foregroundStyle(Theme.secondary).lineLimit(1)
             }
             Spacer()
-            Image(systemName: "chevron.right").foregroundStyle(Theme.tertiary)
+            if let when = call.created {
+                Text(when.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))
+                    .font(Theme.sans(12))
+                    .foregroundStyle(Theme.tertiary)
+                    .lineLimit(1)
+            }
+            Image(systemName: "chevron.right").foregroundStyle(Theme.tertiary).accessibilityHidden(true)
         }
         .padding(.vertical, 10)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(call.contact.name), \(call.isLink ? "by link" : "by phone"), \(call.statusLabel). \(call.outcomeLine)")
     }
+}
 
-    private var symbol: String {
-        if call.via == "link", call.isLive { return call.openedAt == nil ? "link" : "waveform" }
-        return switch call.status {
+extension OutboundCall {
+    /// A link (sent, being talked through) or a phone call, and how it went.
+    var symbol: String {
+        if isLink {
+            return switch status {
+            case "queued": "link"
+            case "calling": openedAt == nil ? "link" : "waveform"
+            case "done": "waveform"
+            case "failed": "exclamationmark.circle"
+            default: "link.badge.plus"
+            }
+        }
+        return switch status {
         case "queued", "calling": "phone.fill"
         case "no_answer": "phone.down.fill"
         case "voicemail": "recordingtape"
-        case "failed": "phone.badge.waveform.fill"
+        case "failed": "exclamationmark.circle"
         default: "checkmark"
         }
     }
 
-    private var tint: Color {
-        switch call.status {
+    var tint: Color {
+        switch status {
         case "queued", "calling": Theme.live
         case "failed": Theme.hangUp
         case "done": Theme.answer
@@ -235,8 +94,8 @@ private struct OutboundCallRow: View {
     }
 }
 
-/// A person she may call: first name and number, long-press to remove.
-private struct ContactChip: View {
+/// A person she may reach: first name and number, touch and hold to remove.
+struct ContactChip: View {
     let contact: PhoneContact
     var remove: () -> Void
 
@@ -247,6 +106,7 @@ private struct ContactChip: View {
                 .foregroundStyle(Theme.ink)
                 .frame(width: 26, height: 26)
                 .background(Circle().fill(Theme.text))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
                 Text(contact.firstName).font(Theme.sans(14, .medium)).foregroundStyle(Theme.text).lineLimit(1)
                 Text(contact.shown).font(Theme.sans(12)).foregroundStyle(Theme.secondary).lineLimit(1)
@@ -266,78 +126,9 @@ private struct ContactChip: View {
     }
 }
 
-/// Every call she's made, newest first. Tap one for the script, the outcome and the transcript.
-struct CallsView: View {
-    @Environment(AppState.self) private var app
-    @Environment(\.dismiss) private var dismiss
-    @State private var detail: OutboundCall?
-
-    private var calls: [OutboundCall] { app.voice?.calls ?? [] }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if calls.isEmpty {
-                    ContentUnavailableView("No calls yet", systemImage: "phone.arrow.up.right", description: Text("Ask her on a call or in chat: “call Priya and remind her about tomorrow”."))
-                        .listRowBackground(Color.clear)
-                } else {
-                    ForEach(groups, id: \.title) { group in
-                        Section(group.title) {
-                            ForEach(group.calls) { call in
-                                Button { detail = call } label: { OutboundCallRow(call: call) }
-                                    .listRowBackground(Color.white.opacity(0.04))
-                            }
-                        }
-                    }
-                    if let voice = app.voice {
-                        Section {
-                            HStack {
-                                Label("This month", systemImage: "clock")
-                                Spacer()
-                                Text("\(voice.minutesLeft) of \(voice.minutesPerMonth) min left")
-                                    .foregroundStyle(Theme.secondary)
-                                    .monospacedDigit()
-                            }
-                            .font(Theme.sans(15))
-                            .listRowBackground(Color.white.opacity(0.04))
-                        } footer: {
-                            Text("Each call is cut off after three minutes, and she only rings people between 8 am and 9 pm their time. What was said is kept for a month.")
-                                .font(Theme.sans(12))
-                        }
-                    }
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .navigationTitle("Calls she made")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .refreshable { await app.loadVoice() }
-            .sheet(item: $detail) { call in
-                NavigationStack { OutboundCallDetail(call: call) }
-                    .presentationDetents([.large])
-                    .presentationBackground(.ultraThinMaterial)
-                    .presentationCornerRadius(32)
-            }
-        }
-        .task { await app.loadVoice() }
-    }
-
-    private var groups: [(title: String, calls: [OutboundCall])] {
-        let cal = Calendar.current
-        var out: [(title: String, calls: [OutboundCall])] = []
-        for call in calls {
-            let day = call.created ?? .now
-            let title = cal.isDateInToday(day) ? "Today" : cal.isDateInYesterday(day) ? "Yesterday" : day.formatted(.dateTime.month(.wide).year())
-            if out.last?.title == title { out[out.count - 1].calls.append(call) } else { out.append((title, [call])) }
-        }
-        return out
-    }
-}
-
-/// The call read back: the script she used, what came of it, and the conversation.
+/// A conversation read back: what she said she'd say, what came of it, and what was said.
 struct OutboundCallDetail: View {
     @Environment(AppState.self) private var app
-    @Environment(\.dismiss) private var dismiss
     let call: OutboundCall
 
     /// The latest copy, when the app has one (it keeps polling while she's on the line).
@@ -357,9 +148,10 @@ struct OutboundCallDetail: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Eyebrow(text: call.isLive ? "Right now" : "Outcome")
                     HStack(spacing: 10) {
-                        Image(systemName: "phone.fill")
-                            .foregroundStyle(call.isLive ? Theme.live : Theme.text)
+                        Image(systemName: call.symbol)
+                            .foregroundStyle(call.isLive ? Theme.live : call.tint)
                             .symbolEffect(.pulse, options: .repeating, isActive: call.status == "calling")
+                            .accessibilityHidden(true)
                         Text(call.statusLabel).font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text)
                     }
                     Text(call.outcomeLine).font(Theme.sans(16)).foregroundStyle(Theme.text).lineSpacing(3)
@@ -385,8 +177,8 @@ struct OutboundCallDetail: View {
                     if let f = call.followUp, f.status == "waiting" {
                         Text("She'll ask you before anything changes.").font(Theme.sans(13)).foregroundStyle(Theme.tertiary)
                     }
-                    if let error = call.error, call.status == "failed" {
-                        Text(error).font(Theme.sans(13)).foregroundStyle(Theme.hangUp)
+                    if call.status == "failed", call.problem != call.outcomeLine {
+                        Text(call.problem).font(Theme.sans(13)).foregroundStyle(Theme.hangUp)
                     }
                 }
 
@@ -400,7 +192,7 @@ struct OutboundCallDetail: View {
                 }
 
                 VStack(alignment: .leading, spacing: 12) {
-                    Eyebrow(text: "The script")
+                    Eyebrow(text: "What she'll say")
                     scriptLine("She opens with", call.script.opening)
                     scriptLine("Then says", call.script.says)
                     scriptLine("If asked", call.script.ifAsked)
@@ -418,8 +210,9 @@ struct OutboundCallDetail: View {
             .padding(20)
         }
         .scrollIndicators(.hidden)
+        .background(Backdrop())
+        .navigationTitle(call.contact.firstName)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
     }
 
     private func scriptLine(_ title: String, _ text: String) -> some View {
@@ -432,13 +225,13 @@ struct OutboundCallDetail: View {
     private func subtitle(_ call: OutboundCall) -> String {
         var parts: [String] = []
         if let when = call.started ?? call.created { parts.append(when.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())) }
-        parts.append(call.contact.shown)
+        parts.append(call.isLink ? "By link" : call.contact.shown)
         if let secs = call.durationSecs, secs > 0 { parts.append(Duration.seconds(secs).formatted(.time(pattern: .minuteSecond))) }
         return parts.joined(separator: " · ")
     }
 }
 
-/// One turn of the call as a chat bubble: Vaani on the left, the person she called on the right.
+/// One turn of the conversation as a bubble: Vaani on the left, the person she reached on the right.
 private struct Bubble: View {
     let line: OutboundCall.Line
     let who: String
@@ -464,7 +257,7 @@ private struct Bubble: View {
 
 /// The system Contacts picker (no Contacts permission needed): people with a phone number.
 /// One number comes straight back; with several, the person taps the one she should call.
-private struct ContactPicker: UIViewControllerRepresentable {
+struct ContactPicker: UIViewControllerRepresentable {
     var onPick: ([(name: String, phone: String, email: String?)]) -> Void
     /// The picker closes itself; this closes the sheet around it too.
     var onDone: () -> Void
@@ -536,7 +329,7 @@ private struct ContactPicker: UIViewControllerRepresentable {
 }
 
 /// Typing someone in: a name, a number with the country code, and an email if she should know it.
-private struct NewContactSheet: View {
+struct NewContactSheet: View {
     var save: (String, String, String?) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
@@ -567,7 +360,7 @@ private struct NewContactSheet: View {
                     .keyboardType(.emailAddress)
                     .submitLabel(.done)
                     .onSubmit { if ready { done() } }
-                Text("Include the country code. She only calls people on this list, and only when you ask.")
+                Text("Include the country code. She only reaches people on this list, and only when you ask.")
                     .font(Theme.sans(12))
                     .foregroundStyle(Theme.tertiary)
                 Spacer(minLength: 0)
@@ -582,7 +375,7 @@ private struct NewContactSheet: View {
                 .disabled(!ready)
             }
             .padding(20)
-            .navigationTitle("Someone she can call")
+            .navigationTitle("Someone she can reach")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .onAppear { focus = .name }

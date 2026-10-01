@@ -116,13 +116,13 @@ struct VaaniAPI: Sendable {
         _ = try await request("POST", "api/call/ring", body: Body(timeZone: TimeZone.current.identifier)) as Ok
     }
 
-    /// The call was picked up, or turned down (`declined`: no missed-call nudge for it).
-    /// One turn of the live conversation on the call: her answer, streamed as it forms.
-    func agent(_ text: String, history: [AgentTurn], callID: String?, pending: PendingConfirm?) -> AsyncThrowingStream<AgentEvent, any Error> {
+    /// One turn of the live conversation: her answer, streamed as it forms.
+    /// `mode`: "call" (the morning call), "talk" (the Talk tab, by voice) or "chat" (typed).
+    func agent(_ text: String, history: [AgentTurn], callID: String?, pending: PendingConfirm?, mode: String = "call") -> AsyncThrowingStream<AgentEvent, any Error> {
         struct Pending: Encodable { let ids: [String]; let summary: String }
-        struct Body: Encodable { let text: String; let history: [AgentTurn]; let id: String?; let timeZone: String; let pending: Pending? }
+        struct Body: Encodable { let text: String; let history: [AgentTurn]; let id: String?; let timeZone: String; let pending: Pending?; let mode: String }
         struct Line: Decodable { let type: String; let text: String?; let label: String?; let ids: [String]?; let summary: String?; let warning: String? }
-        let body = Body(text: text, history: history, id: callID, timeZone: TimeZone.current.identifier, pending: pending.map { Pending(ids: $0.ids, summary: $0.summary) })
+        let body = Body(text: text, history: history, id: callID, timeZone: TimeZone.current.identifier, pending: pending.map { Pending(ids: $0.ids, summary: $0.summary) }, mode: mode)
         var req = URLRequest(url: server.appending(path: "api/call/agent"))
         req.httpMethod = "POST"
         req.timeoutInterval = 30
@@ -186,7 +186,7 @@ struct VaaniAPI: Sendable {
         try await request("GET", "api/tts", timeout: 12)
     }
 
-    // MARK: Calls she makes
+    // MARK: People she reaches (calls and talk links)
 
     /// Whether she can phone people for this account, the minutes left this month, and the recent calls.
     func voiceStatus() async throws -> VoiceStatus {
@@ -223,7 +223,8 @@ struct VaaniAPI: Sendable {
         _ = try? await request("DELETE", "api/device/me", timeout: 8) as Ok
     }
 
-        func markAnswered(_ id: String, declined: Bool = false) async {
+    /// The call was picked up, or turned down (`declined`: no missed-call nudge for it).
+    func markAnswered(_ id: String, declined: Bool = false) async {
         struct Body: Encodable { let id: String; let declined: Bool? }
         struct Ok: Decodable {}
         _ = try? await request("POST", "api/call/answered", body: Body(id: id, declined: declined ? true : nil)) as Ok

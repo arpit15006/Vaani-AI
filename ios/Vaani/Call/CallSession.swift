@@ -19,6 +19,12 @@ import SwiftUI
 ///
 /// Every question can be answered by voice or with a tap, and has a default if
 /// you say nothing. Used by the in-app call and by the system call (CallKit).
+///
+/// Talk mode (`CallSession.talk`): the Talk tab's conversation in the app. No
+/// briefing, no questions first: "Hi Arpit. What can I do for you?", then the
+/// same live conversation as the call (look-ups, changes read back and made on
+/// a spoken yes, talking over her, mute), then the sign-off. On the speaker,
+/// with no CallKit, Live Activity, proximity sensor or history entry.
 @MainActor
 @Observable
 final class CallSession {
@@ -41,6 +47,10 @@ final class CallSession {
     let callKit: Bool
     let api: VaaniAPI?
     let demo: Bool
+    /// The Talk tab's conversation (no briefing): see `CallSession.talk`.
+    let talk: Bool
+    /// The owner's name from the app, for talk mode (there's no briefing to take it from).
+    private let ownerName: String
 
     private(set) var briefing: Briefing?
     private(set) var stage: Stage = .connecting
@@ -120,17 +130,26 @@ final class CallSession {
     /// A saved briefing played again (from the history): no network, no snooze question.
     let replay: Briefing?
 
-    init(test: Bool, callID: String?, callKit: Bool, api: VaaniAPI?, demo: Bool = false, replay: Briefing? = nil) {
+    init(test: Bool, callID: String?, callKit: Bool, api: VaaniAPI?, demo: Bool = false, replay: Briefing? = nil, talk: Bool = false, ownerName: String = "") {
         self.replay = replay
         self.test = test
         self.callID = callID
         self.callKit = callKit
         self.api = api
         self.demo = demo
+        self.talk = talk
+        self.ownerName = ownerName
+        // In the app, on the speaker (not the earpiece like a call).
+        if talk { onSpeaker = true }
         player.onLine = { [weak self] in
             self?.updateActivity()
             self?.noteHerLine()
         }
+    }
+
+    /// A talk-mode conversation with Vaani in the app: no briefing, straight to "What can I do for you?".
+    static func talk(api: VaaniAPI?, demo: Bool, ownerName: String) -> CallSession {
+        CallSession(test: false, callID: nil, callKit: false, api: api, demo: demo, talk: true, ownerName: ownerName)
     }
 
     var isReady: Bool { briefing != nil }
@@ -146,8 +165,11 @@ final class CallSession {
     var isSnoozeCallback: Bool { callID?.contains("~") == true }
 
     private var firstName: String {
-        briefing?.owner.name.split(separator: " ").first.map(String.init) ?? ""
+        (briefing?.owner.name ?? ownerName).split(separator: " ").first.map(String.init) ?? ""
     }
+
+    /// Where a change waiting for an OK can be found afterwards.
+    private var onScreen: String { talk ? "on screen" : "on the call screen" }
 
     // MARK: Connecting
 
@@ -160,6 +182,10 @@ final class CallSession {
     /// Fetches the briefing; if the network doesn't answer, plays the copy kept on the phone.
     func connect() async {
         setStage(.connecting)
+        if talk {
+            await prepareTalk()
+            return
+        }
         if let replay {
             briefing = replay
             return
@@ -190,10 +216,24 @@ final class CallSession {
         }
     }
 
+    /// Talk mode: paired, and allowed to listen (asked here the first time).
+    private func prepareTalk() async {
+        guard api != nil || demo else {
+            setStage(.failed("This iPhone isn't paired. Open Vaani on the web to pair it."))
+            return
+        }
+        guard !Listener.isAuthorized else { return }
+        let allowed = Listener.isDenied ? false : await Listener.requestPermission()
+        if !allowed {
+            setStage(.failed("To talk with Vaani, allow the microphone and speech recognition for Vaani in Settings. Or tap to chat instead."))
+        }
+    }
+
     /// Starts talking (once). The system call starts when its audio is ready.
     func start() {
-        guard run == nil, briefing != nil, !ended else { return }
-        run = Task { await conversation() }
+        guard run == nil, briefing != nil || talk, !ended else { return }
+        if case .failed = stage { return }
+        run = Task { talk ? await talkConversation() : await conversation() }
     }
 
     // MARK: The conversation
@@ -308,6 +348,33 @@ final class CallSession {
             sectionsHeard.append(close.id)
             await player.say(close.text + drafted)
         }
+        end()
+    }
+
+    /// Talk mode: the live conversation on its own, from the first "What can I do for you?".
+    private func talkConversation() async {
+        guard !ended else { return }
+        startedAt = .now
+        setStage(.talking)
+        if let voice = VoiceCatalog.realisticID, let api, !demo {
+            player.cloud = { text in try await api.tts(text, voice: voice, purpose: "call") }
+        }
+        // The microphone opens before she speaks (turning it on later re-routes the audio),
+        // in the same call-style session the player uses, so nothing switches mid-sentence.
+        await listener.idle()
+        AppAudio.use(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP, .duckOthers])
+        AppAudio.activateNow()
+        startLive()
+        guard live != nil else {
+            end()
+            stage = .failed("Vaani can't hear you right now (the microphone or speech recognition isn't available). Try again, or tap to chat instead.")
+            return
+        }
+        player.prepare(inCall: false, speaker: onSpeaker)
+        followRoute()
+        await speak(firstName.isEmpty ? "Hi. What can I do for you?" : "Hi \(firstName). What can I do for you?")
+        await openConversation()
+        if !ended { await speak(signOff) }
         end()
     }
 
@@ -543,7 +610,8 @@ final class CallSession {
 
     /// On the earpiece the screen turns off at your ear (so your cheek doesn't press anything), as in a phone call.
     private func updateProximity() {
-        UIDevice.current.isProximityMonitoringEnabled = !ended && !onSpeaker && !onHeadset
+        // Talk mode is in the app, looking at the screen: never the proximity sensor.
+        UIDevice.current.isProximityMonitoringEnabled = !talk && !ended && !onSpeaker && !onHeadset
     }
 
     // MARK: The live conversation
@@ -733,7 +801,7 @@ final class CallSession {
             next = await nextUtterance(timeout: 10)
             if next == nil, pendingConfirm != nil {
                 pendingConfirm = nil
-                await speak("I'll leave that for now. It's waiting for your OK on the call screen and in Vaani.")
+                await speak("I'll leave that for now. It's waiting for your OK \(onScreen) and in Vaani.")
             }
         }
     }
@@ -745,7 +813,7 @@ final class CallSession {
         setStage(.thinking)
         updateActivity()
         if demo {
-            await speak("On your real call I'd do that right now, and read any change back before making it.")
+            await speak(talk ? "This is a demo, so I can't do that here. On a paired iPhone I'd do it right now, and read any change back before making it." : "On your real call I'd do that right now, and read any change back before making it.")
             return
         }
         guard let api else { return }
@@ -766,7 +834,7 @@ final class CallSession {
             }
         }
         do {
-            for try await event in api.agent(text, history: Array(history.dropLast().suffix(12)), callID: briefing?.id, pending: pending) {
+            for try await event in api.agent(text, history: Array(history.dropLast().suffix(12)), callID: talk ? nil : briefing?.id, pending: pending, mode: talk ? "talk" : "call") {
                 guard turn == myTurn, !ended else { break }
                 switch event {
                 case .say(let line):
@@ -829,7 +897,7 @@ final class CallSession {
             await speak(r.say)
         } catch {
             workingLabel = nil
-            await speak("I couldn't reach Vaani to do that. It's waiting for your OK on the call screen.")
+            await speak("I couldn't reach Vaani to do that. It's waiting for your OK \(onScreen).")
         }
         saveDrafts()
     }
@@ -932,15 +1000,15 @@ final class CallSession {
         onEnd?()
     }
 
-    /// The call in the history: what was heard, for how long, and what was drafted.
+    /// The call in the history: what was heard, for how long, and what was drafted. (Talk mode has no briefing, so no entry.)
     private func record() {
-        guard let b = briefing, startedAt != nil, !demo, replay == nil else { return }
+        guard let b = briefing, startedAt != nil, !demo, replay == nil, !talk else { return }
         BriefingStore.shared.record(b, length: length, heard: sectionsHeard, duration: endedAfter, drafts: drafts, exchanges: exchanges, snoozedTo: snoozedTo)
     }
 
     /// Drafts decided (or added) in the recap, after the call was saved.
     private func saveDrafts() {
-        guard ended, let b = briefing, startedAt != nil, !demo, replay == nil else { return }
+        guard ended, let b = briefing, startedAt != nil, !demo, replay == nil, !talk else { return }
         BriefingStore.shared.saveDrafts(drafts, for: b.id)
     }
 

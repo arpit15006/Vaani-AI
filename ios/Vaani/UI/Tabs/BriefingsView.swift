@@ -1,74 +1,23 @@
 import SwiftUI
 
-/// On the home screen: the last call, whether today's briefing is on the phone,
-/// and the way into the history.
-struct HistoryCard: View {
+/// Your briefings: every morning call kept on the phone, newest first. Tap one
+/// to read what she said, and play it again. Swipe to delete one, or clear them all.
+struct BriefingsView: View {
     @Environment(AppState.self) private var app
-    @State private var showing = false
-    private var store: BriefingStore { .shared }
-
-    var body: some View {
-        Button {
-            showing = true
-        } label: {
-            Card {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Eyebrow(text: "Calls")
-                        Spacer()
-                        if store.hasToday {
-                            Label("Today's briefing is on your iPhone", systemImage: "arrow.down.circle.fill")
-                                .font(Theme.sans(11, .semibold))
-                                .foregroundStyle(Theme.answer)
-                                .labelStyle(.titleAndIcon)
-                        }
-                    }
-                    if let last = store.calls.first(where: { $0.heardAt != nil }) {
-                        HStack(spacing: 14) {
-                            DayBadge(date: last.date)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(last.headline).font(Theme.sans(16, .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                                Text(last.subtitle).font(Theme.sans(13)).foregroundStyle(Theme.secondary).lineLimit(1)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(Theme.tertiary)
-                        }
-                    } else {
-                        HStack {
-                            Text("Your calls appear here, with everything she said.")
-                                .font(Theme.sans(15))
-                                .foregroundStyle(Theme.secondary)
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(Theme.tertiary)
-                        }
-                    }
-                }
-            }
-        }
-        .pressable()
-        .sheet(isPresented: $showing) {
-            HistoryView()
-                .presentationDetents([.large])
-                .presentationBackground(.ultraThinMaterial)
-                .presentationCornerRadius(32)
-        }
-    }
-}
-
-/// Every call kept on the phone, newest first. Swipe to delete one, or clear them all.
-struct HistoryView: View {
-    @Environment(AppState.self) private var app
-    @Environment(\.dismiss) private var dismiss
     @State private var confirmClear = false
     private var store: BriefingStore { .shared }
 
     var body: some View {
         NavigationStack {
             List {
-                if store.calls.isEmpty {
-                    ContentUnavailableView("No calls yet", systemImage: "phone", description: Text("After a call, what she said is kept here, on your iPhone."))
-                        .listRowBackground(Color.clear)
-                } else {
+                if !store.calls.isEmpty {
+                    if store.hasToday {
+                        Label("Today's briefing is on your iPhone", systemImage: "arrow.down.circle.fill")
+                            .font(Theme.sans(14, .medium))
+                            .foregroundStyle(Theme.answer)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                    }
                     ForEach(groups, id: \.title) { group in
                         Section(group.title) {
                             ForEach(group.calls) { call in
@@ -89,9 +38,11 @@ struct HistoryView: View {
                                 .monospacedDigit()
                         }
                         .font(Theme.sans(15))
+                        .accessibilityElement(children: .combine)
                         .listRowBackground(Color.white.opacity(0.04))
                         Button("Delete all saved briefings", role: .destructive) { confirmClear = true }
                             .font(Theme.sans(15, .medium))
+                            .frame(minHeight: 44)
                             .listRowBackground(Color.white.opacity(0.04))
                     } footer: {
                         Text("Briefings are downloaded before each call so it starts instantly, even offline. Downloads you never played go after three days, and history after two months. Deleting only affects this iPhone.")
@@ -100,20 +51,21 @@ struct HistoryView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .navigationTitle("Calls")
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: String.self) { id in
-                if let call = store.calls.first(where: { $0.id == id }) {
-                    CallDetailView(call: call) {
-                        dismiss()
-                        Task {
-                            try? await Task.sleep(for: .milliseconds(400))
-                            app.replay(call)
-                        }
-                    }
+            .background(Backdrop())
+            .overlay {
+                if store.calls.isEmpty {
+                    ContentUnavailableView("No briefings yet", systemImage: "text.bubble", description: Text("After each morning call, what she said is kept here, on your iPhone."))
                 }
             }
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .navigationTitle("Your briefings")
+            .navigationDestination(for: String.self) { id in
+                if let call = store.calls.first(where: { $0.id == id }) {
+                    CallDetailView(call: call) { app.replay(call) }
+                } else {
+                    ContentUnavailableView("This briefing is gone", systemImage: "text.bubble", description: Text("It was deleted from this iPhone."))
+                }
+            }
+            .refreshable { store.reload() }
             .confirmationDialog("Delete all saved briefings?", isPresented: $confirmClear, titleVisibility: .visible) {
                 Button("Delete \(store.calls.count) briefings", role: .destructive) { withAnimation { store.deleteAll() } }
             } message: {
@@ -146,6 +98,7 @@ private struct HistoryRow: View {
             }
         }
         .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 }
 

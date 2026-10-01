@@ -372,7 +372,7 @@ struct CallView: View {
 }
 
 /// The sentence being spoken: words already said in white, the rest dimmed.
-private struct Caption: View {
+struct Caption: View {
     let line: String
     let spoken: NSRange?
 
@@ -399,7 +399,7 @@ private struct Caption: View {
 }
 
 /// What you said, as a bubble under her caption.
-private struct SaidBubble: View {
+struct SaidBubble: View {
     let text: String
     var working = false
 
@@ -539,7 +539,7 @@ private struct QuestionView: View {
 }
 
 /// A change she read back: say yes or no, or tap.
-private struct ConfirmCard: View {
+struct ConfirmCard: View {
     let change: PendingConfirm
     let answer: (Bool) -> Void
 
@@ -760,7 +760,7 @@ private struct Recap: View {
     }
 }
 
-private struct DraftCard: View {
+struct DraftCard: View {
     let draft: Proposal
     let busy: Bool
     let decide: (Bool) -> Void
@@ -838,7 +838,7 @@ private struct FollowRow<Actions: View>: View {
     }
 }
 
-private struct RowButton: View {
+struct RowButton: View {
     let label: String
     var primary = false
     let action: () -> Void
@@ -925,7 +925,7 @@ private struct CallButton: View {
     }
 }
 
-private struct RoundControl: View {
+struct RoundControl: View {
     var symbol: String?
     var text: String? = nil
     var large = false

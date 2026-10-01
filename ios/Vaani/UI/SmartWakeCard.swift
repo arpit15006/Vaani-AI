@@ -23,8 +23,10 @@ struct SmartWakeCard: View {
                 Button {
                     withAnimation(.smooth) { app.dismissSuggestion(plan) }
                 } label: {
-                    Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.tertiary).frame(width: 28, height: 28)
+                    Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.tertiary).frame(width: 44, height: 44).contentShape(Rectangle())
                 }
+                .padding(.vertical, -10)
+                .padding(.trailing, -10)
                 .accessibilityLabel("Not now")
             }
             Text(headline)
@@ -99,5 +101,5 @@ struct SmartWakeCard: View {
         return "I'd call at \(call), only \(gap == 1 ? "a minute" : "\(gap) minutes") before it. Call you at \(earlier) instead, just \(dayWord)?"
     }
 
-    private func spoken(_ hhmm: String) -> String { HomeView.spoken(hhmm) }
+    private func spoken(_ hhmm: String) -> String { CallTime.spoken(hhmm) }
 }

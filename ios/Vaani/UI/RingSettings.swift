@@ -1,7 +1,8 @@
 import AVFoundation
 import SwiftUI
 
-/// The sound Vaani rings with and the words on the alarm.
+/// How Vaani rings (a call or an alarm), the sound, and the words on the alarm.
+/// Shown in Settings, under its "Ring" header.
 struct RingCard: View {
     @Environment(AppState.self) private var app
     @State private var sound = RingPreferences.sound
@@ -9,10 +10,13 @@ struct RingCard: View {
     @State private var picking = false
     @FocusState private var editing: Bool
 
+    private var settings: CallSettings { app.settings }
+
     var body: some View {
         Card {
             VStack(alignment: .leading, spacing: 16) {
-                Eyebrow(text: "Ring")
+                ringStyle
+                Divider().overlay(Theme.hairline)
                 Button {
                     picking = true
                 } label: {
@@ -29,8 +33,13 @@ struct RingCard: View {
                         Spacer()
                         Image(systemName: "chevron.right").foregroundStyle(Theme.tertiary)
                     }
+                    .contentShape(Rectangle())
                 }
                 .pressable()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Sound, \(sound.name)")
+                .accessibilityHint("Choose the ring sound")
+                .accessibilityAddTraits(.isButton)
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Message on the alarm").font(Theme.sans(13)).foregroundStyle(Theme.tertiary)
@@ -39,6 +48,7 @@ struct RingCard: View {
                             .font(Theme.sans(17, .medium))
                             .foregroundStyle(Theme.text)
                             .focused($editing)
+                            .accessibilityLabel("Message on the alarm")
                             .submitLabel(.done)
                             .onChange(of: message) { _, v in if v.count > RingPreferences.maxMessage { message = String(v.prefix(RingPreferences.maxMessage)) } }
                             .onSubmit(save)
@@ -56,6 +66,7 @@ struct RingCard: View {
                 }
             }
         }
+        .sensoryFeedback(.selection, trigger: settings.ringStyle)
         .onChange(of: editing) { _, now in if !now { save() } }
         .sheet(isPresented: $picking) {
             RingSoundPicker(selected: $sound)
@@ -66,6 +77,46 @@ struct RingCard: View {
         .onChange(of: sound) { _, s in
             RingPreferences.sound = s
             Task { await app.ringPreferencesChanged() }
+        }
+    }
+
+    /// Call: the real call screen (Apple push). Alarm: rings on Silent and through Focus.
+    private var ringStyle: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Rings as").font(Theme.sans(13)).foregroundStyle(Theme.tertiary)
+            HStack(spacing: 6) {
+                ForEach([("call", "Call", "phone.fill"), ("alarm", "Alarm", "alarm.fill")], id: \.0) { value, label, symbol in
+                    let on = settings.ringStyle == value
+                    let unavailable = value == "call" && !CallManager.shared.canRingAsCall && !app.demo
+                    Button {
+                        guard !on else { return }
+                        var s = settings
+                        s.ring = value
+                        Task { await app.update(s) }
+                    } label: {
+                        Label(label, systemImage: symbol)
+                            .font(Theme.sans(14, on ? .semibold : .regular))
+                            .foregroundStyle(on ? Theme.ink : Theme.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(Capsule().fill(on ? Theme.text : Theme.raised))
+                    }
+                    .pressable()
+                    .disabled(unavailable)
+                    .opacity(unavailable ? 0.45 : 1)
+                    .accessibilityLabel("Ring as \(label.lowercased())")
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            Text(!CallManager.shared.canRingAsCall && !app.demo
+                ? "Call mode rings like a WhatsApp call. It needs an active Apple Developer membership, so Vaani rings as an alarm for now."
+                : settings.ringStyle == "call"
+                ? "Rings like a WhatsApp call. If Silent or Focus hides it, a backup alarm rings 3 minutes later."
+                : "Rings like an alarm, even on Silent and through Focus.")
+                .font(Theme.sans(13))
+                .foregroundStyle(Theme.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.opacity)
+                .animation(.smooth, value: settings.ringStyle)
         }
     }
 

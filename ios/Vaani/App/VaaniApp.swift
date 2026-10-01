@@ -44,7 +44,7 @@ struct RootView: View {
         @Bindable var app = app
         ZStack {
             if app.isPaired {
-                HomeView()
+                RootTabView()
                     .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 1.04)), removal: .opacity))
             } else {
                 OnboardingView(externalError: $pairError)

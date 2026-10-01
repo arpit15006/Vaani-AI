@@ -1,6 +1,7 @@
 import SwiftUI
 
 /// How the call goes: how much she reads, which sections, and what she asks.
+/// Shown in Settings, under its "Briefing" header.
 struct BriefingCard: View {
     @State private var length = CallPreferences.length
     @State private var rules: [String: CallPreferences.Rule] = Dictionary(uniqueKeysWithValues: CallPreferences.optional.map { ($0.id, CallPreferences.rule($0.id)) })
@@ -17,8 +18,6 @@ struct BriefingCard: View {
     var body: some View {
         Card {
             VStack(alignment: .leading, spacing: 20) {
-                Eyebrow(text: "Briefing")
-
                 // Length
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 6) {
@@ -30,7 +29,7 @@ struct BriefingCard: View {
                                 Text(option.name)
                                     .font(Theme.sans(14, on ? .semibold : .regular))
                                     .foregroundStyle(on ? Theme.ink : Theme.secondary)
-                                    .frame(maxWidth: .infinity, minHeight: 38)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
                                     .background {
                                         if on { Capsule().fill(Theme.text).matchedGeometryEffect(id: "length", in: pill) } else { Capsule().fill(Theme.raised) }
                                     }
@@ -85,7 +84,7 @@ struct BriefingCard: View {
                                     Text("\(m) min")
                                         .font(Theme.sans(14, on ? .semibold : .regular))
                                         .foregroundStyle(on ? Theme.ink : Theme.secondary)
-                                        .frame(maxWidth: .infinity, minHeight: 36)
+                                        .frame(maxWidth: .infinity, minHeight: 44)
                                         .background(Capsule().fill(on ? Theme.text : Theme.raised))
                                 }
                                 .pressable()

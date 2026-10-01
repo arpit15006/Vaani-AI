@@ -32,9 +32,9 @@ final class AppState {
     var call: CallPresentation?
     /// Smart wake: the next call and an earlier time to suggest, when it's tight.
     private(set) var plan: CallPlan?
-    /// Calls she makes for you: whether she can, the minutes left, and the recent ones.
+    /// People she reaches for you (calls and talk links): whether she can, the minutes left, and the recent ones.
     var voice: VoiceStatus?
-    /// The people she may phone.
+    /// The people she may reach.
     var contacts: [PhoneContact] = []
     /// Calls on the line right now, each polled until it ends.
     private var watching: [String: Task<Void, Never>] = [:]
@@ -97,7 +97,7 @@ final class AppState {
     }
 
     /// Unpairs: revokes this phone's key on the server, and forgets everything here
-    /// (alarms, call-backs, the backup, and the saved calls).
+    /// (alarms, call-backs, the backup, the saved calls and the chat).
     func unpair() {
         // Best effort: the token is gone from the phone either way.
         if isPaired, !demo {
@@ -119,6 +119,8 @@ final class AppState {
         edits += 1
         Self.cachedSettings = nil
         BriefingStore.shared.deleteAll()
+        ChatSession.deleteSaved()
+        Self.resetOpenedTabs()
         Self.publishWidget()
     }
 

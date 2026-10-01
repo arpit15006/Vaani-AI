@@ -3,7 +3,8 @@ import SwiftUI
 /// Vaani's voice orb: the website's graphite pearl, alive. It breathes when
 /// idle, sends out rings while calling, and swells with each word she speaks
 /// (driven by the speech engine's word timing, not a fake loop). While she
-/// listens, rings draw inward and it swells with your voice.
+/// listens, rings draw inward and it swells with your voice. With Reduce Motion
+/// on it holds still: no breathing, rings or swelling, only the glow brightening.
 struct Orb: View {
     enum Mode: Equatable { case idle, ringing, connecting, speaking, paused, listening, thinking }
 
@@ -13,16 +14,18 @@ struct Orb: View {
     /// Microphone level, 0...1, while listening.
     var level: Double = 0
     var size: CGFloat = 220
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
+        // Reduce Motion: a slower clock, and everything that moves is held (the glow still follows her voice and yours).
+        TimelineView(.animation(minimumInterval: reduceMotion ? 1.0 / 12 : nil)) { timeline in
+            let t = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
             let energy = energyNow(timeline.date)
-            let breathe = mode == .paused ? 0 : 0.018 * sin(t * 1.7)
-            let scale = 1 + breathe + energy * 0.07
+            let breathe = mode == .paused || reduceMotion ? 0 : 0.018 * sin(t * 1.7)
+            let scale = 1 + breathe + (reduceMotion ? 0 : energy * 0.07)
 
             ZStack {
-                if mode == .ringing || mode == .connecting || mode == .thinking {
+                if !reduceMotion, mode == .ringing || mode == .connecting || mode == .thinking {
                     ForEach(0..<3, id: \.self) { i in
                         let phase = (t / (mode == .ringing ? 1.8 : mode == .thinking ? 1.4 : 2.6) + Double(i) / 3).truncatingRemainder(dividingBy: 1)
                         Circle()
@@ -31,7 +34,7 @@ struct Orb: View {
                             .scaleEffect(1 + phase * 0.95)
                     }
                 }
-                if mode == .listening {
+                if !reduceMotion, mode == .listening {
                     // Rings drawing in: she's taking in what you say.
                     ForEach(0..<3, id: \.self) { i in
                         let phase = (t / 1.6 + Double(i) / 3).truncatingRemainder(dividingBy: 1)

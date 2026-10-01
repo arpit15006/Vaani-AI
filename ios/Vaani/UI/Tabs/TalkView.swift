@@ -1,0 +1,363 @@
+import SwiftUI
+
+/// Talk: Vaani's orb, breathing. Tap it (or "Tap to talk") for a live voice
+/// conversation in the app: ask anything, or have her do it; she reads every
+/// change back and makes it on your yes. Or "Tap to chat" to type instead.
+struct TalkView: View {
+    @Environment(AppState.self) private var app
+    @State private var session: CallSession?
+    @State private var chat: ChatSession?
+    @State private var chatting = false
+    @State private var busy: Set<String> = []
+    @State private var problem: String?
+
+    private var stage: CallSession.Stage? { session?.stage }
+    private var player: BriefingPlayer? { session?.player }
+
+    /// A conversation is on (connecting, or talking).
+    private var isLive: Bool {
+        switch stage {
+        case .connecting?, .talking?, .listening?, .thinking?: true
+        default: false
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            GeometryReader { geo in
+                let h = geo.size.height
+                let orb = min(geo.size.width * 0.5, stage == .ended ? h * 0.1 : isLive ? h * 0.19 : h * 0.24)
+                VStack(spacing: 0) {
+                    statusLine
+                        .padding(.top, 4)
+                    orbButton(size: orb)
+                        .frame(height: orb * 1.6)
+                    middle
+                        .frame(maxHeight: .infinity, alignment: .top)
+                    bottom
+                        .padding(.bottom, 12)
+                }
+                .padding(.horizontal, 20)
+                .animation(.spring(response: 0.5, dampingFraction: 0.85), value: stage)
+                .animation(.spring(response: 0.45, dampingFraction: 0.85), value: session?.pendingConfirm)
+            }
+            .background(Backdrop(glow: isLive ? 1.4 : 1))
+            .navigationTitle("Talk")
+            .navigationDestination(isPresented: $chatting) {
+                if let chat { ChatView(chat: chat) }
+            }
+        }
+        #if DEBUG
+        // Screenshots: "-demo -tab talk -screen chat".
+        .task { if app.demo, UserDefaults.standard.string(forKey: "screen") == "chat" { openChat() } }
+        #endif
+        .sensoryFeedback(.impact(weight: .light), trigger: stage)
+        .onChange(of: isLive) { _, live in UIApplication.shared.isIdleTimerDisabled = live }
+        // The morning call (or a replay) takes over the audio: this conversation ends.
+        .onChange(of: app.call) { _, call in if call != nil { session?.end() } }
+        .onChange(of: app.isPaired) { _, paired in
+            if !paired {
+                session?.end()
+                session = nil
+                chat = nil
+            }
+        }
+    }
+
+    // MARK: Top
+
+    private var statusLine: some View {
+        Text(statusText)
+            .font(Theme.sans(14, .medium))
+            .foregroundStyle(statusColor)
+            .contentTransition(.opacity)
+            .frame(minHeight: 20)
+            .accessibilityAddTraits(.updatesFrequently)
+    }
+
+    private var statusText: String {
+        switch stage {
+        case nil: return "Vaani is here"
+        case .connecting?: return "Connecting…"
+        case .listening?: return session?.muted == true ? "Muted" : "Listening…"
+        case .thinking?:
+            return session?.workingLabel.map { $0.hasSuffix(".") ? String($0.dropLast()) + "…" : $0 + "…" } ?? "Working on it…"
+        case .talking?: return "Vaani"
+        case .ended?: return "Conversation ended"
+        case .failed?: return "Couldn't start"
+        }
+    }
+
+    private var statusColor: Color {
+        switch stage {
+        case .listening?: session?.muted == true ? Theme.hangUp : Theme.answer
+        case .talking?, .thinking?: Theme.live
+        default: Theme.secondary
+        }
+    }
+
+    private var orbMode: Orb.Mode {
+        switch stage {
+        case nil, .ended?, .failed?: return .idle
+        case .connecting?: return .connecting
+        case .listening?: return session?.muted == true ? .paused : .listening
+        case .thinking?: return .thinking
+        case .talking?: return player?.state == .paused ? .paused : .speaking
+        }
+    }
+
+    private func orbButton(size: CGFloat) -> some View {
+        Button(action: begin) {
+            Orb(mode: orbMode, lastWord: player?.lastWord, level: session?.micLevel ?? 0, size: size)
+        }
+        .buttonStyle(PressStyle())
+        .disabled(isLive)
+        .accessibilityLabel("Talk to Vaani")
+        .accessibilityHint(isLive ? "" : "Starts a voice conversation")
+        .accessibilityHidden(isLive)
+    }
+
+    // MARK: Middle: what's said, live
+
+    @ViewBuilder private var middle: some View {
+        switch stage {
+        case nil:
+            idleIntro
+        case .connecting?:
+            Text("Getting Vaani ready…")
+                .font(Theme.sans(16))
+                .foregroundStyle(Theme.tertiary)
+        case .talking?, .thinking?, .listening?:
+            liveCaptions
+        case .ended?:
+            if let session { recap(session) }
+        case .failed(let message)?:
+            Text(message)
+                .font(Theme.sans(16))
+                .foregroundStyle(Theme.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 8)
+        }
+    }
+
+    private var idleIntro: some View {
+        VStack(spacing: 10) {
+            Text("Talk to Vaani")
+                .font(Theme.sans(26, .semibold))
+                .tracking(-0.5)
+                .foregroundStyle(Theme.text)
+            Text("Ask anything, or have her do it: “what's on tomorrow?”, “move my 4 PM to 5”, “reply to Priya”. She reads every change back first.")
+                .font(Theme.sans(15))
+                .foregroundStyle(Theme.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 4)
+    }
+
+    @ViewBuilder private var liveCaptions: some View {
+        let heard = session?.heardNow ?? ""
+        VStack(spacing: 14) {
+            if let player, player.aside != nil {
+                // Her reply, word by word.
+                Caption(line: player.caption, spoken: player.spokenRange)
+                    .id(player.caption)
+                    .transition(.opacity.animation(.easeInOut(duration: 0.25)))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .clipped()
+            } else if case .listening? = stage {
+                VStack(spacing: 8) {
+                    Text(heard.isEmpty ? (session?.muted == true ? "You're muted" : "I'm listening") : "“\(heard)”")
+                        .font(Theme.sans(heard.isEmpty ? 24 : 20, .medium))
+                        .tracking(-0.4)
+                        .foregroundStyle(Theme.text)
+                        .multilineTextAlignment(.center)
+                        .minimumScaleFactor(0.6)
+                        .contentTransition(.opacity)
+                    if heard.isEmpty {
+                        Text(session?.muted == true ? "Tap the microphone to talk again" : "Ask anything, have her do it, or say “bye”")
+                            .font(Theme.sans(15))
+                            .foregroundStyle(Theme.tertiary)
+                            .multilineTextAlignment(.center)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .animation(.smooth(duration: 0.2), value: heard)
+            } else {
+                Spacer(minLength: 0)
+            }
+            if !heard.isEmpty, player?.aside != nil {
+                // You're talking over her.
+                Text("“\(heard)”")
+                    .font(Theme.sans(15))
+                    .foregroundStyle(Theme.answer)
+                    .lineLimit(2)
+            } else if let said = session?.said, stage != .listening(.anything) {
+                SaidBubble(text: said, working: stage == .thinking)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+    }
+
+    private func recap(_ session: CallSession) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(Duration.seconds(session.endedAfter).formatted(.time(pattern: .minuteSecond)))
+                    .font(Theme.sans(14))
+                    .foregroundStyle(Theme.secondary)
+                    .monospacedDigit()
+                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel("Lasted \(Duration.seconds(session.endedAfter).formatted(.units(allowed: [.minutes, .seconds], width: .wide)))")
+                if !session.drafts.isEmpty {
+                    Eyebrow(text: "Changes")
+                    ForEach(session.drafts) { draft in
+                        DraftCard(draft: draft, busy: busy.contains(draft.id)) { approve in decide(draft, approve, in: session) }
+                    }
+                    if let problem {
+                        Text(problem).font(Theme.sans(13)).foregroundStyle(Theme.hangUp)
+                    }
+                } else {
+                    Text("Tap the orb to talk again.")
+                        .font(Theme.sans(15))
+                        .foregroundStyle(Theme.tertiary)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .padding(.vertical, 8)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    // MARK: Bottom: start, or the controls
+
+    @ViewBuilder private var bottom: some View {
+        if isLive {
+            VStack(spacing: 16) {
+                if let change = session?.pendingConfirm {
+                    ConfirmCard(change: change) { yes in session?.answerConfirm(yes) }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                controls
+            }
+        } else {
+            VStack(spacing: 12) {
+                Button(action: begin) {
+                    Label(stage == nil ? "Tap to talk" : "Talk again", systemImage: "mic.fill")
+                        .font(Theme.sans(17, .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(Theme.text)
+                .accessibilityHint("Starts a voice conversation with Vaani")
+                chatRow
+            }
+        }
+    }
+
+    private var chatRow: some View {
+        Button {
+            openChat()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "text.bubble.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(Theme.raised))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Tap to chat").font(Theme.sans(16, .semibold)).foregroundStyle(Theme.text)
+                    Text("Type to Vaani instead").font(Theme.sans(13)).foregroundStyle(Theme.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(Theme.tertiary).accessibilityHidden(true)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 56)
+            .contentShape(Rectangle())
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
+        }
+        .pressable()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Tap to chat")
+        .accessibilityHint("Opens a chat with Vaani")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private var controls: some View {
+        let muted = session?.muted == true
+        let on = session?.onSpeaker == true
+        let headset = session?.onHeadset == true
+        return HStack(alignment: .top, spacing: 36) {
+            control(headset ? "Headphones" : "Speaker") {
+                RoundControl(symbol: headset ? "headphones" : on ? "speaker.wave.3.fill" : "speaker.fill", active: on && !headset) { session?.toggleSpeaker() }
+                    .disabled(headset)
+                    .accessibilityLabel(headset ? "Playing on headphones" : on ? "Speaker on" : "Speaker off")
+            }
+            control("End") {
+                Button {
+                    session?.end()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 64, height: 64)
+                        .background(Circle().fill(Theme.hangUp))
+                        .shadow(color: Theme.hangUp.opacity(0.4), radius: 14, y: 6)
+                }
+                .pressable()
+                .accessibilityLabel("End conversation")
+            }
+            control(muted ? "Unmute" : "Mute") {
+                RoundControl(symbol: muted ? "mic.slash.fill" : "mic.fill", tint: muted ? Theme.hangUp : Theme.answer, active: muted) { session?.toggleMute() }
+                    .disabled(session?.live == nil)
+                    .accessibilityLabel(muted ? "Unmute" : "Mute")
+            }
+        }
+        .sensoryFeedback(.selection, trigger: muted)
+        .sensoryFeedback(.selection, trigger: on)
+    }
+
+    private func control(_ label: String, @ViewBuilder _ content: () -> some View) -> some View {
+        VStack(spacing: 6) {
+            content()
+                .frame(height: 64)
+            Text(label)
+                .font(Theme.sans(11, .medium))
+                .foregroundStyle(Theme.tertiary)
+                .accessibilityHidden(true)
+        }
+    }
+
+    // MARK: Flow
+
+    private func begin() {
+        guard !isLive, app.call == nil else { return }
+        problem = nil
+        busy = []
+        let s = CallSession.talk(api: app.isPaired && !app.demo ? app.api : nil, demo: app.demo, ownerName: app.ownerName)
+        session = s
+        Task {
+            await s.connect()
+            s.start()
+        }
+    }
+
+    private func openChat() {
+        // One conversation at a time: the voice one ends when you switch to typing.
+        if isLive { session?.end() }
+        if chat == nil { chat = ChatSession(api: app.isPaired && !app.demo ? app.api : nil, demo: app.demo) }
+        chatting = true
+    }
+
+    private func decide(_ draft: Proposal, _ approve: Bool, in session: CallSession) {
+        busy.insert(draft.id)
+        Task {
+            do { try await session.decide(draft, approve: approve) } catch { problem = error.localizedDescription }
+            busy.remove(draft.id)
+        }
+    }
+}
