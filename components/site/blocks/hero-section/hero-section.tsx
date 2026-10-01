@@ -156,7 +156,7 @@ const HeroSection = () => {
                     >
                       <h6 className='text-2xl font-medium'>Thinks With Tools</h6>
                       <p className='text-muted-foreground mb-6'>
-                        One agent loop with 18 tools for your calendar, inbox, web search and weather, routed to the
+                        One agent loop with 19 tools for your calendar, inbox, web search and weather, routed to the
                         right model by plain code at zero token cost.
                       </p>
                       <MatterButton asChild>
@@ -273,6 +273,7 @@ const HeroSection = () => {
                     >
                       <h6 className='text-2xl font-medium'>Works While You&apos;re Away</h6>
                       <ul className='text-muted-foreground mb-6 list-disc pl-6'>
+                        <li>Calls your iPhone each morning with a briefing.</li>
                         <li>Triages your inbox and drafts replies.</li>
                         <li>Briefs you before meetings and runs your routines.</li>
                       </ul>

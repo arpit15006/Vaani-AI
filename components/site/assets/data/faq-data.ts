@@ -8,7 +8,7 @@ export const faqData: FaqCategory[] = [
       {
         question: 'What is Vaani?',
         answer:
-          'Vaani is a voice-first AI assistant for your calendar and inbox. You talk (or type), and she checks your schedule, reads and drafts email, plans multi-step tasks, searches the web and runs routines. She never sends or changes anything without your approval.'
+          'Vaani is a voice-first AI assistant for your calendar and inbox, on the web and as a native iPhone app. You talk (or type), and she checks your schedule, reads and drafts email, plans multi-step tasks, searches the web and runs routines. She never sends or changes anything without your approval.'
       },
       {
         question: 'Which languages does Vaani understand?',
@@ -46,6 +46,16 @@ export const faqData: FaqCategory[] = [
           'Turn on notifications and she sends meeting reminders and an 8 am briefing, sorts new email and drafts replies, briefs you before meetings, and runs routines like "every Friday at 5, summarise my week". Anything that would change something waits for your OK.'
       },
       {
+        question: 'Does Vaani call me?',
+        answer:
+          'Yes, with the iPhone app. Pick a time and she rings, as a real call or an alarm. She asks if it’s a good time (if not, she asks when and calls back with a fresh briefing), then how much you want to hear, and goes through your meetings, what needs attention, your Primary inbox (no newsletters) and the weather. You can talk back and interrupt her; anything that would change something waits for your spoken yes.'
+      },
+      {
+        question: 'Can Vaani talk to other people for me?',
+        answer:
+          'Only when you ask, and only after your OK. Say "remind Priya about tomorrow" and Vaani asks whether to use email, WhatsApp or both, and shows you the message first. Then she emails a link from your Gmail and/or opens WhatsApp with the message ready for you to send. Priya taps the link and talks to Vaani in her browser, with no app. If Priya wants another time, Vaani checks your calendar but never agrees for you: she rings you to ask, and moves the meeting only after your yes.'
+      },
+      {
         question: 'Can I use Vaani from Cursor or VS Code?',
         answer:
           'Yes. Vaani is an MCP server. Create an access token in the Agent tab and paste the config into your editor. It can read your calendar and inbox; changes it asks for wait in Vaani for your approval.'
@@ -70,6 +80,11 @@ export const faqData: FaqCategory[] = [
         question: 'What happens to my Google data?',
         answer:
           'Google access uses minimal scopes, and your refresh token is stored encrypted. Disconnecting revokes it. Models whose free tier may train on prompts are never used for your real Gmail or Calendar.'
+      },
+      {
+        question: 'Is my contacts list uploaded?',
+        answer:
+          'No. With Google connected, Vaani reads your Google contacts for names, emails and phone numbers when you mention someone. On the iPhone, only the contacts you pick are sent to Vaani; the rest of your address book stays on the phone.'
       },
       {
         question: 'What does Vaani remember about me?',

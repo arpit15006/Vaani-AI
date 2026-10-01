@@ -11,7 +11,7 @@ import { faqData } from '@/components/site/assets/data/faq-data'
 export const metadata: Metadata = {
   title: 'FAQs',
   description:
-    'Answers about Vaani: languages, cost, live voice, background agents, MCP, privacy and safety.',
+    'Answers about Vaani: languages, cost, the morning call, reaching out for you, live voice, MCP, privacy and safety.',
   keywords: ['Vaani FAQ', 'voice assistant', 'privacy', 'MCP'],
   alternates: {
     canonical: `${SITE_URL}/faqs`
@@ -36,7 +36,7 @@ const jsonLd = {
       '@id': `${SITE_URL}/faqs#webpage`,
       name: 'FAQs',
       description:
-        'Answers about Vaani: languages, cost, live voice, background agents, MCP, privacy and safety.',
+        'Answers about Vaani: languages, cost, the morning call, reaching out for you, live voice, MCP, privacy and safety.',
       url: `${SITE_URL}/faqs`,
       isPartOf: {
         '@id': `${SITE_URL}#website`

@@ -4,6 +4,7 @@ import type { Metadata } from 'next'
 import HeroSection from '@/components/site/about-us/hero-section'
 import MissionSection from '@/components/site/about-us/mission-section'
 import TimelineSection from '@/components/site/about-us/timeline-section/timeline-section'
+import CreatorSection from '@/components/site/blocks/creator-section/creator-section'
 import CTA from '@/components/site/blocks/cta-section/cta-section'
 
 import { missionData } from '@/components/site/assets/data/mission-data'
@@ -12,7 +13,7 @@ import { statistics, timelineEvents } from '@/components/site/assets/data/timeli
 export const metadata: Metadata = {
   title: 'About',
   description:
-    'Why Vaani exists, how it was built, and the milestones from version 1.0 to 2.0.',
+    'Why Vaani exists, who built it, and the milestones from version 1.0 to the iPhone morning call in 2.1.',
   keywords: ['Vaani', 'about', 'AI agent'],
   alternates: {
     canonical: `${SITE_URL}/about`
@@ -37,7 +38,7 @@ const jsonLd = {
       '@id': `${SITE_URL}/about#webpage`,
       name: 'About Us',
       description:
-        'Why Vaani exists, how it was built, and the milestones from version 1.0 to 2.0.',
+        'Why Vaani exists, who built it, and the milestones from version 1.0 to the iPhone morning call in 2.1.',
       url: `${SITE_URL}/about`,
       isPartOf: {
         '@id': `${SITE_URL}#website`
@@ -58,6 +59,8 @@ const AboutUsPage = () => {
       <MissionSection data={missionData} />
 
       <TimelineSection stats={statistics} timelineEvents={timelineEvents} />
+
+      <CreatorSection />
 
       <CTA
         title='Want to See How It Works?'

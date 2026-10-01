@@ -11,6 +11,7 @@ import { CallsPanel } from "./calls-panel"
 import { ProposalsPanel, type useProposals } from "./proposals-panel"
 import type { DemoState } from "@/lib/workspace/types"
 import { cn } from "@/lib/utils"
+import { VAANI_VERSION } from "@/lib/site/version"
 
 /** Whether a section is open, remembered per section in this browser only. */
 function useSectionOpen(id: string, defaultOpen: boolean) {
@@ -143,6 +144,16 @@ export function AgentPanel({
       >
         <ConnectPanel />
       </CollapsibleSection>
+      {/* Who made it, and which Vaani this is. */}
+      <a
+        href="/about-us#creator"
+        className="mx-auto flex min-h-11 items-center gap-2 px-3 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-brand"
+      >
+        <span aria-hidden className="vaani-orb size-2 rounded-full" />
+        <span>
+          <span className="font-[family-name:var(--font-orbitron)] font-extrabold text-foreground/80">Vaani</span> {VAANI_VERSION} · Designed and built by Arpit Kumar Patel
+        </span>
+      </a>
     </div>
   )
 }

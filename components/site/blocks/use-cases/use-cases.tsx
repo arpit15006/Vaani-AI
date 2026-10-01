@@ -78,7 +78,7 @@ const UseCases = ({ useCases }: { useCases: UseCase }) => {
               slide={{ direction: 'down', offset: 50 }}
               transition={{ duration: 0.7 }}
             >
-              Scheduling, email, planning and follow-ups: say what you need and Vaani does the busywork, pausing for
+              A morning call, scheduling, email and reaching people: say what you need and Vaani does the busywork, pausing for
               your approval before anything changes.
             </MotionPreset>
           </div>

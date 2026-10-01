@@ -1,6 +1,24 @@
 // Each slide is a real flow in the app; images are screenshots of Vaani itself.
 export const useCasesData = [
   {
+    badge: 'Morning Call',
+    image: '/site/use-cases/morning-call.jpg',
+    quote: 'Vaani rings your iPhone at the time you choose and walks you through your day: meetings, what needs you, your Primary inbox and the weather.',
+    link: '/#iphone'
+  },
+  {
+    badge: 'Talk or Chat',
+    image: '/site/use-cases/talk-chat.jpg',
+    quote: 'Talk sits at the centre of the iPhone app: tap the orb and speak, or type instead. Every change is read back before it happens.',
+    link: '/#iphone'
+  },
+  {
+    badge: 'Reaches Out for You',
+    image: '/site/use-cases/reach-out.jpg',
+    quote: '"Remind Priya about tomorrow": after your OK, Priya gets a link and talks to Vaani in her browser. No app needed.',
+    link: '/faqs#usage-and-setup'
+  },
+  {
     badge: 'Live Voice',
     image: '/site/use-cases/live.jpg',
     quote: 'Talk in Hinglish and watch your words appear live. Vaani answers out loud, and you can cut in anytime.',

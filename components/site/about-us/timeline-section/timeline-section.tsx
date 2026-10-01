@@ -9,6 +9,8 @@ import { NumberTicker } from '@/components/site/ui/number-ticker'
 
 import { Timeline } from '@/components/site/about-us/timeline-section/timeline-animate'
 
+import { VAANI_VERSION } from '@/lib/site/version'
+
 export type Stat = {
   value: number
   description: string
@@ -22,7 +24,7 @@ export type TimelineEvent = {
 
 const TimelineSection = ({ stats, timelineEvents }: { stats: Stat[]; timelineEvents: TimelineEvent[] }) => {
   return (
-    <section className='py-8 sm:py-16 lg:py-24'>
+    <section id='timeline' className='py-8 sm:py-16 lg:py-24'>
       <div className='mx-auto max-w-7xl px-4 sm:px-6 lg:px-8'>
         <MotionPreset fade blur slide={{ direction: 'down', offset: 50 }} transition={{ duration: 0.7 }}>
           <TextShimmer className='text-sm font-medium uppercase' duration={1.75}>
@@ -58,7 +60,7 @@ const TimelineSection = ({ stats, timelineEvents }: { stats: Stat[]; timelineEve
                 <p className='text-foreground'>One goal from the first commit:</p>
                 <p>
                   An assistant that speaks the way Indians actually talk, and never acts without asking. Here is how it
-                  got from a weekend prototype to version 2.0.
+                  got from a weekend prototype to version {VAANI_VERSION}.
                 </p>
               </MotionPreset>
 

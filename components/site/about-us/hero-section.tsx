@@ -33,9 +33,9 @@ const HeroSection = () => {
               delay={0.2}
               className='text-muted-foreground text-xl'
             >
-              Vaani started as a weekend project to manage a calendar by voice in Hinglish. Version 2.0 is a full agent:
-              real-time voice, background work and a server you can plug into your editor, with a human in the loop for
-              every change.
+              Vaani started as a weekend project to manage a calendar by voice in Hinglish. Today she is a full agent:
+              real-time voice, a morning call on your iPhone, background work and a server you can plug into your editor,
+              with a human in the loop for every change.
             </MotionPreset>
 
             <MotionPreset fade blur transition={{ duration: 0.7 }} delay={0.2}>

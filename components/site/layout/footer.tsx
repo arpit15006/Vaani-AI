@@ -4,6 +4,8 @@ import GithubIcon from '@/components/site/assets/svg/github-icon'
 import LinkedinIcon from '@/components/site/assets/svg/linkedin-icon'
 import Logo from '@/components/site/assets/svg/logo'
 
+import { VAANI_VERSION } from '@/lib/site/version'
+
 import { GlobeIcon } from 'lucide-react'
 
 const product = [
@@ -15,6 +17,7 @@ const product = [
 
 const pages = [
   { label: 'Features', href: '/#features' },
+  { label: 'On your iPhone', href: '/#iphone' },
   { label: 'Use cases', href: '/#use-cases' },
   { label: 'Conversations', href: '/#testimonials' },
   { label: 'About', href: '/about-us' },
@@ -52,7 +55,7 @@ const Footer = () => {
               <div>
                 <p className='text-lg font-medium'>Built by Arpit Kumar Patel</p>
                 <p className='text-muted-foreground'>
-                  An open-source, voice-first AI agent built on free tiers: Next.js, the Vercel AI SDK, MongoDB and Groq.
+                  An open-source, voice-first AI agent built on free tiers: Next.js, the Vercel AI SDK, MongoDB and Groq, with a native iPhone app in SwiftUI.
                 </p>
               </div>
 
@@ -82,8 +85,17 @@ const Footer = () => {
           <Link href='/faqs' className='hover:text-foreground font-light underline transition-colors duration-300'>
             Privacy & data
           </Link>
-          <Link href='/' className='hover:text-foreground font-light'>
-            © Vaani {new Date().getFullYear()}
+          <Link
+            href='/about-us#creator'
+            className='hover:text-foreground group inline-flex items-center gap-2.5 font-light transition-colors duration-300'
+          >
+            <span className='vaani-orb size-2.5 rounded-full transition-transform duration-300 group-hover:scale-125' aria-hidden='true' />
+            <span>© {new Date().getFullYear()} Arpit Kumar Patel</span>
+            <span aria-hidden='true'>·</span>
+            <span className='text-foreground inline-flex items-baseline gap-1.5'>
+              <span className='font-[family-name:var(--font-orbitron)] text-sm font-semibold'>Vaani</span>
+              <span className='font-[family-name:var(--font-geist-mono)] text-xs'>{VAANI_VERSION}</span>
+            </span>
           </Link>
         </div>
 

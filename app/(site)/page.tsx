@@ -1,8 +1,10 @@
 import { SITE_URL } from '@/lib/site/url'
 import AboutUs from '@/components/site/blocks/about-us-section/about-us-section'
 import BlogCarousel from '@/components/site/blocks/blog-component/blog-component'
+import CreatorSection from '@/components/site/blocks/creator-section/creator-section'
 import CTA from '@/components/site/blocks/cta-section/cta-section'
 import HeroSection from '@/components/site/blocks/hero-section/hero-section'
+import IphoneSection from '@/components/site/blocks/iphone-section/iphone-section'
 import TestimonialsComponent from '@/components/site/blocks/testimonials-component/testimonials-component'
 import UseCases from '@/components/site/blocks/use-cases/use-cases'
 
@@ -19,7 +21,7 @@ const jsonLd = {
       '@id': `${SITE_URL}#website`,
       name: 'Vaani',
       description:
-        'Vaani is a voice-first AI assistant for your calendar and inbox that works in English, Hinglish and four more Indian languages, and never changes anything without your approval.',
+        'Vaani is a voice-first AI assistant for your calendar and inbox. She calls your iPhone each morning with a briefing, works in English, Hinglish and four more Indian languages, and never changes anything without your approval.',
       url: `${SITE_URL}`,
       inLanguage: 'en-US'
     }
@@ -36,6 +38,9 @@ const Home = async () => {
       {/* Hero Section */}
       <HeroSection />
 
+      {/* New since launch: the iPhone app and the morning call */}
+      <IphoneSection />
+
       {/* <Use Cases /> */}
       <UseCases useCases={useCasesData} />
 
@@ -47,6 +52,9 @@ const Home = async () => {
 
       {/* Blog Carousel Section */}
       <BlogCarousel blogPosts={featuredPosts} />
+
+      {/* Made by */}
+      <CreatorSection />
 
       {/* CTA Section */}
       <CTA />

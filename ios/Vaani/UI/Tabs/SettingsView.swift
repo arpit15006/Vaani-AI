@@ -8,6 +8,7 @@ struct SettingsView: View {
     /// The briefing length (CallPreferences.length), observed so the row follows a change on the Briefings page.
     @AppStorage("vaani.length") private var length = BriefingLength.standard.rawValue
     @State private var confirmUnpair = false
+    @State private var showAbout = false
 
     var body: some View {
         NavigationStack {
@@ -25,6 +26,26 @@ struct SettingsView: View {
                     SettingsSection("This iPhone") {
                         account
                     }
+                    SettingsSection("About") {
+                        Button {
+                            showAbout = true
+                        } label: {
+                            Card(padding: 16) {
+                                HStack(spacing: 14) {
+                                    Orb(mode: .idle, size: 34)
+                                        .frame(width: 40, height: 40)
+                                        .accessibilityHidden(true)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("About Vaani").font(Theme.sans(16, .semibold)).foregroundStyle(Theme.text)
+                                        Text("The idea behind her, and who made her").font(Theme.sans(13)).foregroundStyle(Theme.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.tertiary)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
                     about
                 }
                 .padding(.horizontal, 20)
@@ -35,6 +56,11 @@ struct SettingsView: View {
             .scrollDismissesKeyboard(.interactively)
             .background(Backdrop())
             .navigationTitle("Settings")
+            .navigationDestination(isPresented: $showAbout) { AboutView() }
+            #if DEBUG
+            // Screenshots: "-screen about".
+            .task { if UserDefaults.standard.string(forKey: "screen") == "about" { showAbout = true } }
+            #endif
         }
         .confirmationDialog("Unpair this iPhone?", isPresented: $confirmUnpair, titleVisibility: .visible) {
             Button("Unpair", role: .destructive) { app.unpair() }
@@ -152,9 +178,8 @@ struct SettingsView: View {
                 .font(Theme.sans(12))
                 .foregroundStyle(Theme.tertiary)
                 .multilineTextAlignment(.center)
-            Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")")
-                .font(Theme.sans(12))
-                .foregroundStyle(Theme.tertiary)
+            AboutCredit()
+                .padding(.top, 6)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 4)

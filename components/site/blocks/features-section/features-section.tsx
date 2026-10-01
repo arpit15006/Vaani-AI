@@ -27,7 +27,7 @@ const Features = () => {
           <div className='space-y-1'>
             <h3 className='text-muted-foreground text-xl'>Agent tools</h3>
             <p className='text-4xl font-semibold'>
-              <NumberTicker startValue={0} value={18} />
+              <NumberTicker startValue={0} value={19} />
             </p>
           </div>
         </MotionPreset>
