@@ -439,7 +439,7 @@ describe("dialled by us into a conference the agent joins (a Twilio trial)", () 
     process.env.TWILIO_ACCOUNT_SID = "AC1"
     process.env.TWILIO_AUTH_TOKEN = "tok"
     process.env.TWILIO_FROM_NUMBER = "+17372508034"
-    process.env.VOICE_LINE = "sip"
+    process.env.VOICE_LINE = "conf"
   }
   beforeEach(() => {
     dialed.splice(0)
@@ -502,7 +502,7 @@ describe("dialled by us, streamed to the agent (a Twilio trial)", () => {
     process.env.TWILIO_ACCOUNT_SID = "AC1"
     process.env.TWILIO_AUTH_TOKEN = "tok"
     process.env.TWILIO_FROM_NUMBER = "+17372508034"
-    delete process.env.VOICE_LINE
+    process.env.VOICE_LINE = "stream"
   })
 
   it("on answer, opens the agent's conversation with the call's variables and returns its stream script", async () => {

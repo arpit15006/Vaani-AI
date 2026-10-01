@@ -70,10 +70,13 @@ export async function unavailableReason(db: Db, session: SessionDoc): Promise<st
 function lineOf(setup: VoiceSetupDoc | null): { kind: "eleven"; phoneNumberId: string } | { kind: "twilio_stream" } | { kind: "twilio_conf"; phoneNumberId: string } | { kind: "twilio_sip"; sipNumber: string } | null {
   if (!setup?.agentId) return null
   if (setup.phoneNumberId) return { kind: "eleven", phoneNumberId: setup.phoneNumberId }
-  // No importable number (a Twilio trial): we dial, and the answered call's audio is streamed to the agent.
-  if (twilioConfig() && process.env.VOICE_LINE !== "sip") return { kind: "twilio_stream" }
-  if (setup.conf && twilioConfig()) return { kind: "twilio_conf", phoneNumberId: setup.conf.phoneNumberId }
-  if (setup.sip && twilioConfig()) return { kind: "twilio_sip", sipNumber: setup.sip.number }
+  // Dialled by us with Twilio, for accounts without an importable number. Each needs a paid Twilio account
+  // (a trial refuses streams, SIP and SIP domains), so it's only used when VOICE_LINE names it.
+  const line = process.env.VOICE_LINE
+  if (!twilioConfig()) return null
+  if (line === "stream") return { kind: "twilio_stream" }
+  if (line === "conf" && setup.conf) return { kind: "twilio_conf", phoneNumberId: setup.conf.phoneNumberId }
+  if (line === "sip" && setup.sip) return { kind: "twilio_sip", sipNumber: setup.sip.number }
   return null
 }
 
