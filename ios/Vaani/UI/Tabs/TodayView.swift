@@ -59,7 +59,7 @@ struct TodayView: View {
             }
             .presentationDetents([.height(520), .large])
             .presentationDragIndicator(.visible)
-            .presentationBackground(.ultraThinMaterial)
+            // The system sheet background: it keeps text legible whatever is underneath (ultra-thin let a white button show through).
             .presentationCornerRadius(32)
         }
         .task {

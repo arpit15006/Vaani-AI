@@ -42,7 +42,7 @@ struct PeopleView: View {
         .sheet(isPresented: $typing) {
             NewContactSheet { name, phone, email in add([(name, phone, email)]) }
                 .presentationDetents([.height(380), .large])
-                .presentationBackground(.ultraThinMaterial)
+                // The system sheet background: it keeps text legible whatever is underneath (ultra-thin let a white button show through).
                 .presentationCornerRadius(32)
         }
     }

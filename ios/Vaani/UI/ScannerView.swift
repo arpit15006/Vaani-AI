@@ -124,7 +124,12 @@ struct ScannerView: View {
                 }
             }
             .foregroundStyle(Theme.text)
-            .padding(.horizontal, 36)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+            // A dimming layer under the words: the camera behind them can be bright (HIG 2.11). Over a
+            // white scene the grey line is then 5.9:1 (it was 2.5:1 on the veil alone).
+            .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(.black.opacity(0.6)))
+            .padding(.horizontal, 16)
             .padding(.bottom, 40)
         }
     }

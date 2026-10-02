@@ -198,7 +198,7 @@ struct VoiceSection: View {
         .sheet(isPresented: $choosing) {
             VoicePickerView()
                 .presentationDetents([.medium, .large])
-                .presentationBackground(.ultraThinMaterial)
+                // The system sheet background: it keeps text legible whatever is underneath (ultra-thin let a white button show through).
                 .presentationCornerRadius(32)
         }
         .onChange(of: phase) { _, now in if now == .active { voicesSeen += 1 } }

@@ -34,12 +34,27 @@ nonisolated enum Theme {
     /// Geist at the given default size. It scales with Dynamic Type along the curve of the text style
     /// that size matches (a 34 pt title grows like Large Title, 13 pt like Footnote), not all like Body.
     static func sans(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        .custom("Geist", size: size, relativeTo: textStyle(for: size)).weight(weight)
+        .custom("Geist", size: size, relativeTo: textStyle(for: size)).weight(legible(weight))
     }
 
     /// The wordmark face (Orbitron), as on the site.
     static func display(_ size: CGFloat, _ weight: Font.Weight = .heavy) -> Font {
-        .custom("Orbitron", size: size, relativeTo: textStyle(for: size)).weight(weight)
+        .custom("Orbitron", size: size, relativeTo: textStyle(for: size)).weight(legible(weight))
+    }
+
+    /// Bold Text (Settings › Accessibility › Display & Text Size). System fonts follow it by themselves;
+    /// the custom fonts (Geist, Orbitron) don't, so `BoldTextAware` sets this from the environment's
+    /// `legibilityWeight` and every custom font is drawn a step heavier while it's on.
+    nonisolated(unsafe) static var boldText = false
+
+    /// One weight step heavier with Bold Text on, as the system fonts do.
+    static func legible(_ weight: Font.Weight) -> Font.Weight {
+        guard boldText else { return weight }
+        if weight == .ultraLight || weight == .thin || weight == .light { return .regular }
+        if weight == .regular { return .semibold }
+        if weight == .medium || weight == .semibold { return .bold }
+        if weight == .bold { return .heavy }
+        return .black
     }
 
     /// Monospaced, scaling with Dynamic Type like the text style of its size.
@@ -162,6 +177,17 @@ struct ScaledSystemFont: ViewModifier {
     }
 }
 
+/// Follows the Bold Text setting for the custom fonts: records it for `Theme.legible`, and rebuilds the
+/// views below when it changes (their fonts were made with the old weight).
+struct BoldTextAware: ViewModifier {
+    @Environment(\.legibilityWeight) private var legibility
+
+    func body(content: Content) -> some View {
+        Theme.boldText = legibility == .bold
+        return content.id(legibility == .bold)
+    }
+}
+
 /// A screen laid out to fit without scrolling scrolls at the accessibility text sizes instead, so the
 /// largest text is never capped or cut off.
 struct ScrollsAtAccessibilitySizes: ViewModifier {
@@ -187,6 +213,9 @@ struct RowLineLimit: ViewModifier {
 }
 
 extension View {
+    /// See `BoldTextAware`.
+    func boldTextAware() -> some View { modifier(BoldTextAware()) }
+
     /// See `RowLineLimit`.
     func rowLineLimit(_ lines: Int = 1) -> some View { modifier(RowLineLimit(lines: lines)) }
 

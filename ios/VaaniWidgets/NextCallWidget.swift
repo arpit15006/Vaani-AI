@@ -7,6 +7,7 @@ struct NextCallWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "NextCall", provider: NextCallProvider()) { entry in
             NextCallView(entry: entry)
+                .boldTextAware()
                 .containerBackground(for: .widget) { WidgetBackdrop() }
                 .widgetURL(URL(string: "vaani://home"))
         }

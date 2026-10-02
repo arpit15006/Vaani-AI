@@ -114,13 +114,14 @@ struct CallView: View {
             .font(Theme.sans(15))
             .foregroundStyle(Theme.secondary)
             if session?.offline == true, stage != .ended {
+                // Secondary, not tertiary: the backdrop's glow is brightest up here (tertiary would be 4.3:1).
                 Label("Saved on your iPhone", systemImage: "arrow.down.circle.fill")
                     .font(Theme.sans(11, .semibold))
-                    .foregroundStyle(Theme.tertiary)
+                    .foregroundStyle(Theme.secondary)
             } else if stage == .talking, let voice = voiceLabel {
                 Text(voice)
                     .font(Theme.sans(11, .semibold))
-                    .foregroundStyle(Theme.tertiary)
+                    .foregroundStyle(Theme.secondary)
                     .padding(.top, 2)
             }
         }

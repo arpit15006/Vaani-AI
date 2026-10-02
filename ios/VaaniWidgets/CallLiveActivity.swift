@@ -10,6 +10,7 @@ struct CallLiveActivity: Widget {
         ActivityConfiguration(for: CallActivityAttributes.self) { context in
             // The Lock Screen follows the system appearance: every colour here is a light/dark asset.
             LockScreenCall(context: context)
+                .boldTextAware()
                 .activityBackgroundTint(Theme.ink.opacity(0.92))
                 .activitySystemActionForegroundColor(Theme.text)
         } dynamicIsland: { context in

@@ -276,3 +276,29 @@ These are in the app but the bible doesn't cover them (their pages weren't in th
 ## Suggestions (no specific rule to cite, so not planned)
 - Design an Icon Composer layered icon (needs artwork from you).
 - Support Assistive Access (2.1 describes it; it's optional work).
+
+---
+
+## Follow-up findings (after the final report)
+
+### F-01 · Custom fonts ignored Bold Text · High (Dynamic Type and text accessibility)
+- **Where:** `Shared/Theme.swift` (`sans`, `display`: `Font.custom(...).weight(_)`)
+- **Rule:** 2.17 "Implement accessibility features — Dynamic Type and Bold Text ('Applying custom fonts to text')". 2.3 "Consider a custom font… supports Bold Text and Dynamic Type."
+- [x] **Fixed (batch 7):** `Theme.legible` draws Geist and Orbitron one weight step heavier when Bold Text is on (Regular→Semibold, Medium/Semibold→Bold, Bold→Heavy, Heavy→Black). `BoldTextAware` at the app, widget and Live Activity roots reads `legibilityWeight` and rebuilds the views when it changes. System fonts (symbols, monospaced) follow Bold Text on their own. DEBUG builds have `-boldText YES` for screenshot tests.
+
+### F-02 · Scanner instructions unreadable over a bright camera · High (contrast)
+- **Where:** `ios/Vaani/UI/ScannerView.swift` (instructions over the 62% black veil)
+- **Rule:** 2.1 "4.5:1"; 2.11 "add a dark dimming layer" when content behind is bright.
+- **Worst case:** a white scene behind the veil is (97,97,97); the secondary text was **2.46:1**.
+- [x] **Fixed (batch 7):** a 60% black dimming layer under the text block, giving **5.9:1** for the secondary line and over 14:1 for the title over a white scene.
+
+### F-03 · Sheets on ultra-thin material · High (contrast)
+- **Where:** Call Time (`TodayView.swift`), New Contact (`PeopleView.swift`), Voice (`SettingsView.swift`) presented with `.presentationBackground(.ultraThinMaterial)`
+- **Rule:** 2.11 "Use vibrant colors on top of materials… Avoid quaternary on thin and ultraThin"; "thicker materials… give better contrast for text".
+- **Worst case:** the white Test Call button behind a medium-height sheet shows through, so secondary text is **2.78:1** and tertiary **2.03:1**.
+- [x] **Fixed (batch 7):** the custom background is removed. The system sheet background adapts its luminosity for legibility (2.11, regular glass).
+
+### F-04 · Tertiary labels under the brightest glow on the call screen · Medium (contrast)
+- **Where:** `ios/Vaani/UI/CallView.swift` (the "Saved on your iPhone" and voice labels at the top)
+- **Worst case:** the backdrop glow at 1.4× brightens the top centre to (40,40,40); tertiary there is **4.27:1**.
+- [x] **Fixed (batch 7):** these two labels use the secondary colour (5.84:1 worst case).
