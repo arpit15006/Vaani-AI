@@ -197,7 +197,7 @@ struct CallDetailView: View {
                             }
                             .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .glassEffect(.regular.tint(Theme.surface.opacity(0.5)), in: .rect(cornerRadius: 18))
+                            .cardBackground(cornerRadius: 18)
                         }
                     }
                 }

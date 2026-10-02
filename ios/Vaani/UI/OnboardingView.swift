@@ -212,7 +212,7 @@ struct CodeField: View {
                         .font(Theme.mono(28, .medium))
                         .foregroundStyle(Theme.text)
                         .frame(maxWidth: .infinity, minHeight: 62)
-                        .glassEffect(.regular.tint(Theme.surface.opacity(0.5)), in: .rect(cornerRadius: 16))
+                        .cardBackground(cornerRadius: 16)
                         .overlay(
                             RoundedRectangle(cornerRadius: 16)
                                 .strokeBorder(active ? Theme.live.opacity(0.9) : Theme.hairline, lineWidth: active ? 1.5 : 0.5)

@@ -37,8 +37,10 @@ struct VaaniApp: App {
 struct RootView: View {
     @Environment(AppState.self) private var app
     @State private var pairError: String?
-    /// The three-page intro, every time the app opens (never when it opens to answer a call).
-    @State private var showIntro = true
+    /// The three-page intro: once, on the first launch (never when the app opens to answer a call).
+    /// Settings › About shows it again.
+    @AppStorage("vaani.introSeen") private var introSeen = false
+    @State private var showIntro = !UserDefaults.standard.bool(forKey: "vaani.introSeen")
 
     var body: some View {
         @Bindable var app = app
@@ -53,7 +55,10 @@ struct RootView: View {
         }
         .overlay {
             if showIntro && app.call == nil {
-                IntroView { withAnimation(.smooth(duration: 0.6)) { showIntro = false } }
+                IntroView {
+                    introSeen = true
+                    withAnimation(.smooth(duration: 0.6)) { showIntro = false }
+                }
                     .transition(.opacity.combined(with: .scale(scale: 1.03)))
             }
         }
@@ -91,7 +96,7 @@ struct RootView: View {
             app.takeCallRequest()
             // Sample mode, for screenshots: "-screen call" rings, "-screen live" is mid-call.
             let screen = app.demo ? UserDefaults.standard.string(forKey: "screen") : nil
-            if app.demo, screen != "intro" { showIntro = false }
+            if app.demo { showIntro = screen == "intro" }
             switch screen {
             case "call": app.startCall(test: false)
             case "live": app.call = CallPresentation(test: false, answered: true)

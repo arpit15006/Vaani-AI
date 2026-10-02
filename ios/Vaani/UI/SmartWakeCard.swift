@@ -67,7 +67,7 @@ struct SmartWakeCard: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular.tint(Theme.attention.opacity(0.07)), in: .rect(cornerRadius: 28))
+        .cardBackground(cornerRadius: 28, tint: Theme.attention.opacity(0.07))
         .overlay(RoundedRectangle(cornerRadius: 28).strokeBorder(Theme.attention.opacity(0.25), lineWidth: 0.6))
         .onAppear { glow = true }
     }

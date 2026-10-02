@@ -127,7 +127,7 @@ struct Card<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .glassEffect(.regular.tint(Theme.surface.opacity(0.55)), in: .rect(cornerRadius: 28))
+            .cardBackground(cornerRadius: 28)
             .overlay(RoundedRectangle(cornerRadius: 28).strokeBorder(Theme.hairline, lineWidth: 0.5))
     }
 }
@@ -177,6 +177,16 @@ struct ScrollsAtAccessibilitySizes: ViewModifier {
 }
 
 extension View {
+    /// A content card: a flat raised surface, optionally tinted. Liquid Glass is for the controls that
+    /// float above content, not for content itself (HIG 2.11), so cards are solid.
+    func cardBackground(cornerRadius: CGFloat, tint: Color? = nil) -> some View {
+        background {
+            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            shape.fill(Theme.surface)
+                .overlay { if let tint { shape.fill(tint) } }
+        }
+    }
+
     /// See `ScaledSystemFont`.
     func scaledSystemFont(_ size: CGFloat, _ weight: Font.Weight = .regular, design: Font.Design = .default) -> some View {
         modifier(ScaledSystemFont(size: size, weight: weight, design: design))

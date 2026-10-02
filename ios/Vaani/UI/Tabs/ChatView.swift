@@ -768,7 +768,7 @@ private struct ChangeCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular.tint(Theme.live.opacity(change.state == .waiting ? 0.10 : 0.04)), in: .rect(cornerRadius: 24))
+        .cardBackground(cornerRadius: 24, tint: Theme.live.opacity(change.state == .waiting ? 0.10 : 0.04))
         .overlay(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .strokeBorder(change.state == .waiting ? Theme.live.opacity(0.28) : Theme.hairline, lineWidth: 0.75)

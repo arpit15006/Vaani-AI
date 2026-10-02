@@ -55,6 +55,7 @@ struct TodayView: View {
                 Task { await app.update(new) }
             }
             .presentationDetents([.height(520), .large])
+            .presentationDragIndicator(.visible)
             .presentationBackground(.ultraThinMaterial)
             .presentationCornerRadius(32)
         }
@@ -121,7 +122,7 @@ struct TodayView: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular.tint(Theme.attention.opacity(0.07)), in: .rect(cornerRadius: 28))
+        .cardBackground(cornerRadius: 28, tint: Theme.attention.opacity(0.07))
         .overlay(RoundedRectangle(cornerRadius: 28).strokeBorder(Theme.attention.opacity(0.25), lineWidth: 0.6))
     }
 
@@ -385,7 +386,7 @@ struct TodayView: View {
             .foregroundStyle(Theme.secondary)
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .glassEffect(.regular, in: .rect(cornerRadius: 18))
+            .cardBackground(cornerRadius: 18)
     }
 }
 

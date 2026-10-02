@@ -194,7 +194,7 @@ private struct MeetPage: View {
                         .foregroundStyle(Theme.secondary)
                         .padding(.horizontal, 12)
                         .frame(height: 30)
-                        .glassEffect(.regular, in: .capsule)
+                        .background(.thinMaterial, in: .capsule)
                         .opacity(hint ? 1 : 0)
                         .offset(y: hint ? 0 : 8)
                         .padding(.bottom, 10)
@@ -237,7 +237,7 @@ private struct CallsPage: View {
                     }
                 }
                 .padding(18)
-                .glassEffect(.regular.tint(Theme.surface.opacity(0.5)), in: .rect(cornerRadius: 30))
+                .cardBackground(cornerRadius: 30)
                 .overlay(RoundedRectangle(cornerRadius: 30).strokeBorder(Theme.hairline, lineWidth: 0.5))
                 .padding(.horizontal, 26)
                 .offset(y: shown ? 92 : 150)
@@ -299,7 +299,7 @@ private struct MattersPage: View {
                         Spacer(minLength: 0)
                     }
                     .padding(13)
-                    .glassEffect(.regular.tint(Theme.surface.opacity(0.5)), in: .rect(cornerRadius: 20))
+                    .cardBackground(cornerRadius: 20)
                     .opacity(index < visible ? 1 : 0)
                     .offset(y: index < visible ? 0 : 18)
                     .scaleEffect(index < visible ? 1 : 0.97)

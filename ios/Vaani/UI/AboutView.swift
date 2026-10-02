@@ -3,6 +3,8 @@ import UIKit
 
 /// Who made Vaani and why: the idea in his words, what she does, and the credit.
 struct AboutView: View {
+    @State private var showingIntro = false
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -11,6 +13,15 @@ struct AboutView: View {
                     vision
                     whatSheDoes
                     CreatorCard().id("creator")
+                    Button {
+                        showingIntro = true
+                    } label: {
+                        Label("Show the Introduction", systemImage: "sparkles.rectangle.stack")
+                            .font(Theme.sans(15, .semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.glass)
+                    .accessibilityHint("The three pages you saw when you first opened Vaani")
                     AboutCredit()
                 }
                 .padding(.horizontal, 20)
@@ -30,6 +41,9 @@ struct AboutView: View {
         .background(Backdrop())
         .navigationTitle("About")
         .navigationBarTitleDisplayMode(.inline)
+        .fullScreenCover(isPresented: $showingIntro) {
+            IntroView { showingIntro = false }
+        }
     }
 
     private var hero: some View {

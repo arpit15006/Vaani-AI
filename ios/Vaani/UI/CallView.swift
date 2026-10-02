@@ -424,7 +424,7 @@ struct SaidBubble: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .glassEffect(.regular.tint(Theme.answer.opacity(0.08)), in: .rect(cornerRadius: 18))
+        .cardBackground(cornerRadius: 18, tint: Theme.answer.opacity(0.08))
     }
 }
 
@@ -578,7 +578,7 @@ struct ConfirmCard: View {
             }
         }
         .padding(14)
-        .glassEffect(.regular.tint(Theme.live.opacity(0.08)), in: .rect(cornerRadius: 22))
+        .cardBackground(cornerRadius: 22, tint: Theme.live.opacity(0.08))
         .sensoryFeedback(.warning, trigger: change)
     }
 }
@@ -675,7 +675,7 @@ private struct Recap: View {
                     }
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .glassEffect(.regular.tint(Theme.live.opacity(0.08)), in: .rect(cornerRadius: 20))
+                    .cardBackground(cornerRadius: 20, tint: Theme.live.opacity(0.08))
                 }
 
                 if session.callBackFailed {
@@ -689,7 +689,7 @@ private struct Recap: View {
                         }
                     }
                     .padding(16)
-                    .glassEffect(.regular.tint(Theme.attention.opacity(0.08)), in: .rect(cornerRadius: 20))
+                    .cardBackground(cornerRadius: 20, tint: Theme.attention.opacity(0.08))
                 }
 
                 if !session.drafts.isEmpty {
@@ -821,7 +821,7 @@ struct DraftCard: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(14)
-        .glassEffect(.regular.tint(Theme.surface.opacity(0.5)), in: .rect(cornerRadius: 20))
+        .cardBackground(cornerRadius: 20)
         .animation(.smooth, value: draft.status)
     }
 }
@@ -847,7 +847,7 @@ private struct FollowRow<Actions: View>: View {
             actions
         }
         .padding(12)
-        .glassEffect(.regular.tint(Theme.surface.opacity(0.5)), in: .rect(cornerRadius: 18))
+        .cardBackground(cornerRadius: 18)
     }
 }
 
@@ -891,7 +891,7 @@ struct AttentionStack: View {
                     Spacer(minLength: 0)
                 }
                 .padding(12)
-                .glassEffect(.regular.tint(Theme.surface.opacity(0.5)), in: .rect(cornerRadius: 18))
+                .cardBackground(cornerRadius: 18)
                 .opacity(shown ? 1 : 0)
                 // Rising into place, or with Reduce Motion simply fading in.
                 .offset(y: shown || reduceMotion ? 0 : 12)

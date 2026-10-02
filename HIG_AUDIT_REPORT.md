@@ -90,6 +90,7 @@ Contrast figures below are computed from `Shared/Theme.swift`. ink = (5,5,5), ra
 - **What's wrong:** Informational cards, part of the content, use `.glassEffect`. Glass is meant for the control layer that floats above content.
 - **Rule:** 2.11 Materials: "Don't use Liquid Glass in the content layer (e.g., app backgrounds) — use standard materials. Exception: transient interactive controls in the content layer (sliders, toggles) take on Liquid Glass while active." "Use Liquid Glass effects sparingly."
 - **Fix:** Give `Card` and the other content cards a standard material (`.regularMaterial` or `.thickMaterial`) or the secondary grouped background. Keep glass on real controls (composer, call buttons, toolbar items). The cards would look flatter, without glass refraction.
+- [x] **Fixed (batch 3):** a new `cardBackground(cornerRadius:tint:)` draws content cards as a flat surface, optionally tinted. It replaces glass on `Card` and 14 content cards (smart wake, sample data, banners, call question, confirm, recap, attention, intro cards, onboarding steps, briefing exchanges, chat change card). The intro hint over the 3D robot uses `.thinMaterial`. Glass stays only on controls: buttons, chips, the chat composer, call controls, scanner buttons and links.
 
 ### H-08 · The three-page intro shows on every launch ⚠︎ Needs your OK
 - **Severity:** High · **Screen:** Launch
@@ -97,6 +98,7 @@ Contrast figures below are computed from `Shared/Theme.swift`. ink = (5,5,5), ra
 - **What's wrong:** You have to skip the intro every time you open the app before you can use it.
 - **Rule:** 3.16 Onboarding: "Make a separate tutorial optional. If skipped at first launch, don't present it again on subsequent launches; make it findable later." 3.8 Launching: "Launch instantly". 2.3 Branding: "Avoid using a launch screen as a branding opportunity."
 - **Fix:** Show it on first launch only, store that it was seen, and add "Show the introduction" in Settings › About.
+- [x] **Fixed (batch 3):** shown until it's finished or skipped once (`vaani.introSeen`), never again on later launches; Settings › About has "Show the Introduction" (a full-screen cover).
 
 ### H-09 · The time sheet doesn't follow sheet conventions
 - **Severity:** High · **Screen:** Today › Time sheet
@@ -104,6 +106,7 @@ Contrast figures below are computed from `Shared/Theme.swift`. ink = (5,5,5), ra
 - **What's wrong:** The fake grabber doesn't respond to taps or VoiceOver. There's no Cancel. The task isn't titled in a toolbar.
 - **Rule:** 4.38 Sheets: "Include a grabber in resizable sheets — tap cycles detents; works with VoiceOver (prefersGrabberVisible)"; "Single-view sheets: Cancel on the leading edge of the top toolbar; Done on the trailing edge." 3.13 Modality: "Make the modal's task easy to identify — title".
 - **Fix:** Wrap the sheet in a `NavigationStack` titled "Call Time", with Cancel (leading) and Save (trailing, `.confirmationAction`). Use `.presentationDragIndicator(.visible)` and remove the drawn capsule.
+- [x] **Fixed (batch 3):** `NavigationStack` titled "Call Time", with Cancel (`.cancellationAction`) and Save (`.confirmationAction`); the system grabber (`.presentationDragIndicator(.visible)`); the drawn capsule and the bottom Save button removed; the presets expose `.isSelected`.
 
 ---
 
