@@ -110,11 +110,11 @@ struct TodayView: View {
                 Button {
                     UIApplication.shared.open(app.server)
                 } label: {
-                    Text("Open Vaani on the web").font(Theme.sans(15, .semibold)).foregroundStyle(Theme.ink).frame(maxWidth: .infinity, minHeight: 44)
+                    Text("Open Vaani on the Web").font(Theme.sans(15, .semibold)).foregroundStyle(Theme.ink).frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.glassProminent)
                 .tint(Theme.text)
-                Button("Check again") { Task { await app.refresh() } }
+                Button("Check Again") { Task { await app.refresh() } }
                     .font(Theme.sans(15, .medium))
                     .frame(minHeight: 44)
                     .buttonStyle(.glass)
@@ -163,9 +163,11 @@ struct TodayView: View {
                             .minimumScaleFactor(0.5)
                             .lineLimit(1)
                             .contentTransition(.numericText())
-                        Text(ampm)
-                            .font(Theme.sans(22, .medium))
-                            .foregroundStyle(Theme.secondary)
+                        if !ampm.isEmpty {
+                            Text(ampm)
+                                .font(Theme.sans(22, .medium))
+                                .foregroundStyle(Theme.secondary)
+                        }
                         Spacer()
                         Image(systemName: "chevron.right")
                             .scaledSystemFont(15, .semibold)
@@ -175,7 +177,7 @@ struct TodayView: View {
                     .animation(.smooth, value: settings.time)
                 }
                 .pressable()
-                .accessibilityLabel("Call time \(displayTime) \(ampm)")
+                .accessibilityLabel("Call time \(shownDate.formatted(date: .omitted, time: .shortened))")
                 .accessibilityHint("Change the time and days")
 
                 if !scheduleNotes.isEmpty { scheduleChips }
@@ -204,12 +206,19 @@ struct TodayView: View {
         return (settings.hour, settings.minute)
     }
 
-    private var displayTime: String {
-        let h = shownTime.hour % 12 == 0 ? 12 : shownTime.hour % 12
-        return String(format: "%d:%02d", h, shownTime.minute)
+    private var shownDate: Date {
+        Calendar.current.date(bySettingHour: shownTime.hour, minute: shownTime.minute, second: 0, of: .now) ?? .now
     }
 
-    private var ampm: String { shownTime.hour < 12 ? "AM" : "PM" }
+    /// The digits in the locale's clock ("6:30", or "06:30" where the day has 24 hours).
+    private var displayTime: String {
+        shownDate.formatted(.dateTime.hour(.defaultDigits(amPM: .omitted)).minute())
+    }
+
+    /// "AM"/"PM" where the locale uses them; empty on a 24-hour clock.
+    private var ampm: String {
+        CallTime.uses12Hour ? shownDate.formatted(.dateTime.hour(.defaultDigits(amPM: .abbreviated))).filter(\.isLetter) : ""
+    }
 
     /// Per-day times and one-off dates, as small chips under the time.
     private var scheduleNotes: [(id: String, text: String, date: String?)] {
@@ -244,8 +253,11 @@ struct TodayView: View {
                             Task { await app.removeOverride(date) }
                         } label: {
                             Image(systemName: "xmark").scaledSystemFont(10, .bold).foregroundStyle(Theme.tertiary)
-                                .frame(minWidth: 28, minHeight: 28)
+                                // A 44 pt target; the chip itself stays 28 pt tall.
+                                .frame(minWidth: 44, minHeight: 44)
                                 .contentShape(Rectangle())
+                                .padding(.vertical, -8)
+                                .padding(.leading, -8)
                         }
                         .accessibilityLabel("Remove \(note.text)")
                     }
@@ -351,7 +363,7 @@ struct TodayView: View {
             } label: {
                 HStack(spacing: 10) {
                     if testing { ProgressView().tint(Theme.ink) } else { Image(systemName: "phone.arrow.down.left.fill") }
-                    Text("Test call").font(Theme.sans(17, .semibold))
+                    Text("Test Call").font(Theme.sans(17, .semibold))
                 }
                 .foregroundStyle(Theme.ink)
                 .frame(maxWidth: .infinity, minHeight: 56)
@@ -364,7 +376,7 @@ struct TodayView: View {
             Button {
                 app.startCall(test: false)
             } label: {
-                Label("Hear today's briefing now", systemImage: "play.fill")
+                Label("Hear Today's Briefing Now", systemImage: "play.fill")
                     .multilineTextAlignment(.center)
                     .font(Theme.sans(16, .medium))
                     .frame(maxWidth: .infinity, minHeight: 52)
@@ -401,11 +413,17 @@ struct TodayView: View {
 
 /// Call times in words.
 enum CallTime {
-    /// "06:00" -> "6 AM", "08:30" -> "8:30 AM".
+    /// "06:00" -> "6 AM" and "08:30" -> "8:30 AM" on a 12-hour clock; "06:00" and "08:30" on a 24-hour one.
     static func spoken(_ hhmm: String) -> String {
         let h = Int(hhmm.prefix(2)) ?? 0, m = Int(hhmm.suffix(2)) ?? 0
-        let h12 = h % 12 == 0 ? 12 : h % 12
-        return m == 0 ? "\(h12) \(h < 12 ? "AM" : "PM")" : String(format: "%d:%02d %@", h12, m, h < 12 ? "AM" : "PM")
+        let date = Calendar.current.date(bySettingHour: h, minute: m, second: 0, of: .now) ?? .now
+        if uses12Hour, m == 0 { return date.formatted(.dateTime.hour()) }
+        return date.formatted(.dateTime.hour().minute())
+    }
+
+    /// Whether the person's locale (or their 24-Hour Time setting) uses AM and PM.
+    static var uses12Hour: Bool {
+        DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") ?? true
     }
 
     /// [1, 2, 3, 4, 5] -> "Weekdays".

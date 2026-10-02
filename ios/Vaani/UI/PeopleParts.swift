@@ -58,7 +58,7 @@ struct ChangeApproval: View {
             }
             HStack(spacing: 10) {
                 Button { decide(false) } label: {
-                    Text("Keep it")
+                    Text("Keep It")
                         .font(Theme.sans(15, .semibold))
                         .foregroundStyle(Theme.text)
                         .frame(maxWidth: .infinity, minHeight: 46)
@@ -69,7 +69,7 @@ struct ChangeApproval: View {
                 .accessibilityHint("Leaves the meeting where it is")
                 Button { decide(true) } label: {
                     Group {
-                        if busy { ProgressView().controlSize(.small).tint(Theme.ink) } else { Label("Move it", systemImage: "checkmark") }
+                        if busy { ProgressView().controlSize(.small).tint(Theme.ink) } else { Label("Move It", systemImage: "checkmark") }
                     }
                     .font(Theme.sans(15, .semibold))
                     .foregroundStyle(Theme.ink)
@@ -128,11 +128,11 @@ struct OutboundCallRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(call.contact.name).font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text(call.contact.name).font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text).rowLineLimit()
                     Text("·").foregroundStyle(Theme.tertiary)
                     Text(call.statusLabel).font(Theme.sans(13, .medium)).foregroundStyle(call.isLive ? Theme.live : Theme.secondary)
                 }
-                Text(call.outcomeLine).font(Theme.sans(13)).foregroundStyle(Theme.secondary).lineLimit(1)
+                Text(call.outcomeLine).font(Theme.sans(13)).foregroundStyle(Theme.secondary).rowLineLimit()
             }
             Spacer()
             if let when = call.created {
@@ -184,6 +184,8 @@ extension OutboundCall {
 /// A person she may reach: first name and number, touch and hold to remove.
 struct ContactChip: View {
     let contact: PhoneContact
+    /// Editing: a visible remove button (touch and hold works any time).
+    var editing = false
     var remove: () -> Void
 
     var body: some View {
@@ -195,20 +197,33 @@ struct ContactChip: View {
                 .background(Circle().fill(Theme.text))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
-                Text(contact.firstName).font(Theme.sans(14, .medium)).foregroundStyle(Theme.text).lineLimit(1)
-                Text(contact.shown).font(Theme.sans(12)).foregroundStyle(Theme.secondary).lineLimit(1)
+                Text(contact.firstName).font(Theme.sans(14, .medium)).foregroundStyle(Theme.text).rowLineLimit()
+                Text(contact.shown).font(Theme.sans(12)).foregroundStyle(Theme.secondary).rowLineLimit()
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(contact.name), \(contact.shown)")
+            if editing {
+                Button(role: .destructive, action: remove) {
+                    Image(systemName: "minus.circle.fill")
+                        .symbolRenderingMode(.multicolor)
+                        .scaledSystemFont(18)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Remove \(contact.firstName)")
+                .padding(.vertical, -6)
+                .transition(.scale.combined(with: .opacity))
             }
         }
         .padding(.leading, 6)
-        .padding(.trailing, 12)
+        .padding(.trailing, editing ? 0 : 12)
         .frame(minHeight: 44)
         .background(Capsule().fill(Theme.raised))
         .contextMenu {
             Button(role: .destructive, action: remove) { Label("Remove \(contact.firstName)", systemImage: "trash") }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(contact.name), \(contact.shown)")
-        .accessibilityHint("Long press to remove")
+        .accessibilityElement(children: .contain)
         .accessibilityAction(named: "Remove", remove)
     }
 }
@@ -257,7 +272,7 @@ struct OutboundCallDetail: View {
                     if let url = call.whatsappUrl, call.openedAt == nil {
                         WhatsAppButton(url: url)
                     } else if let url = call.followUp?.whatsappUrl {
-                        WhatsAppButton(url: url, label: "Send the confirmation")
+                        WhatsAppButton(url: url, label: "Send the Confirmation")
                     }
                     if let free = call.outcome?.free, call.outcome?.kind == "reschedule", !call.awaitsYes {
                         Label(free ? "That time is free in your calendar" : "That time clashes with something", systemImage: free ? "checkmark.circle" : "exclamationmark.triangle")
@@ -439,7 +454,6 @@ struct NewContactSheet: View {
                 field("Name", "Priya Sharma", text: $name, field: .name)
                     .textContentType(.name)
                     .textInputAutocapitalization(.words)
-                    .keyboardType(.namePhonePad)
                     .submitLabel(.next)
                     .onSubmit { focus = .phone }
                 field("Phone", "+91 98765 43210", text: $phone, field: .phone)
@@ -456,20 +470,14 @@ struct NewContactSheet: View {
                     .font(Theme.sans(12))
                     .foregroundStyle(Theme.tertiary)
                 Spacer(minLength: 0)
-                Button(action: done) {
-                    Text("Add")
-                        .font(Theme.sans(17, .semibold))
-                        .foregroundStyle(Theme.ink)
-                        .frame(maxWidth: .infinity, minHeight: 52)
-                }
-                .buttonStyle(.glassProminent)
-                .tint(Theme.text)
-                .disabled(!ready)
             }
             .padding(20)
             .navigationTitle("Someone she can reach")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Add", action: done).disabled(!ready) }
+            }
             .onAppear { focus = .name }
         }
     }

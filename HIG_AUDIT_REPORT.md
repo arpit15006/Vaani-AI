@@ -134,57 +134,68 @@ Contrast figures below are computed from `Shared/Theme.swift`. ink = (5,5,5), ra
 - **Where:** `PeopleParts.swift:201-203` and `PeopleView.swift:173` (remove a contact only by touch and hold), `BriefingsView.swift:50-52` (delete a briefing only by swipe)
 - **Rule:** 2.1: "Offer alternatives to gestures… offer both 'Edit and tap to delete' and 'Swipe to delete.'" 4.17: "Always make context menu items available in the main interface too".
 - **Fix:** Add an Edit button (`EditButton`/edit mode) to Briefings, and a visible remove control (or an Edit mode) for contacts.
+- [x] **Fixed (batch 5):** Briefings uses `.onDelete` (swipe, or Edit then tap to delete) with an Edit button in the toolbar. People has Edit/Done on the contacts section, showing a labelled 44 pt remove button on each person; touch and hold still works, and VoiceOver has a Remove action.
 
 ### M-05 · Times are always 12-hour with "AM/PM", whatever the locale
 - **Where:** `TodayView.swift:197-202, 392-399` (`CallTime.spoken`), `TimeSheet.swift:39`, `SmartWakeCard.swift:105`
 - **Rule:** 2.10 Layout › Adaptability: "Locale features: LTR/RTL layout, date/time/number formatting, font variation, text length".
 - **Fix:** Format times with `Date.FormatStyle` (`.hour().minute()`) so 24-hour regions get 24-hour times.
+- [x] **Fixed (batch 5):** `CallTime.spoken` and Today's big time use the locale's clock (`Date.FormatStyle`; AM/PM only where the locale or the 24-Hour Time setting uses it). The time sheet's example follows it too.
 
 ### M-06 · Button labels mix sentence case and title case
 - **Where (examples):** "Test call", "Hear today's briefing now", "Open Vaani on the web", "Check again" (`TodayView.swift`); "Tap to talk" (`TalkView.swift:318`); "Play it again", "Delete all saved briefings" (`BriefingsView.swift`); "Scan QR code", "Get started" (`OnboardingView.swift`, `IntroView.swift`); "Keep it", "Move it" (`PeopleParts.swift`). These sit next to title-case labels such as "Open Settings", "From Contacts" and "Send on WhatsApp".
 - **Rule:** 4.16: "Use text when a short label is clearer — a few words, title-style capitalization, ideally starting with a verb". 2.18: "Adopt capitalization rules and apply them consistently."
 - **Fix:** Title case for every button label ("Test Call", "Tap to Talk", "Get Started", "Keep It").
+- [x] **Fixed (batch 5):** 20 button labels changed to title case (e.g. Test Call, Hear Today's Briefing Now, Check Again, Try Again, Tap to Talk / Talk Again, Tap to Chat, Play It Again, Delete All Saved Briefings, Scan QR Code, Get Started, Keep It / Move It, Call Me at…, Send the Confirmation, Draft Reply, Type a Number, Play Now). Status labels stay in sentence case.
 
 ### M-07 · Tap targets under 44 pt
 - **Where:** `CallView.swift:854-866` (`RowButton` minHeight 36), `IntroView.swift:53` (Skip, 36 pt), `TodayView.swift:236-238` (chip remove, 28×28)
 - **Rule:** 4.16: "Hit region of at least 44x44 pt". 2.1: "iOS, iPadOS — 44x44 pt default".
 - **Fix:** Give each at least 44 pt of tappable area (`.frame(minHeight: 44)` or a larger `contentShape`), keeping the visual size.
+- [x] **Fixed (batch 5):** `RowButton` and Skip keep their 36 pt capsules inside a 44 pt tap target; the schedule chip's remove button is a 44 pt target with the chip still 28 pt tall. Skip is also no longer tappable or read out while it's hidden on the last page.
 
 ### M-08 · Text smaller than 11 pt
 - **Where:** `VoicePickerView.swift:113`, `BriefingsView.swift:238`, `VaaniWidgets/CallLiveActivity.swift:36,100`, `VaaniWidgets/NextCallWidget.swift:133`
 - **Rule:** 2.17: "iOS, iPadOS — 17 pt default — 11 pt minimum". 5.10: "Avoid very small fonts — use 11 points or larger."
 - **Fix:** Raise to 11 pt minimum (`.caption2`).
+- [x] **Fixed (batch 5):** the five 10 pt texts are now 11 pt.
 
 ### M-09 · Rows truncate to one line
 - **Where:** `BriefingsView.swift:149-150`, `PeopleParts.swift:130,134,197-198`, `CallView.swift:843-844, 887`
 - **Rule:** 2.17: "Keep text truncation to a minimum… use as many lines as needed".
 - **Fix:** At accessibility sizes allow 2–3 lines (`lineLimit(isAccessibilitySize ? 3 : 1)`) and stack the trailing items.
+- [x] **Fixed (batch 5):** a new `rowLineLimit` keeps one line (or two) normally and removes the limit at accessibility sizes: briefing history rows, conversation rows, contact chips, call cards and attention cards.
 
 ### M-10 · Chat hides the tab bar ⚠︎ Needs your OK
 - **Where:** `ChatView.swift:50` (`.toolbar(.hidden, for: .tabBar)`)
 - **Rule:** 4.30 Tab bars: "Keep the tab bar visible across sections — exception: a temporary modal covering it."
 - **Fix:** Keep the tab bar visible in Chat. The composer would sit above it.
+- [x] **Fixed (batch 5):** the tab bar stays visible in Chat. The composer is a `safeAreaBar`, so it sits above the tab bar and the messages scroll clear of both.
 
 ### M-11 · The tab bar minimises on scroll, with no bottom accessory ⚠︎ Needs your OK
 - **Where:** `RootTabView.swift:34` (`.tabBarMinimizeBehavior(.onScrollDown)`)
 - **What's wrong:** The minimised tab button floats over the last rows (seen in the conversation-detail screenshots).
 - **Rule:** 4.30 iOS: "With an attached accessory (e.g., Music's MiniPlayer), you can minimize the tab bar and move the accessory inline when people scroll down".
 - **Fix:** Remove the minimise behaviour (the default keeps the full bar), or add a real bottom accessory.
+- [x] **Fixed (batch 5):** minimise-on-scroll removed. Checked by code: conversation detail, People, Briefings and Settings are standard `ScrollView`/`List`s, so they get the tab bar's safe-area inset automatically; Chat's composer is a `safeAreaBar`, so content insets are adjusted; Talk lays out inside the safe area. **To confirm on a device:** the bottom of a long conversation scrolls fully clear of the tab bar.
 
 ### M-12 · A preview button nested inside a row button
 - **Where:** `VoicePickerView.swift:100-140` (the inner "Preview" `Button` sits inside the row's `Button`)
 - **Rule:** 2.1: "Let people use Voice Control — label interface elements appropriately"; "Support mobility-related assistive technologies… Test and label elements."
 - **Fix:** Make the row a single control with a separate accessibility action "Preview", or lay out the two buttons side by side, not nested.
+- [x] **Fixed (batch 5):** the voice row is now two sibling buttons in an `HStack` with `.buttonStyle(.borderless)`: choose (with `.isSelected` and a hint) and a separate 44 pt "Preview".
 
 ### M-13 · The new-contact sheet's primary action is at the bottom
 - **Where:** `PeopleParts.swift:457-467` (Add at the bottom), `:441` (`.namePhonePad` on the Name field)
 - **Rule:** 4.38: "Single-view sheets: Cancel on the leading edge of the top toolbar; Done on the trailing edge." 4.50: "Choose a keyboard matching the content type".
 - **Fix:** Move "Add" to the trailing `.confirmationAction` toolbar item, and use the default keyboard with `.name` for the Name field.
+- [x] **Fixed (batch 5):** Add is a `.confirmationAction` toolbar item (disabled until ready) next to Cancel; the Name field uses the default keyboard with `.name` content type.
 
 ### M-14 · No String Catalog (not internationalised)
 - **Where:** The whole app (no `.xcstrings`)
 - **Rule:** 2.9 Inclusion › Languages: "Internationalize (handle other languages and regions) then localize".
 - **Fix:** Add `Localizable.xcstrings` so SwiftUI string literals are extracted. Translations can come later.
+- [x] **Fixed (batch 5):** `Vaani/Resources/Localizable.xcstrings` added, with `SWIFT_EMIT_LOC_STRINGS` and `LOCALIZATION_PREFERS_STRING_CATALOGS` on. Strings are extracted at build time; translations are a later step.
 
 ### M-15 · Purpose strings aren't complete, active sentences
 - **Where:** `ios/Vaani/Info.plist`: camera ("Scan the pairing code shown in Vaani on the web.", imperative), microphone (starts with the fragment "So you can talk…", and is long)
@@ -192,6 +203,7 @@ Contrast figures below are computed from `Shared/Theme.swift`. ink = (5,5,5), ra
 - **Fix:**
   - Camera: "Vaani uses the camera to scan the pairing code shown on the web."
   - Microphone: "Vaani uses the microphone so you can talk with her on the morning call and in Talk. Nothing is recorded."
+- [x] **Fixed (batch 5):** camera: "Vaani uses the camera to scan the pairing code shown in Vaani on the web." Microphone: "Vaani uses the microphone so you can talk with her on the morning call and in Talk. She listens only during a conversation, and nothing is recorded." Speech: "Vaani uses speech recognition on your iPhone to understand your answers on the call. Nothing you say is recorded or stored." (`project.yml` and `Info.plist`)
 
 ---
 

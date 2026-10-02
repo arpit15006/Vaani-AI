@@ -127,7 +127,7 @@ struct NextCallView: View {
                 // Only when there's a briefing to play (the app does nothing with it unpaired).
                 if s.paired, let play = URL(string: "vaani://play") {
                     Link(destination: play) {
-                        Label("Play now", systemImage: "play.fill")
+                        Label("Play Now", systemImage: "play.fill")
                             .font(Theme.sans(12, .semibold))
                             .foregroundStyle(Theme.ink)
                             .padding(.horizontal, 12)
@@ -141,7 +141,7 @@ struct NextCallView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(items.isEmpty ? "TODAY" : "NEEDS ATTENTION")
-                    .font(Theme.sans(10, .semibold))
+                    .font(Theme.sans(11, .semibold))
                     .tracking(1.2)
                     .foregroundStyle(Theme.tertiary)
                 if items.isEmpty {

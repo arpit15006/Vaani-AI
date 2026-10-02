@@ -42,7 +42,7 @@ struct TimeSheet: View {
                     Toggle(isOn: $perDayOn.animation(.smooth)) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Different Time on Some Days").font(Theme.sans(16, .semibold))
-                            Text("Like 6 AM on weekdays and 8:30 on weekends.").font(Theme.sans(13)).foregroundStyle(Theme.secondary)
+                            Text("Like \(CallTime.spoken("06:00")) on weekdays and \(CallTime.spoken("08:30")) on weekends.").font(Theme.sans(13)).foregroundStyle(Theme.secondary)
                         }
                     }
                     .tint(Theme.answer)

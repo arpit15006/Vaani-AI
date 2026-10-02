@@ -45,11 +45,11 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan the pairing code shown in Vaani on the web.</string>
+	<string>Vaani uses the camera to scan the pairing code shown in Vaani on the web.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>So you can talk with Vaani on the morning call and in Talk ("call me back in ten minutes", "reply to Priya"). She listens only while you're in a conversation with her, and nothing is recorded.</string>
+	<string>Vaani uses the microphone so you can talk with her on the morning call and in Talk. She listens only during a conversation, and nothing is recorded.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Vaani understands your answers on the call on your iPhone. Nothing you say is recorded or stored.</string>
+	<string>Vaani uses speech recognition on your iPhone to understand your answers on the call. Nothing you say is recorded or stored.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSUserActivityTypes</key>

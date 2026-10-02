@@ -46,14 +46,23 @@ struct IntroView: View {
                 HStack {
                     Wordmark(size: 16)
                     Spacer()
-                    Button("Skip", action: onDone)
-                        .font(Theme.sans(15, .medium))
-                        .foregroundStyle(Theme.text)
-                        .padding(.horizontal, 16)
-                        .frame(height: 36)
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                        .opacity(current == count - 1 ? 0 : 1)
-                        .animation(.smooth, value: current)
+                    Button(action: onDone) {
+                        Text("Skip")
+                            .font(Theme.sans(15, .medium))
+                            .foregroundStyle(Theme.text)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 36)
+                            .glassEffect(.regular.interactive(), in: .capsule)
+                            // A 44 pt tap target around the 36 pt capsule.
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    // Hidden on the last page (Get Started is there): not tappable or read out either.
+                    .opacity(current == count - 1 ? 0 : 1)
+                    .allowsHitTesting(current != count - 1)
+                    .accessibilityHidden(current == count - 1)
+                    .animation(.smooth, value: current)
                 }
                 .padding(.horizontal, 22)
                 .padding(.top, 6)
@@ -87,7 +96,7 @@ struct IntroView: View {
                 }
             } label: {
                 HStack(spacing: 8) {
-                    Text(current == count - 1 ? "Get started" : "Next")
+                    Text(current == count - 1 ? "Get Started" : "Next")
                         .contentTransition(.interpolate)
                     Image(systemName: "arrow.right")
                         .scaledSystemFont(15, .semibold)

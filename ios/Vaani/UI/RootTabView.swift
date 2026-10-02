@@ -31,7 +31,6 @@ struct RootTabView: View {
                 SettingsView()
             }
         }
-        .tabBarMinimizeBehavior(.onScrollDown)
         .environment(\.showTab, ShowTab { tab = $0 })
         .onAppear(perform: openFirstPage)
     }

@@ -95,48 +95,57 @@ struct VoicePickerView: View {
         return parts.joined(separator: " ")
     }
 
+    /// The voice (tap to choose it, and hear it), and beside it, not inside it, a separate Preview button.
     private func realisticRow(_ v: RealisticStatus.Voice, usable: Bool) -> some View {
         let id = "eleven:\(v.id)"
-        return Button {
-            guard usable else { return }
-            chosen = id
-            VoiceCatalog.chooseRealistic(id: v.id, name: v.name)
-            app.voiceChanged()
-            chosenID = VoiceCatalog.chosenID
-            playSample(v)
-        } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(v.name).font(Theme.sans(17, .medium)).foregroundStyle(usable ? Theme.text : Theme.tertiary)
-                        if v.id == realistic?.defaultVoice {
-                            Text("Default").font(Theme.sans(10, .semibold)).foregroundStyle(Theme.ink).padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(Theme.live))
+        return HStack(spacing: 12) {
+            Button {
+                guard usable else { return }
+                chosen = id
+                VoiceCatalog.chooseRealistic(id: v.id, name: v.name)
+                app.voiceChanged()
+                chosenID = VoiceCatalog.chosenID
+                playSample(v)
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(v.name).font(Theme.sans(17, .medium)).foregroundStyle(usable ? Theme.text : Theme.tertiary)
+                            if v.id == realistic?.defaultVoice {
+                                Text("Default").font(Theme.sans(11, .semibold)).foregroundStyle(Theme.ink).padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(Theme.live))
+                            }
                         }
+                        Text([v.style, v.accent.capitalized].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(Theme.sans(13))
+                            .foregroundStyle(Theme.secondary)
+                            .rowLineLimit()
                     }
-                    Text([v.style, v.accent.capitalized].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(Theme.sans(13))
-                        .foregroundStyle(Theme.secondary)
-                        .lineLimit(1)
-                }
-                Spacer()
-                if chosen == id {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.live).transition(.scale.combined(with: .opacity)).accessibilityHidden(true)
-                } else {
-                    Button {
-                        playSample(v)
-                    } label: {
-                        Image(systemName: sampling == v.id ? "speaker.wave.2.fill" : "play.circle")
-                            .foregroundStyle(sampling == v.id ? Theme.live : Theme.tertiary)
-                            .symbolEffect(.variableColor.iterative, isActive: sampling == v.id)
+                    Spacer(minLength: 0)
+                    if chosen == id {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.live).transition(.scale.combined(with: .opacity)).accessibilityHidden(true)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Preview \(v.name)")
                 }
+                .contentShape(Rectangle())
             }
-            .animation(.snappy, value: chosen)
+            .accessibilityAddTraits(chosen == id ? .isSelected : [])
+            .accessibilityHint("Selects this voice and plays a sample")
+            if chosen != id {
+                Button {
+                    playSample(v)
+                } label: {
+                    Image(systemName: sampling == v.id ? "speaker.wave.2.fill" : "play.circle")
+                        .foregroundStyle(sampling == v.id ? Theme.live : Theme.tertiary)
+                        .symbolEffect(.variableColor.iterative, isActive: sampling == v.id)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Preview \(v.name)")
+            }
         }
+        // Two buttons in one row: each takes only its own taps.
+        .buttonStyle(.borderless)
+        .animation(.snappy, value: chosen)
         .listRowBackground(chosen == id ? Theme.fill : Theme.rowFill)
-        .accessibilityAddTraits(chosen == id ? .isSelected : [])
     }
 
     /// ElevenLabs' own sample of the voice: no credits used.

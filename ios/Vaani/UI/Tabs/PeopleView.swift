@@ -8,6 +8,8 @@ struct PeopleView: View {
     @State private var typing = false
     @State private var problems: [String] = []
     @State private var saving = false
+    /// Edit shows a remove button on each person (touch and hold works too).
+    @State private var editingContacts = false
     /// The conversation open on its own page (its id: the app keeps the latest copy).
     @State private var detail: String?
 
@@ -66,7 +68,7 @@ struct PeopleView: View {
                         Button {
                             Task { await app.loadVoice() }
                         } label: {
-                            Text("Try again").font(Theme.sans(15, .semibold)).frame(minHeight: 44)
+                            Text("Try Again").font(Theme.sans(15, .semibold)).frame(minHeight: 44)
                         }
                         .buttonStyle(.glass)
                     }
@@ -103,7 +105,7 @@ struct PeopleView: View {
                         } else if let url = call.whatsappUrl, call.openedAt == nil {
                             WhatsAppButton(url: url).padding(.leading, 48).padding(.bottom, 10)
                         } else if let url = call.followUp?.whatsappUrl {
-                            WhatsAppButton(url: url, label: "Send the confirmation").padding(.leading, 48).padding(.bottom, 10)
+                            WhatsAppButton(url: url, label: "Send the Confirmation").padding(.leading, 48).padding(.bottom, 10)
                         }
                     }
                     .listRowBackground(Theme.rowFill)
@@ -127,7 +129,7 @@ struct PeopleView: View {
                 } else {
                     FlowLayout(spacing: 8, centered: false) {
                         ForEach(app.contacts) { c in
-                            ContactChip(contact: c) { remove(c) }
+                            ContactChip(contact: c, editing: editingContacts) { remove(c) }
                         }
                     }
                     .padding(.vertical, 6)
@@ -145,7 +147,7 @@ struct PeopleView: View {
                     Button {
                         typing = true
                     } label: {
-                        Label("Type a number", systemImage: "keyboard")
+                        Label("Type a Number", systemImage: "keyboard")
                             .font(Theme.sans(15, .medium))
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
@@ -168,9 +170,18 @@ struct PeopleView: View {
                         .listRowBackground(Color.clear)
                 }
             } header: {
-                Text("Contacts she can reach")
+                HStack {
+                    Text("Contacts she can reach")
+                    Spacer()
+                    if !app.contacts.isEmpty {
+                        Button(editingContacts ? "Done" : "Edit") { withAnimation(.smooth) { editingContacts.toggle() } }
+                            .font(Theme.sans(15, .medium))
+                            .textCase(nil)
+                            .frame(minHeight: 44)
+                    }
+                }
             } footer: {
-                Text("She only reaches people on this list, and only when you ask. Touch and hold someone to remove them.")
+                Text("She only reaches people on this list, and only when you ask. Tap Edit to remove someone.")
                     .font(Theme.sans(12))
             }
         }

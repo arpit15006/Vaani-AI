@@ -11,6 +11,9 @@ settings:
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
     SWIFT_APPROACHABLE_CONCURRENCY: YES
     MARKETING_VERSION: "2.1"
+    # Interface strings are extracted into Localizable.xcstrings (String Catalog), ready to translate.
+    SWIFT_EMIT_LOC_STRINGS: YES
+    LOCALIZATION_PREFERS_STRING_CATALOGS: YES
     CURRENT_PROJECT_VERSION: "2"
     CODE_SIGN_STYLE: Automatic
 configFiles:
@@ -38,9 +41,9 @@ targets:
         BGTaskSchedulerPermittedIdentifiers: [com.arpit15006.vaani.prefetch]
         NSSupportsLiveActivities: true
         NSAlarmKitUsageDescription: Vaani rings you at the time you choose with your morning briefing, even on Silent.
-        NSCameraUsageDescription: Scan the pairing code shown in Vaani on the web.
-        NSMicrophoneUsageDescription: So you can talk with Vaani on the morning call and in Talk ("call me back in ten minutes", "reply to Priya"). She listens only while you're in a conversation with her, and nothing is recorded.
-        NSSpeechRecognitionUsageDescription: Vaani understands your answers on the call on your iPhone. Nothing you say is recorded or stored.
+        NSCameraUsageDescription: Vaani uses the camera to scan the pairing code shown in Vaani on the web.
+        NSMicrophoneUsageDescription: Vaani uses the microphone so you can talk with her on the morning call and in Talk. She listens only during a conversation, and nothing is recorded.
+        NSSpeechRecognitionUsageDescription: Vaani uses speech recognition on your iPhone to understand your answers on the call. Nothing you say is recorded or stored.
         NSUserActivityTypes: [INStartCallIntent]
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:

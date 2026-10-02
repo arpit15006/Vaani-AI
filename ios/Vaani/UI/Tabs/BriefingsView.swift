@@ -43,9 +43,10 @@ struct BriefingsView: View {
                             ForEach(group.calls) { call in
                                 NavigationLink(value: call.id) { HistoryRow(call: call) }
                                     .listRowBackground(Theme.rowFill)
-                                    .swipeActions {
-                                        Button("Delete", systemImage: "trash", role: .destructive) { withAnimation { store.delete(call.id) } }
-                                    }
+                            }
+                            // Swipe to delete, or Edit and tap to delete.
+                            .onDelete { offsets in
+                                withAnimation { for i in offsets { store.delete(group.calls[i].id) } }
                             }
                         }
                     }
@@ -60,7 +61,7 @@ struct BriefingsView: View {
                         .font(Theme.sans(15))
                         .accessibilityElement(children: .combine)
                         .listRowBackground(Theme.rowFill)
-                        Button("Delete all saved briefings", role: .destructive) { confirmClear = true }
+                        Button("Delete All Saved Briefings", role: .destructive) { confirmClear = true }
                             .font(Theme.sans(15, .medium))
                             .frame(minHeight: 44)
                             .listRowBackground(Theme.rowFill)
@@ -82,6 +83,7 @@ struct BriefingsView: View {
             #endif
             }
             .navigationTitle("Your briefings")
+            .toolbar { if !store.calls.isEmpty { EditButton() } }
             .navigationDestination(for: String.self) { id in
                 if let call = store.calls.first(where: { $0.id == id }) {
                     CallDetailView(call: call) { app.replay(call) }
@@ -91,7 +93,7 @@ struct BriefingsView: View {
             }
             .refreshable { store.reload() }
             .confirmationDialog("Delete all saved briefings?", isPresented: $confirmClear, titleVisibility: .visible) {
-                Button("Delete \(store.calls.count) briefings", role: .destructive) { withAnimation { store.deleteAll() } }
+                Button("Delete \(store.calls.count) Briefings", role: .destructive) { withAnimation { store.deleteAll() } }
             } message: {
                 Text("This frees \(ByteCountFormatter.string(fromByteCount: store.bytes, countStyle: .file)). Your next call downloads a fresh one.")
             }
@@ -142,8 +144,8 @@ private struct HistoryRow: View {
         HStack(spacing: 14) {
             DayBadge(date: call.date)
             VStack(alignment: .leading, spacing: 3) {
-                Text(call.headline).font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                Text(call.subtitle).font(Theme.sans(13)).foregroundStyle(Theme.secondary).lineLimit(1)
+                Text(call.headline).font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text).rowLineLimit()
+                Text(call.subtitle).font(Theme.sans(13)).foregroundStyle(Theme.secondary).rowLineLimit()
             }
         }
         .padding(.vertical, 4)
@@ -209,7 +211,7 @@ struct CallDetailView: View {
                 }
 
                 Button(action: play) {
-                    Label(call.heardAt == nil ? "Play it" : "Play it again", systemImage: "play.fill")
+                    Label(call.heardAt == nil ? "Play It" : "Play It Again", systemImage: "play.fill")
                         .font(Theme.sans(16, .semibold))
                         .foregroundStyle(Theme.ink)
                         .frame(maxWidth: .infinity, minHeight: 52)
@@ -233,7 +235,7 @@ private struct DayBadge: View {
     var body: some View {
         VStack(spacing: 0) {
             Text(date.formatted(.dateTime.weekday(.abbreviated)).uppercased())
-                .font(Theme.sans(10, .semibold))
+                .font(Theme.sans(11, .semibold))
                 .foregroundStyle(Theme.hangUp)
             Text(date.formatted(.dateTime.day()))
                 .font(Theme.sans(20, .semibold))

@@ -176,7 +176,20 @@ struct ScrollsAtAccessibilitySizes: ViewModifier {
     }
 }
 
+/// One line in a list row normally; at the accessibility text sizes, as many as the text needs.
+struct RowLineLimit: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var size
+    let lines: Int
+
+    func body(content: Content) -> some View {
+        content.lineLimit(size.isAccessibilitySize ? nil : lines)
+    }
+}
+
 extension View {
+    /// See `RowLineLimit`.
+    func rowLineLimit(_ lines: Int = 1) -> some View { modifier(RowLineLimit(lines: lines)) }
+
     /// List rows on Vaani's backdrop: a faint lift instead of the system's opaque grouped fill.
     func vaaniRows() -> some View { listRowBackground(Theme.rowFill) }
 

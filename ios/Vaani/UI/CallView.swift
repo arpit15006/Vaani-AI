@@ -186,7 +186,7 @@ struct CallView: View {
                         .foregroundStyle(Theme.secondary)
                         .multilineTextAlignment(.center)
                     if !request.callKit {
-                        Button("Try again") { Task { await connect() } }
+                        Button("Try Again") { Task { await connect() } }
                             .buttonStyle(.glass)
                     }
                 }
@@ -476,7 +476,7 @@ private struct QuestionView: View {
                     Button {
                         choose("time " + TimeSheet.hhmm(pickedTime))
                     } label: {
-                        Text("Call me at \(pickedTime.formatted(date: .omitted, time: .shortened))")
+                        Text("Call Me at \(pickedTime.formatted(date: .omitted, time: .shortened))")
                             .font(Theme.sans(16, .semibold))
                             .foregroundStyle(Theme.ink)
                             .frame(maxWidth: 260, minHeight: 48)
@@ -712,7 +712,7 @@ private struct Recap: View {
                         ForEach(follow.emails) { email in
                             FollowRow(symbol: email.category == "urgent" ? "bolt.fill" : "envelope.fill", title: email.from, detail: email.subject) {
                                 if let open = email.url.flatMap(URL.init(string:)) { RowButton(label: "Open") { openURL(open) } }
-                                RowButton(label: busy.contains(email.id) ? "…" : "Draft reply", primary: true) { draft(email) }
+                                RowButton(label: busy.contains(email.id) ? "…" : "Draft Reply", primary: true) { draft(email) }
                                     .disabled(busy.contains(email.id))
                             }
                         }
@@ -840,8 +840,8 @@ private struct FollowRow<Actions: View>: View {
                 .frame(minWidth: 30, minHeight: 30)
                 .background(Circle().fill(Theme.raised))
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(Theme.sans(14, .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                Text(detail).font(Theme.sans(13)).foregroundStyle(Theme.secondary).lineLimit(1)
+                Text(title).font(Theme.sans(14, .semibold)).foregroundStyle(Theme.text).rowLineLimit()
+                Text(detail).font(Theme.sans(13)).foregroundStyle(Theme.secondary).rowLineLimit()
             }
             Spacer(minLength: 4)
             actions
@@ -864,6 +864,9 @@ struct RowButton: View {
                 .padding(.horizontal, 14)
                 .frame(minHeight: 36)
                 .background(Capsule().fill(primary ? Theme.text : Theme.raised))
+                // A 44 pt tap target around the 36 pt capsule.
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .pressable()
     }
@@ -885,8 +888,8 @@ struct AttentionStack: View {
                         .frame(minWidth: 30, minHeight: 30)
                         .background(Circle().fill(Theme.attention.opacity(0.14)))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(item.title).font(Theme.sans(14, .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                        Text(item.detail).font(Theme.sans(13)).foregroundStyle(Theme.secondary).lineLimit(2)
+                        Text(item.title).font(Theme.sans(14, .semibold)).foregroundStyle(Theme.text).rowLineLimit()
+                        Text(item.detail).font(Theme.sans(13)).foregroundStyle(Theme.secondary).rowLineLimit(2)
                     }
                     Spacer(minLength: 0)
                 }

@@ -48,7 +48,7 @@ struct SmartWakeCard: View {
                 } label: {
                     HStack(spacing: 8) {
                         if working { ProgressView().tint(Theme.ink) }
-                        Text("Call me at \(spoken(plan.suggest ?? ""))")
+                        Text("Call Me at \(spoken(plan.suggest ?? ""))")
                     }
                     .font(Theme.sans(15, .semibold))
                     .foregroundStyle(Theme.ink)

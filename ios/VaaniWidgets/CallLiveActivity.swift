@@ -34,7 +34,7 @@ struct CallLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(context.state.chapter.uppercased())
-                            .font(Theme.sans(10, .semibold))
+                            .font(Theme.sans(11, .semibold))
                             .tracking(1.2)
                             .foregroundStyle(context.state.listening ? Theme.answer : Theme.live)
                         Text(context.state.caption.isEmpty ? " " : context.state.caption)
@@ -98,7 +98,7 @@ private struct LockScreenCall: View {
             if !context.state.ended {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(context.state.chapter.uppercased())
-                        .font(Theme.sans(10, .semibold))
+                        .font(Theme.sans(11, .semibold))
                         .tracking(1.2)
                         .foregroundStyle(context.state.listening ? Theme.answer : Theme.live)
                     Text(context.state.caption.isEmpty ? " " : context.state.caption)

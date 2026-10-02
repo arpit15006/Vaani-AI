@@ -315,7 +315,7 @@ struct TalkView: View {
         } else {
             VStack(spacing: 12) {
                 Button(action: begin) {
-                    Label(stage == nil ? "Tap to talk" : "Talk again", systemImage: "mic.fill")
+                    Label(stage == nil ? "Tap to Talk" : "Talk Again", systemImage: "mic.fill")
                         .font(Theme.sans(17, .semibold))
                         .foregroundStyle(Theme.ink)
                         .frame(maxWidth: .infinity, minHeight: 56)
@@ -340,7 +340,7 @@ struct TalkView: View {
                     .background(Circle().fill(Theme.raised))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Tap to chat").font(Theme.sans(16, .semibold)).foregroundStyle(Theme.text)
+                    Text("Tap to Chat").font(Theme.sans(16, .semibold)).foregroundStyle(Theme.text)
                     Text("Type to Vaani instead").font(Theme.sans(13)).foregroundStyle(Theme.secondary)
                 }
                 Spacer()
@@ -353,7 +353,7 @@ struct TalkView: View {
         }
         .pressable()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Tap to chat")
+        .accessibilityLabel("Tap to Chat")
         .accessibilityHint("Opens a chat with Vaani")
         .accessibilityAddTraits(.isButton)
     }

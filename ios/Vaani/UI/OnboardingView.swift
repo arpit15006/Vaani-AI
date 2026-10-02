@@ -82,7 +82,7 @@ struct OnboardingView: View {
                             Button {
                                 scanning = true
                             } label: {
-                                Label("Scan QR code", systemImage: "qrcode.viewfinder")
+                                Label("Scan QR Code", systemImage: "qrcode.viewfinder")
                                     .font(Theme.sans(17, .semibold))
                                     .frame(maxWidth: .infinity, minHeight: 54)
                             }
