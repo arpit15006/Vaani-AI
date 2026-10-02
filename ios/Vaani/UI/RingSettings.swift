@@ -22,8 +22,9 @@ struct RingSection: View {
                     s.ring = value
                     Task { await app.update(s) }
                 })) {
-                    Label("Call", systemImage: "phone.fill").tag("call")
-                    Label("Alarm", systemImage: "alarm.fill").tag("alarm")
+                    // Text only: a segmented control uses text or images, not both (HIG 4.45).
+                    Text("Call").tag("call")
+                    Text("Alarm").tag("alarm")
                 }
                 .pickerStyle(.segmented)
                 .listRowSeparator(.hidden)
