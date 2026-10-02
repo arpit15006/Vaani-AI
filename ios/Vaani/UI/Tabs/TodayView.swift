@@ -134,14 +134,23 @@ struct TodayView: View {
                 HStack {
                     Eyebrow(text: "Morning call")
                     Spacer()
-                    Toggle("Morning call", isOn: Binding(get: { settings.enabled }, set: { on in
+                    // Outside a list, a button that toggles (HIG: switches belong in list rows).
+                    Toggle(isOn: Binding(get: { settings.enabled }, set: { on in
                         tick += 1
                         var s = settings
                         s.enabled = on
                         Task { await app.update(s) }
-                    }))
-                    .labelsHidden()
-                    .tint(Theme.answer)
+                    })) {
+                        Label(settings.enabled ? "On" : "Off", systemImage: settings.enabled ? "phone.fill" : "phone.down.fill")
+                            .font(Theme.sans(15, .semibold))
+                            .frame(minHeight: 32)
+                    }
+                    .toggleStyle(.button)
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .tint(settings.enabled ? Theme.answer : Theme.secondary)
+                    .accessibilityLabel("Morning call")
+                    .accessibilityValue(settings.enabled ? "On" : "Off")
                 }
                 Button {
                     editingTime = true

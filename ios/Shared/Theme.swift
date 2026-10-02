@@ -177,6 +177,9 @@ struct ScrollsAtAccessibilitySizes: ViewModifier {
 }
 
 extension View {
+    /// List rows on Vaani's backdrop: a faint lift instead of the system's opaque grouped fill.
+    func vaaniRows() -> some View { listRowBackground(Theme.rowFill) }
+
     /// A content card: a flat raised surface, optionally tinted. Liquid Glass is for the controls that
     /// float above content, not for content itself (HIG 2.11), so cards are solid.
     func cardBackground(cornerRadius: CGFloat, tint: Color? = nil) -> some View {

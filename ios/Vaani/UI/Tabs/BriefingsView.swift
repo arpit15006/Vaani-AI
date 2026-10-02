@@ -13,14 +13,10 @@ struct BriefingsView: View {
             ScrollViewReader { proxy in
             List {
                 // How she briefs you: length, sections and what she asks (the same options as on the web).
-                Section {
-                    BriefingCard()
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets())
-                        .listRowSeparator(.hidden)
-                } header: {
+                Section {} header: {
                     PageHeader(title: "How she briefs you", detail: "What she reads and asks on the morning call. Kept on this iPhone.")
                 }
+                BriefingOptionsSections()
 
                 Section {
                     if store.calls.isEmpty {

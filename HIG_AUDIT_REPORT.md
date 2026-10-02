@@ -116,16 +116,19 @@ Contrast figures below are computed from `Shared/Theme.swift`. ink = (5,5,5), ra
 - **Where:** `BriefingSettings.swift:24-40` (length), `:79-95` (snooze), `RingSettings.swift:87-109` (Rings as), `SettingsView.swift:295-320` (Speed)
 - **Rule:** 4.45: "Use for closely related choices affecting an object, state, or view"; "Prefer system components" (How to use, item 3). 2.3: "Express your brand with familiar components."
 - **Fix:** Use `Picker(...).pickerStyle(.segmented)`. That fixes VoiceOver for free, but it changes the capsules' look.
+- [x] **Fixed (batch 4):** Length, snooze minutes, Rings As and Speed are system segmented `Picker`s (selection is announced by VoiceOver automatically). When Call mode isn't available, Rings As shows "Alarm" as a value with the reason in the footer.
 
 ### M-02 · Switches outside list rows
 - **Where:** `TodayView.swift:136` (Morning call), `BriefingSettings.swift:170-183` (`ToggleRow` in a card), `TimeSheet.swift:36`
 - **Rule:** 4.49: "Use the switch style only in a list row"; "Outside lists, use a button that behaves like a toggle, not a switch".
 - **Fix:** Put these in `Form`/`List` sections (together with M-03), or use a toggle-style button for the Today header.
+- [x] **Fixed (batch 4):** the Briefing options and the time sheet are list sections now, so their switches sit in list rows. Today's Morning Call is a toggle-style button (`.toggleStyle(.button)`, On or Off with a phone symbol).
 
 ### M-03 · Settings built from custom cards instead of a grouped list ⚠︎ Needs your OK
 - **Where:** `SettingsView.swift:15-56`, `RingSettings.swift:16-68`, `BriefingSettings.swift:19-123`
 - **Rule:** 4.10: "Choose a table/list style that fits your data and platform — iOS/iPadOS grouped style". 2.3: "Express your brand with familiar components. If customizing, preserve familiar sizing, placement, and behavior."
 - **Fix:** Rebuild Settings and the Briefing options as `Form` with grouped sections, keeping the Vaani colours and font. This is a visible change.
+- [x] **Fixed (batch 4):** Settings is a grouped `List`: Ring, Briefing, Voice, This iPhone and About, with the Sound page and Briefing Options as pushed pages and About behind a disclosure row. Vaani's font, backdrop, row fill and accent are kept. The same `BriefingOptionsSections` appear at the top of the Briefings page.
 
 ### M-04 · Actions available only through hidden gestures
 - **Where:** `PeopleParts.swift:201-203` and `PeopleView.swift:173` (remove a contact only by touch and hold), `BriefingsView.swift:50-52` (delete a briefing only by swipe)
@@ -209,7 +212,7 @@ Contrast figures below are computed from `Shared/Theme.swift`. ink = (5,5,5), ra
 | L-11 | App Shortcut title isn't a verb phrase | `CallIntents.swift:81` ("Morning briefing") | 6.1 "title-style capitalization, begin with a verb… maximum three words" | "Play Briefing" |
 | L-12 | App icon is flat PNGs; no clear variants | `AppIcon.appiconset` | 2.2 "layers give the most control"; appearances include clear light and dark | Icon Composer layered icon (needs artwork, see Suggestions) |
 | L-13 | Live Activity Lock Screen margin is 16 pt | `CallLiveActivity.swift:113` | 5.4 "Use standard margins (14 points) to align with notifications" | 14 pt |
-| L-14 | "Briefing options" in Settings jumps to another tab | `SettingsView.swift:74-77` | 1.1 Flexibility "Preserve a person's context"; 4.30 tab bars for navigation | Push the options in place, or label it "Opens Briefings" |
+| L-14 ✅ (batch 4: Settings › Briefing Options is pushed in place) | "Briefing options" in Settings jumps to another tab | `SettingsView.swift:74-77` | 1.1 Flexibility "Preserve a person's context"; 4.30 tab bars for navigation | Push the options in place, or label it "Opens Briefings" |
 
 ---
 
