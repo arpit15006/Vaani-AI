@@ -433,6 +433,8 @@ export interface OutboundCallDoc {
   mayReschedule: boolean
   /** Free slots she may offer if they ask to move the meeting. */
   options: { start: string; end: string }[]
+  /** The time the user asked for, when they named one: she asks for it first. */
+  wanted?: { start: string; end: string }
   /** Shown before the call: how she opens, and what she does if asked. */
   script: { opening: string; says: string; ifAsked: string }
   status: OutboundStatus

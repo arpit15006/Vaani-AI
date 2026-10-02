@@ -350,7 +350,7 @@ describe("3. time", () => {
     expect(call.initiation!.variables.meeting).toBe("1:1 with Rahul (mentor), tomorrow at 11 am")
     const next = clock("09:00", "2026-10-02")
     const s = await startTalk(db, call.talk!.token, { signed }, next)
-    expect(s.dynamicVariables).toMatchObject({ meeting: "1:1 with Rahul (mentor), today at 11 am", purpose: "remind them about the 1:1 with Rahul (mentor) today at 11 am", today: "2026-10-02 (09:00)" })
+    expect(s.dynamicVariables).toMatchObject({ meeting: "1:1 with Rahul (mentor), today at 11 am", purpose: "remind them about the 1:1 with Rahul (mentor) today at 11 am", today: "Friday 2026-10-02, 09:00", weekday: "Friday" })
     // Moved in the calendar since: the agent hears the new time, and the call keeps it.
     await changeCalendar(me, (ws) => ws.updateEvent("evt_mentor", { start: "2026-10-02T12:00", end: "2026-10-02T12:45" }))
     const again = await startTalk(db, call.talk!.token, { signed }, ist("09:05", "2026-10-02"))
@@ -377,10 +377,10 @@ describe("3. time", () => {
     expect((await callOf(call._id)).outcome).toBeUndefined() // a passed time is never kept
     const clash = await check("2026-10-02", "11:00")
     expect(clash.free).toBe(false)
-    expect(clash.say).toMatch(/^tomorrow at 11 am clashes with something in the calendar\./)
-    expect((await check("2026-10-02", "22:00")).say).toMatch(/^tomorrow at 10 pm is outside working hours\./)
+    expect(clash.say).toMatch(/^Friday 2 October at 11 am clashes with something in the calendar\./)
+    expect((await check("2026-10-02", "22:00")).say).toMatch(/^Friday 2 October at 10 pm is outside working hours\./)
     expect(await check("next Friday", "4ish")).toEqual({ free: false, say: "That isn't a time I can check. Ask for the day and the time." })
-    expect(await check("2026-10-02", "3pm")).toEqual({ free: true, say: "tomorrow at 3 pm looks open. Say you'll confirm with them and get back." })
+    expect(await check("2026-10-02", "3pm")).toEqual({ free: true, say: "Friday 2 October at 3 pm looks open. Say the day and time back to them, and that you'll confirm with Arpit and get back." })
     expect((await callOf(call._id)).outcome).toMatchObject({ proposedStart: "2026-10-02T15:00", proposedEnd: "2026-10-02T16:00", free: true })
   })
 
@@ -601,8 +601,8 @@ describe("6. the user decides", () => {
     expect(yes.say).toBe("Done. I've emailed Priya to confirm.")
     expect(await eventOf(me, "evt_design")).toMatchObject({ start: "2026-10-02T16:00", end: "2026-10-02T17:00" })
     expect(mail.sent).toHaveLength(1)
-    expect(mail.sent[0]).toMatchObject({ to: "priya@acme.example", subject: "Design review with Priya: moved to tomorrow at 4 pm" })
-    expect(mail.sent[0].body).toContain("As we discussed, Arpit is fine with tomorrow at 4 pm")
+    expect(mail.sent[0]).toMatchObject({ to: "priya@acme.example", subject: "Design review with Priya: moved to Friday 2 October at 4 pm" })
+    expect(mail.sent[0].body).toContain("As we discussed, Arpit is fine with Friday 2 October at 4 pm")
     expect(mail.sent[0].body).not.toContain("phone")
     expect((await callOf(done._id)).followUp).toMatchObject({ status: "told", toldBy: "email" })
     // Approving again (a double tap, the web after the call): nothing more happens.
@@ -622,7 +622,7 @@ describe("6. the user decides", () => {
     const f = (await callOf(done._id)).followUp!
     expect(f).toMatchObject({ status: "told", toldBy: "whatsapp" })
     expect(f.whatsappUrl!.startsWith("https://wa.me/919876543210?text=")).toBe(true)
-    expect(decodeURIComponent(f.whatsappUrl!.split("text=")[1])).toContain("Arpit is fine with tomorrow at 4 pm, so the Design review with Priya is moved to then.")
+    expect(decodeURIComponent(f.whatsappUrl!.split("text=")[1])).toContain("Arpit is fine with Friday 2 October at 4 pm, so the Design review with Priya is moved to then.")
     expect(await eventOf(me, "evt_design")).toMatchObject({ start: "2026-10-02T16:00", end: "2026-10-02T17:00" })
   })
 
@@ -912,5 +912,129 @@ describe("11. a talk link can't be turned against the user", () => {
     expect((await toolCheckTime(db, { call_id: ref, date: "2026-11-30", time: "15:00" })).say).toMatch(/too far ahead/)
     for (let i = 0; i < 8; i++) expect((await toolCheckTime(db, { call_id: ref, date: "2026-10-02", time: "15:00" })).free).toBe(true)
     expect(await toolCheckTime(db, { call_id: ref, date: "2026-10-02", time: "15:00" })).toEqual({ free: false, say: "Say you'll check with them and get back about the time." })
+  })
+})
+
+describe("12. the Utkarsh conversation: sent just after midnight, asking for a time", () => {
+  // Thursday night became Friday: "today" is Fri 2 Oct, the meeting is at 10 am, Arpit wants Sat 3 Oct 12 pm.
+  async function utkarshMeeting(s: SessionDoc) {
+    let id = ""
+    await changeCalendar(s, async (ws) => (id = (await ws.createEvent({ title: "Meeting with Utkarsh", start: "2026-10-02T10:00", end: "2026-10-02T11:00", attendees: ["utkarsh@example.com"] })).id))
+    return id
+  }
+  const ask = (meetingId: string, extra: Partial<CallInput> = {}): Partial<CallInput> & { name: string } => ({
+    name: "Utkarsh",
+    email: "utkarsh@example.com",
+    channels: ["email"],
+    purpose: "reschedule",
+    message: "Arpit would like to move the meeting to Saturday 3 October at 12 pm, if that works.",
+    meetingId,
+    mayReschedule: true,
+    wantedTime: "2026-10-03 12:00",
+    ...extra,
+  })
+
+  it("the agent hears Arpit's time first, his first name, and the weekday; the script names days", async () => {
+    const me = await owner()
+    const meetingId = await utkarshMeeting(me)
+    const now = clock("00:15", "2026-10-02")
+    const call = await link(me, ask(meetingId), now)
+    expect(call.wanted).toEqual({ start: "2026-10-03T12:00", end: "2026-10-03T13:00" })
+    expect(call.initiation!.variables).toMatchObject({
+      user_name: "Arpit",
+      contact_name: "Utkarsh",
+      wanted: "tomorrow at 12 pm",
+      purpose: "ask whether they can move the Meeting with Utkarsh today at 10 am to tomorrow at 12 pm",
+      today: "Friday 2026-10-02, 00:15",
+      weekday: "Friday",
+    })
+    // The time he asked for isn't offered again as an "other" time.
+    expect(call.options.map((o) => o.start)).not.toContain("2026-10-03T12:00")
+    expect(call.script.opening).toBe("Hi Utkarsh, this is Vaani, Arpit's assistant. Is this a good moment?")
+    expect(call.script.ifAsked.startsWith("She asks for Saturday 3 October at 12 pm first. ")).toBe(true)
+    // Read the next afternoon, the script still means the same days.
+    expect(call.script.ifAsked).not.toMatch(/\b(today|tomorrow)\b/)
+  })
+
+  it("opened later, the time words follow the clock; once his time has passed it's no longer asked for", async () => {
+    const me = await owner()
+    const meetingId = await utkarshMeeting(me)
+    const call = await link(me, ask(meetingId), clock("00:15", "2026-10-02"))
+    const morning = await startTalk(db, call.talk!.token, { signed }, clock("09:00", "2026-10-02"))
+    expect(morning.dynamicVariables).toMatchObject({ wanted: "tomorrow at 12 pm", weekday: "Friday", today: "Friday 2026-10-02, 09:00" })
+    // Arpit asked for Friday noon; Utkarsh opens it at 12:30.
+    const noon = await link(me, ask(meetingId, { wantedTime: "2026-10-02 12:00" }), clock("00:20", "2026-10-02"))
+    const late = await startTalk(db, noon.talk!.token, { signed }, clock("12:30", "2026-10-02"))
+    expect(late.dynamicVariables).toMatchObject({ wanted: "none", purpose: "ask whether they can move the Meeting with Utkarsh today at 10 am" })
+  })
+
+  it("a link sent before this change still opens with first names and the new variables", async () => {
+    const me = await owner()
+    const meetingId = await utkarshMeeting(me)
+    const call = await link(me, ask(meetingId, { wantedTime: undefined }), clock("00:15", "2026-10-02"))
+    const { wanted: _w, weekday: _d, ...old } = call.initiation!.variables
+    await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { "initiation.variables": { ...old, user_name: "Arpit Patel" } } })
+    const s = await startTalk(db, call.talk!.token, { signed }, clock("00:20", "2026-10-02"))
+    expect(s.dynamicVariables).toMatchObject({ user_name: "Arpit", wanted: "none", weekday: "Friday" })
+  })
+
+  it("a time that's passed or isn't a time is refused before anything is sent", async () => {
+    const me = await owner()
+    const meetingId = await utkarshMeeting(me)
+    const now = clock("00:15", "2026-10-02")
+    await expect(link(me, ask(meetingId, { wantedTime: "2026-10-01 12:00" }), now)).rejects.toThrow("Thursday 1 October at 12 pm has already passed. Which time do you want?")
+    await expect(link(me, ask(meetingId, { wantedTime: "Saturday noon" }), now)).rejects.toThrow("I need the new time as a date and a time.")
+    expect(await collections(db).outboundCalls.countDocuments()).toBe(0)
+    expect(mail.sent).toHaveLength(0)
+  })
+
+  it("'tomorrow at 12' heard at 00:15 is read back with the day's name", async () => {
+    const me = await owner()
+    const meetingId = await utkarshMeeting(me)
+    const call = await link(me, ask(meetingId, { wantedTime: undefined }), clock("00:15", "2026-10-02"))
+    await open(call, "conv_utkarsh01", clock("00:16", "2026-10-02"))
+    const r = await toolCheckTime(db, { call_id: await refOf(call._id), date: "2026-10-03", time: "12:00" }, clock("00:17", "2026-10-02"))
+    expect(r).toEqual({ free: true, say: "Saturday 3 October at 12 pm looks open. Say the day and time back to them, and that you'll confirm with Arpit and get back." })
+  })
+
+  it("he agrees to Arpit's time: that's the change Arpit approves, and the email names the day", async () => {
+    const me = await owner()
+    const meetingId = await utkarshMeeting(me)
+    const call = await link(me, ask(meetingId), clock("00:15", "2026-10-02"))
+    mail.sent.splice(0)
+    await open(call, "conv_utkarsh02", clock("00:16", "2026-10-02"))
+    await toolReportOutcome(db, { call_id: await refOf(call._id), outcome: "agreed" })
+    const done = (await finish(call._id, talked("conv_utkarsh02"), clock("00:19", "2026-10-02")))!
+    expect(done.outcome).toMatchObject({ kind: "reschedule", proposedStart: "2026-10-03T12:00", proposedEnd: "2026-10-03T13:00" })
+    expect(done.followUp).toMatchObject({ status: "waiting" })
+    const p = await proposalOf(done.followUp!.proposalId!)
+    expect(p).toMatchObject({ tool: "update_event", status: "pending", input: { eventId: meetingId, newDate: "2026-10-03", newStartTime: "12:00" } })
+    expect((await callbackOf(call._id))!.question).toBe("Shall I move it to tomorrow at 12 pm and let Utkarsh know?")
+
+    // Arpit approves the next afternoon: the meeting moves, and Utkarsh's email says which day.
+    const approved = await approveProposal(db, await fresh(me), p._id, undefined, clock("16:28", "2026-10-02"))
+    expect(approved.followUp).toBe("I've emailed Utkarsh to confirm.")
+    expect(await eventOf(me, meetingId)).toMatchObject({ start: "2026-10-03T12:00", end: "2026-10-03T13:00" })
+    expect(mail.sent.at(-1)).toMatchObject({ to: "utkarsh@example.com", subject: "Meeting with Utkarsh: moved to Saturday 3 October at 12 pm" })
+  })
+
+  it("agreeing with no time asked for stays 'agreed': nothing to move", async () => {
+    const me = await owner()
+    const meetingId = await utkarshMeeting(me)
+    const call = await link(me, ask(meetingId, { wantedTime: undefined }), clock("00:15", "2026-10-02"))
+    await open(call, "conv_utkarsh03", clock("00:16", "2026-10-02"))
+    await toolReportOutcome(db, { call_id: await refOf(call._id), outcome: "agreed" })
+    const done = (await finish(call._id, talked("conv_utkarsh03"), clock("00:19", "2026-10-02")))!
+    expect(done.outcome?.kind).toBe("agreed")
+    expect(done.followUp).toMatchObject({ status: "none" })
+  })
+
+  it("the summary is shown in Vaani's words, as a conversation", async () => {
+    const me = await owner()
+    const meetingId = await utkarshMeeting(me)
+    const call = await link(me, ask(meetingId), clock("00:15", "2026-10-02"))
+    await open(call, "conv_utkarsh04", clock("00:16", "2026-10-02"))
+    const done = (await finish(call._id, talked("conv_utkarsh04", { analysis: analysis("reschedule", { proposed_time: "2026-10-03 12:00" }, "The agent confirmed the time using a tool before ending the call.") }), clock("00:19", "2026-10-02")))!
+    expect(publicCall(done).summary).toBe("Vaani confirmed the time before ending the conversation.")
   })
 })

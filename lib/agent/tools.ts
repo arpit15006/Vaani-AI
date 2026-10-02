@@ -12,7 +12,7 @@ import { APPROVAL_REQUIRED, unescapeNewlines } from "./describe"
 import { recipientProblem, splitRecipients } from "@/lib/email/recipients"
 import { buildDirectory, findPeople, type PersonMatch } from "@/lib/people/directory"
 
-export type CallContactInput = { name: string; phone?: string; email?: string; channels?: ("email" | "whatsapp")[]; purpose: "remind" | "message" | "reschedule" | "ask"; message: string; meetingId?: string; mayReschedule?: boolean }
+export type CallContactInput = { name: string; phone?: string; email?: string; channels?: ("email" | "whatsapp")[]; purpose: "remind" | "message" | "reschedule" | "ask"; message: string; meetingId?: string; mayReschedule?: boolean; wantedTime?: string }
 
 export interface ToolDeps {
   /** Injected so the route can apply the Tavily budget and tests can fake it. */
@@ -123,6 +123,11 @@ const callContactInput = z.object({
     .describe('What Vaani says to them, in full, as the assistant speaking about the user in third person, e.g. "Arpit is running about fifteen minutes late for the 3 pm; he\'ll be there by quarter past."'),
   meetingId: z.string().optional().describe("The calendar event this is about (from list_events), when there is one"),
   mayReschedule: z.boolean().default(false).describe("True if they may suggest another time; Vaani checks the calendar and asks the user before anything changes"),
+  wantedTime: z
+    .string()
+    .max(20)
+    .optional()
+    .describe('When the user named the time they want the meeting moved to: "YYYY-MM-DD HH:MM" (24-hour, resolved from the context time). Vaani asks for it first.'),
 })
 const changeSchema = z.discriminatedUnion("tool", [
   z.object({ tool: z.literal("create_event"), input: createEventInput }),

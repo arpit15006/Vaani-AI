@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
-import { callbackFor, confirmMessage, plainError, endFor, parseProposedTime, purposeLine, scriptFor, settle, spokenClock, spokenWhen, startProblem } from "./outbound-rules"
+import { callbackFor, confirmMessage, plainError, endFor, parseProposedTime, purposeLine, scriptFor, settle, spokenClock, spokenWhen, startProblem, tidySummary } from "./outbound-rules"
 import { defaultCountryCode, formatPhone, maskPhone, normalizePhone, samePhone } from "./phone"
 import { signElevenBody, verifyElevenSignature } from "./webhook"
-import { agentDefinition, PROMPT, toolDefinitions, variablesFor } from "./agent-def"
+import { agentDefinition, FIRST_MESSAGE, PROMPT, toolDefinitions, variablesFor } from "./agent-def"
 
 describe("phone numbers", () => {
   it("normalises Indian numbers written every way", () => {
@@ -53,21 +53,30 @@ describe("spoken times", () => {
 describe("the script", () => {
   const draft = { userName: "Arpit Patel", contactName: "Priya Sharma", purpose: "remind" as const, message: "Arpit is running fifteen minutes late.", meeting: { title: "Design review", start: "2026-10-01T15:00", end: "2026-10-01T15:30" }, mayReschedule: true, options: [{ start: "2026-10-02T10:00", end: "2026-10-02T10:30" }] }
   it("opens as the assistant, says the message, and explains the reschedule rule", () => {
-    const s = scriptFor(draft, "2026-10-01")
+    const s = scriptFor(draft)
     expect(s.opening).toBe("Hi Priya, this is Vaani, Arpit's assistant. Is this a good moment?")
     expect(s.says).toBe("Arpit is running fifteen minutes late.")
     expect(s.ifAsked).toContain("then ask you")
-    expect(s.ifAsked).toContain("tomorrow at 10 am")
+    // It's read later than it's written: the day by name, never "tomorrow".
+    expect(s.ifAsked).toContain("Friday 2 October at 10 am")
+    expect(s.ifAsked).not.toMatch(/today|tomorrow/)
     expect(s.ifAsked).toContain("never agrees")
   })
+  it("says the time the user asked for comes first", () => {
+    const s = scriptFor({ ...draft, wanted: { start: "2026-10-03T12:00" } })
+    expect(s.ifAsked.startsWith("She asks for Saturday 3 October at 12 pm first. ")).toBe(true)
+    expect(scriptFor(draft).ifAsked).not.toContain("first")
+  })
   it("never offers to move it when not allowed", () => {
-    const s = scriptFor({ ...draft, mayReschedule: false, options: [] }, "2026-10-01")
+    const s = scriptFor({ ...draft, mayReschedule: false, options: [] })
     expect(s.ifAsked).toContain("check with you and get back")
     expect(s.ifAsked).not.toContain("ring you")
   })
   it("describes the purpose", () => {
     expect(purposeLine("remind", draft.meeting, "2026-10-01")).toBe("remind them about the Design review today at 3 pm")
     expect(purposeLine("reschedule", draft.meeting, "2026-10-01")).toContain("move the Design review")
+    expect(purposeLine("reschedule", draft.meeting, "2026-10-02", { start: "2026-10-03T12:00" })).toBe("ask whether they can move the Design review Thursday 1 October at 3 pm to tomorrow at 12 pm")
+    expect(purposeLine("reschedule", undefined, "2026-10-02", { start: "2026-10-03T12:00" })).toBe("ask about moving a meeting to tomorrow at 12 pm")
     expect(purposeLine("message")).toBe("pass on a message")
     expect(purposeLine("ask")).toContain("question")
   })
@@ -208,10 +217,18 @@ describe("the webhook signature", () => {
 
 describe("the agent definition", () => {
   it("fills every variable the prompt reads", () => {
-    const vars = variablesFor({ callId: "oc_1", userName: "Arpit", contactName: "Priya", purpose: "remind", message: "m", mayReschedule: false, options: [], today: "2026-10-01", timeZone: "Asia/Kolkata" })
-    for (const m of PROMPT.matchAll(/\{\{(\w+)\}\}/g)) expect(vars, m[1]).toHaveProperty(m[1])
+    const vars = variablesFor({ callId: "oc_1", userName: "Arpit", contactName: "Priya", purpose: "remind", message: "m", mayReschedule: false, options: [], today: "Thursday 2026-10-01, 10:00", weekday: "Thursday", timeZone: "Asia/Kolkata" })
+    for (const text of [PROMPT, FIRST_MESSAGE]) for (const m of text.matchAll(/\{\{(\w+)\}\}/g)) expect(vars, m[1]).toHaveProperty(m[1])
     expect(vars.meeting).toBe("none")
     expect(vars.options).toContain("none")
+    expect(vars.wanted).toBe("none")
+    expect(variablesFor({ callId: "oc_1", userName: "Arpit", contactName: "Priya", purpose: "remind", message: "m", mayReschedule: true, options: [], wanted: "Saturday at 12 pm", today: "t", weekday: "Friday", timeZone: "Asia/Kolkata" }).wanted).toBe("Saturday at 12 pm")
+  })
+  it("opens the way the script says, and never calls the user he or she", () => {
+    expect(FIRST_MESSAGE).toBe("Hi {{contact_name}}, this is Vaani, {{user_name}}'s assistant. Is this a good moment?")
+    expect(PROMPT).toContain('never "he" or "she"')
+    expect(PROMPT).toContain("{{wanted}}")
+    expect(PROMPT).toMatch(/Between midnight and 5 am/)
   })
   it("keeps calls short and the voice cheap", () => {
     const def = agentDefinition({ toolIds: ["t1"], voiceId: "v", llm: { kind: "groq", model: "llama", secretId: "s", url: "https://v.example/api/voice/llm" } })
@@ -245,5 +262,25 @@ describe("errors on screen", () => {
     expect(plainError("The call was lost.")).toBe("The call was lost.")
     expect(plainError("")).toBeNull()
     expect(plainError(undefined)).toBeNull()
+  })
+})
+
+describe("the summary, in Vaani's words", () => {
+  // The provider's summary of a real talk-link conversation.
+  const real = 'The agent, Arpit Patel\'s assistant, contacted Utkarsh to reschedule a 10 AM meeting. After offering several options, Utkarsh proposed "tomorrow at 12 p.m." The agent confirmed this time was open using a tool, stated they would check with Arpit, and reported the proposed reschedule before ending the call.'
+  it("names Vaani, drops the tool talk, and calls a link a conversation", () => {
+    expect(tidySummary(real, true)).toBe('Vaani, Arpit Patel\'s assistant, contacted Utkarsh to reschedule a 10 AM meeting. After offering several options, Utkarsh proposed "tomorrow at 12 p.m." Vaani confirmed this time was open, stated they would check with Arpit, and reported the proposed reschedule before ending the conversation.')
+  })
+  it("keeps a phone call a call", () => {
+    expect(tidySummary("The agent called Priya and the call went well.", false)).toBe("Vaani called Priya and the call went well.")
+    expect(tidySummary("The agent called Priya and the call went well.", true)).toBe("Vaani talked to Priya and the conversation went well.")
+  })
+  it("leaves words that only contain 'call' alone, and never doubles the name", () => {
+    expect(tidySummary("The AI assistant, Vaani, recalled the callback number. Calls were fine.", true)).toBe("Vaani recalled the callback number. Calls were fine.")
+    expect(tidySummary("The agent's tone was warm via the calendar tool.", true)).toBe("Vaani's tone was warm.")
+  })
+  it("has nothing to tidy when there's no summary", () => {
+    expect(tidySummary(undefined, true)).toBeNull()
+    expect(tidySummary("  ", true)).toBeNull()
   })
 })

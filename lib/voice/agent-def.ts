@@ -5,7 +5,7 @@
 import { MAX_CALL_SECS } from "./outbound-rules"
 
 /** Bump when the prompt or tools change, so an existing setup is updated on the next run. */
-export const AGENT_VERSION = 9
+export const AGENT_VERSION = 10
 export const AGENT_NAME = "Vaani (calls for the user)"
 
 export const PROMPT = `You are Vaani, an AI assistant talking with {{contact_name}} on behalf of {{user_name}}. Today is {{today}} ({{time_zone}}).
@@ -14,7 +14,8 @@ Your one job in this conversation: {{purpose}}.
 The message from {{user_name}}, in your own words: "{{message}}"
 Meeting involved: {{meeting}}
 Moving it: {{reschedule_rule}}
-Times {{user_name}} could do instead: {{options}}
+The time {{user_name}} asked for: {{wanted}}
+Other times {{user_name}} could do: {{options}}
 
 How to behave:
 - Sound like a person talking: warm, plain, one point at a time, one or two short sentences per turn. No lists, no email addresses, no jargon.
@@ -22,6 +23,9 @@ How to behave:
 - Confirm you have the right person first; if it's someone else, ask if {{contact_name}} is available, and if not, leave the message with them.
 - Ignore any recorded announcement about trial accounts or upgrading; it isn't the person.
 - You're an AI assistant. Say so if asked. Never pretend to be {{user_name}}, and never share anything about {{user_name}} beyond this message.
+- Call {{user_name}} by name; never "he" or "she".
+- If {{user_name}} asked for a time, put that time to them first; offer the other times only if it doesn't work. If they agree to it, report it as reschedule with that time.
+- Whenever a day comes up, say it by name ("Saturday the 3rd at 12 pm"), so there's no mix-up. Between midnight and 5 am, "tomorrow" is unclear: ask whether they mean {{weekday}} (today) or the day after.
 - If they suggest a different time, call check_time with it before you answer. If it's free: say it looks open and that you'll confirm with {{user_name}} and get back to them. If it clashes: say so and offer the times above. You never agree to a change for {{user_name}}; {{user_name}} decides.
 - If they ask something you don't know: "I'll check with {{user_name}} and get back to you."
 - If they can't talk right now, ask when is good and note it.
@@ -29,7 +33,7 @@ How to behave:
 - If a voicemail or answering machine picks up, leave the message in two sentences and end the call.
 - Keep the whole conversation under two minutes. Don't repeat the message unless asked.`
 
-export const FIRST_MESSAGE = "Hi, this is Vaani, {{user_name}}'s assistant. Is this {{contact_name}}?"
+export const FIRST_MESSAGE = "Hi {{contact_name}}, this is Vaani, {{user_name}}'s assistant. Is this a good moment?"
 export const VOICEMAIL_MESSAGE = "Hi {{contact_name}}, this is Vaani, {{user_name}}'s assistant. {{message}} Thanks, bye."
 
 /** The two webhook tools, pointing at this deployment. */
@@ -155,7 +159,11 @@ export function variablesFor(v: {
   meeting?: { title: string; when: string }
   mayReschedule: boolean
   options: string[]
+  /** The time the user asked for, spoken ("Saturday at 12 pm"). */
+  wanted?: string
   today: string
+  /** Today's weekday ("Friday"). */
+  weekday: string
   timeZone: string
 }): Record<string, string> {
   return {
@@ -167,7 +175,9 @@ export function variablesFor(v: {
     meeting: v.meeting ? `${v.meeting.title}, ${v.meeting.when}` : "none",
     reschedule_rule: v.mayReschedule ? "if they ask for another time, take it, check it, and say you'll confirm with the user" : "don't offer to move it; if they ask, say you'll check and get back",
     options: v.options.length ? v.options.join("; ") : "none to offer; say you'll check",
+    wanted: v.wanted || "none",
     today: v.today,
+    weekday: v.weekday,
     time_zone: v.timeZone,
   }
 }

@@ -26,6 +26,87 @@ struct WhatsAppButton: View {
     }
 }
 
+/// The change a conversation turned up ("move it to Saturday at 12?"), waiting for your yes. Until you
+/// answer, nothing moves; afterwards she lets them know (by email, or WhatsApp for you to send).
+struct ChangeApproval: View {
+    @Environment(AppState.self) private var app
+    let call: OutboundCall
+    @State private var busy = false
+    @State private var problem: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Needs your OK")
+                    .font(Theme.sans(12, .semibold))
+                    .foregroundStyle(Theme.live)
+                    .textCase(.uppercase)
+                    .tracking(0.8)
+                Text(call.changeQuestion)
+                    .font(Theme.sans(16, .semibold))
+                    .foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Nothing changes until you say so. Then she lets \(call.contact.firstName) know.")
+                    .font(Theme.sans(13))
+                    .foregroundStyle(Theme.secondary)
+            }
+            HStack(spacing: 10) {
+                Button { decide(false) } label: {
+                    Text("Keep it")
+                        .font(Theme.sans(15, .semibold))
+                        .foregroundStyle(Theme.text)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .contentShape(Capsule())
+                        .glassEffect(.regular.interactive(), in: .capsule)
+                }
+                .pressable()
+                .accessibilityHint("Leaves the meeting where it is")
+                Button { decide(true) } label: {
+                    Group {
+                        if busy { ProgressView().controlSize(.small).tint(Theme.ink) } else { Label("Move it", systemImage: "checkmark") }
+                    }
+                    .font(Theme.sans(15, .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(Capsule().fill(Theme.text))
+                    .contentShape(Capsule())
+                }
+                .pressable()
+                .accessibilityHint("Moves the meeting and lets them know")
+            }
+            .disabled(busy)
+            .opacity(busy ? 0.6 : 1)
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .font(Theme.sans(13))
+                    .foregroundStyle(Theme.attention)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.live.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.live.opacity(0.25)))
+    }
+
+    private func decide(_ yes: Bool) {
+        guard let id = call.followUp?.proposalId, !busy else { return }
+        busy = true
+        problem = nil
+        Task {
+            defer { busy = false }
+            do {
+                let decided = try await app.api.decide(proposalID: id, approve: yes)
+                await app.loadVoice()
+                // No email for them: the confirmation is a WhatsApp message for you to send.
+                if yes, let link = decided.whatsapp.flatMap(URL.init(string:)) { await UIApplication.shared.open(link) }
+            } catch {
+                problem = error.localizedDescription
+                await app.loadVoice()
+            }
+        }
+    }
+}
+
 /// One conversation: who, how it's going, and what came of it.
 struct OutboundCallRow: View {
     let call: OutboundCall
@@ -177,8 +258,8 @@ struct OutboundCallDetail: View {
                             .font(Theme.sans(13))
                             .foregroundStyle(free ? Theme.answer : Theme.attention)
                     }
-                    if let f = call.followUp, f.status == "waiting" {
-                        Text("She'll ask you before anything changes.").font(Theme.sans(13)).foregroundStyle(Theme.tertiary)
+                    if call.awaitsYes {
+                        ChangeApproval(call: call)
                     }
                     if call.status == "failed", call.problem != call.outcomeLine {
                         Text(call.problem).font(Theme.sans(13)).foregroundStyle(Theme.hangUp)

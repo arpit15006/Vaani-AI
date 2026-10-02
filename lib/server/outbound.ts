@@ -16,7 +16,7 @@ import { confirmationMessage, isTalkToken, talkEmail, talkMessage, talkToken, wa
 import { afterDialTwiml, callStatus, conferenceTwiml, dial, scriptToken, sipHandoverTwiml, sorryTwiml, twilioConfig, type TwilioCallStatus } from "@/lib/voice/twilio"
 import { variablesFor } from "@/lib/voice/agent-def"
 import { soundsAlike } from "@/lib/voice/names"
-import { callbackFor, CONFIRM_CALL_SECS, plainError, confirmMessage, endFor, firstName, MAX_CALL_SECS, MINUTES_PER_MONTH, purposeLine, scriptFor, settle, spokenWhen, startProblem, asOutcome, parseProposedTime } from "@/lib/voice/outbound-rules"
+import { callbackFor, CONFIRM_CALL_SECS, plainError, tidySummary, confirmMessage, endFor, firstName, MAX_CALL_SECS, MINUTES_PER_MONTH, purposeLine, scriptFor, settle, spokenWhen, startProblem, asOutcome, parseProposedTime } from "@/lib/voice/outbound-rules"
 import { defaultCountryCode, formatPhone, normalizePhone, samePhone } from "@/lib/voice/phone"
 import { cachedContacts } from "@/lib/db/people"
 import { memoryOwner } from "@/lib/db/memories"
@@ -229,6 +229,8 @@ export interface CallInput {
   message: string
   meetingId?: string
   mayReschedule?: boolean
+  /** The time the user wants the meeting moved to, when they named one ("2026-10-03 12:00"). */
+  wantedTime?: string
   /** A short confirmation call: budgeted as such. */
   short?: boolean
 }
@@ -379,16 +381,23 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
   if (problem) throw new OutboundError(problem, 429)
   if (!(await hitLimit(db, "outbound-start", session._id, 12, DAY_MS, now.getTime())).ok) throw new OutboundError("That's a lot of calls today. More tomorrow.", 429)
 
-  const mayReschedule = Boolean(input.mayReschedule) || input.purpose === "reschedule"
+  let wanted: { start: string; end: string } | undefined
+  if (input.wantedTime) {
+    const start = parseProposedTime(input.wantedTime)
+    if (!start) throw new OutboundError("I need the new time as a date and a time.", 400)
+    if (start <= local) throw new OutboundError(`${spokenWhen(start)} has already passed. Which time do you want?`, 400)
+    wanted = { start, end: endFor(start, meeting) }
+  }
+  const mayReschedule = Boolean(input.mayReschedule) || input.purpose === "reschedule" || Boolean(wanted)
   let options: { start: string; end: string }[] = []
   if (mayReschedule) {
     const toDate = addMinutes(local, 5 * 24 * 60).slice(0, 10)
     const events = await deps.workspace.listEvents({ from: `${today}T00:00`, to: `${toDate}T23:59` }).catch(() => [])
     const duration = meeting ? Math.max(15, minutesBetween(meeting.start, meeting.end)) : 30
-    options = findFreeSlots(events.filter((e) => e.id !== meeting?.id), { fromDate: today, toDate, durationMinutes: duration, dayStart: "09:00", dayEnd: "18:00", now: local, max: 3, perDay: 1 })
+    options = findFreeSlots(events.filter((e) => e.id !== meeting?.id), { fromDate: today, toDate, durationMinutes: duration, dayStart: "09:00", dayEnd: "18:00", now: local, max: 3, perDay: 1 }).filter((o) => o.start !== wanted?.start)
   }
 
-  const script = scriptFor({ userName: owner.name, contactName: name, purpose: input.purpose, message, meeting, mayReschedule, options }, today)
+  const script = scriptFor({ userName: owner.name, contactName: name, purpose: input.purpose, message, meeting, mayReschedule, options, wanted })
   const doc: OutboundCallDoc = {
     _id: `oc_${randomBytes(6).toString("hex")}`,
     sessionId: session._id,
@@ -400,6 +409,7 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
     ...(meeting && { meeting }),
     mayReschedule,
     options,
+    ...(wanted && { wanted }),
     script,
     status: "queued",
     timeZone: deps.timeZone,
@@ -414,15 +424,17 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
   const override = { ...(settings?.voice && { tts: { voice_id: settings.voice } }) }
   const variables = variablesFor({
     callId: doc._id,
-    userName: owner.name,
-    // "Is this Priya?" sounds right; "Is this Priya Sharma?" sounds like a bank.
+    // "Arpit's assistant", "Hi Priya": first names, as people say them.
+    userName: firstName(owner.name),
     contactName: firstName(name),
-    purpose: purposeLine(input.purpose, meeting, today),
+    purpose: purposeLine(input.purpose, meeting, today, wanted),
     message,
     ...(meeting && { meeting: { title: meeting.title, when: spokenWhen(meeting.start, today) } }),
     mayReschedule,
     options: options.map((o) => spokenWhen(o.start, today)),
-    today: `${today} (${local.slice(11, 16)})`,
+    ...(wanted && { wanted: spokenWhen(wanted.start, today) }),
+    today: todayLine(local),
+    weekday: weekdayOf(today),
     timeZone: deps.timeZone,
   })
   // What the agent reads at the start of the call, kept so the SIP path can hand it over when ElevenLabs asks.
@@ -545,7 +557,9 @@ export async function startTalk(db: Db, token: string, deps: { signed?: typeof s
   // The browser sees this conversation's variables, so the call id it carries is signed: the agent's
   // tools only act on the call it was made for, never on an id someone typed in.
   const callRef = talkCallRef(call._id, call.talk.token, started.talk?.starts ?? 1)
-  const dynamicVariables: Record<string, string> = { ...(call.initiation?.variables ? { ...call.initiation.variables, ...timeVariables({ ...call, ...(meeting && { meeting }) }, nowLocal(call.timeZone, now)) } : {}), call_id: callRef }
+  const vars = call.initiation?.variables
+  // Links sent before the agent knew the weekday or a wanted time, or used a full name, get them now.
+  const dynamicVariables: Record<string, string> = { ...(vars ? { ...vars, ...(vars.user_name && { user_name: firstName(vars.user_name) }), ...timeVariables({ ...call, ...(meeting && { meeting }) }, nowLocal(call.timeZone, now)) } : {}), call_id: callRef }
   return {
     signedUrl: signed_url,
     dynamicVariables,
@@ -563,23 +577,32 @@ async function currentMeeting(db: Db, call: OutboundCallDoc): Promise<OutboundCa
   return { id: e.id, title: e.title.slice(0, 120), start: e.start, end: e.end }
 }
 
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+const weekdayOf = (day: string) => WEEKDAYS[new Date(`${day}T12:00:00Z`).getUTCDay()]
+/** "Friday 2026-10-02, 00:15": the weekday too, so "tomorrow" said after midnight can be pinned down. */
+const todayLine = (local: string) => `${weekdayOf(local.slice(0, 10))} ${local.slice(0, 10)}, ${local.slice(11, 16)}`
+
 /** The agent's variables that depend on the clock, said relative to now ("tomorrow" sent last night is "today"). */
 function timeVariables(call: OutboundCallDoc, local: string): Record<string, string> {
   const today = local.slice(0, 10)
+  // The time the user asked for, while it's still ahead.
+  const wanted = call.wanted && call.wanted.start > local ? call.wanted : undefined
   const v = variablesFor({
     callId: call._id,
     userName: "",
     contactName: "",
-    purpose: purposeLine(call.purpose, call.meeting, today),
+    purpose: purposeLine(call.purpose, call.meeting, today, wanted),
     message: call.message,
     ...(call.meeting && { meeting: { title: call.meeting.title, when: `${spokenWhen(call.meeting.start, today)}${call.meeting.end <= local ? " (already over)" : ""}` } }),
     mayReschedule: call.mayReschedule,
     // Times she may offer that have since passed are offered no more.
     options: call.options.filter((o) => o.start > local).map((o) => spokenWhen(o.start, today)),
-    today: `${today} (${local.slice(11, 16)})`,
+    ...(wanted && { wanted: spokenWhen(wanted.start, today) }),
+    today: todayLine(local),
+    weekday: weekdayOf(today),
     timeZone: call.timeZone,
   })
-  return { purpose: v.purpose, meeting: v.meeting, options: v.options, today: v.today }
+  return { purpose: v.purpose, meeting: v.meeting, options: v.options, wanted: v.wanted, today: v.today, weekday: v.weekday }
 }
 
 /** "oc_<id>~<start>~<hmac>": the call id a talk-link conversation carries, signed with the tool secret. */
@@ -671,9 +694,11 @@ export async function toolCheckTime(db: Db, body: { call_id?: unknown; date?: un
   const hour = Number(start.slice(11, 13))
   const offHours = hour < 8 || hour >= 21
   await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { "outcome.proposedStart": start, "outcome.proposedEnd": end, "outcome.free": clashes.length === 0 && !offHours, updatedAt: new Date() } })
-  if (clashes.length) return { free: false, say: `${spokenWhen(start, today)} clashes with something in the calendar.${alternatives}` }
-  if (offHours) return { free: false, say: `${spokenWhen(start, today)} is outside working hours.${alternatives}` }
-  return { free: true, say: `${spokenWhen(start, today)} looks open. Say you'll confirm with them and get back.` }
+  // The day by name as well ("tomorrow" heard after midnight could be either day): read it back to them.
+  const when = spokenWhen(start)
+  if (clashes.length) return { free: false, say: `${when} clashes with something in the calendar.${alternatives}` }
+  if (offHours) return { free: false, say: `${when} is outside working hours.${alternatives}` }
+  return { free: true, say: `${when} looks open. Say the day and time back to them, and that you'll confirm with ${firstName(session.google?.name?.trim() || "the user")} and get back.` }
 }
 
 /** report_outcome: what happened, in the agent's own words, saved before the line drops. */
@@ -756,6 +781,11 @@ async function followThrough(db: Db, claimed: OutboundCallDoc, now: Date): Promi
   // A reschedule becomes a proposal: the same card, undo log and clash checks as every other change.
   let proposalId: string | undefined
   const o = claimed.outcome!
+  // They said yes to the time the user asked for: that's the move to approve.
+  if (o.kind === "agreed" && claimed.wanted && claimed.meeting && !o.proposedStart) {
+    Object.assign(o, { kind: "reschedule", proposedStart: claimed.wanted.start, proposedEnd: claimed.wanted.end })
+    await col.updateOne({ _id: claimed._id }, { $set: { outcome: o } })
+  }
   // They asked to move a meeting the call didn't carry: find it now, so there's a change to approve.
   if (o.kind === "reschedule" && o.proposedStart && !claimed.meeting) {
     const found = await meetingWith(buildWorkspace(session, claimed.timeZone), claimed.contact.name, claimed.contact.email, nowLocal(claimed.timeZone, now)).catch(() => undefined)
@@ -871,8 +901,8 @@ export async function afterProposalDecided(db: Db, session: SessionDoc, proposal
     try {
       await ws.sendEmail({
         to: call.contact.email,
-        subject: `${call.meeting.title}: moved to ${spokenWhen(start, today)}`,
-        body: `Hi ${who},\n\nAs ${link ? "we discussed" : "discussed on the phone"}, ${firstName(userName)} is fine with ${spokenWhen(start, today)}, so the ${call.meeting.title} is moved to then. It's in the calendar.\n\nThanks,\nVaani, ${firstName(userName)}'s assistant`,
+        subject: `${call.meeting.title}: moved to ${spokenWhen(start)}`,
+        body: `Hi ${who},\n\nAs ${link ? "we discussed" : "discussed on the phone"}, ${firstName(userName)} is fine with ${spokenWhen(start)}, so the ${call.meeting.title} is moved to then. It's in the calendar.\n\nThanks,\nVaani, ${firstName(userName)}'s assistant`,
       })
       await col.updateOne({ _id: call._id }, { $set: { "followUp.status": "told", "followUp.toldBy": "email", updatedAt: now } })
       return `I've emailed ${who} to confirm.`
@@ -884,7 +914,7 @@ export async function afterProposalDecided(db: Db, session: SessionDoc, proposal
   // Reached by a talk link with no email (or the email failed): the confirmation is a WhatsApp message, ready for the user to send.
   if (link) {
     if (!call.contact.phone) return emailFailed ? `The meeting is moved, but my email to ${who} didn't go through, so they don't know yet. You might want to tell them yourself.` : `The meeting is moved, but I couldn't let ${who} know: I have no email or number for them. You might want to tell them yourself.`
-    const whatsappUrl = waLink(call.contact.phone, confirmationMessage({ userName, contactName: call.contact.name, text: `Hi ${who}, ${firstName(userName)} is fine with ${spokenWhen(start, today)}, so the ${call.meeting.title} is moved to then. It's in the calendar. Thanks!` }))
+    const whatsappUrl = waLink(call.contact.phone, confirmationMessage({ userName, contactName: call.contact.name, text: `Hi ${who}, ${firstName(userName)} is fine with ${spokenWhen(start)}, so the ${call.meeting.title} is moved to then. It's in the calendar. Thanks!` }))
     await col.updateOne({ _id: call._id }, { $set: { "followUp.status": "told", "followUp.toldBy": "whatsapp", "followUp.whatsappUrl": whatsappUrl, updatedAt: now } })
     return `${emailFailed ? `My email to ${who} didn't go through, so a` : "A"} WhatsApp message for ${who} is ready on screen: tap Send to let them know.`
   }
@@ -1139,7 +1169,7 @@ export function publicCall(c: OutboundCallDoc) {
     startedAt: c.startedAt?.toISOString() ?? null,
     endedAt: c.endedAt?.toISOString() ?? null,
     durationSecs: c.durationSecs ?? null,
-    summary: c.summary ?? null,
+    summary: tidySummary(c.summary, c.provider === "link"),
     outcome: c.outcome ?? null,
     transcript: c.transcript ?? [],
     followUp: c.followUp ?? null,

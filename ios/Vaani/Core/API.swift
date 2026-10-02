@@ -122,8 +122,12 @@ struct VaaniAPI: Sendable {
     }
 
     func decide(_ proposal: Proposal, approve: Bool) async throws -> Proposal {
+        try await decide(proposalID: proposal.id, approve: approve)
+    }
+
+    func decide(proposalID: String, approve: Bool) async throws -> Proposal {
         struct Empty: Encodable {}
-        return try await request("POST", "api/proposals/\(proposal.id)/\(approve ? "approve" : "reject")", body: Empty())
+        return try await request("POST", "api/proposals/\(proposalID)/\(approve ? "approve" : "reject")", body: Empty())
     }
 
     /// Today's briefing: prepared before the call, or made on the spot. `test` makes a fresh one.

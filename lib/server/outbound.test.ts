@@ -143,7 +143,7 @@ describe("placing a call", () => {
     const v = placed[0].variables
     expect(placed[0].to).toBe("+919876543210")
     expect(v.call_id).toBe(call._id)
-    expect(v.user_name).toBe("Arpit Patel")
+    expect(v.user_name).toBe("Arpit")
     expect(v.contact_name).toBe("Priya")
     expect(String(v.meeting)).toContain(meeting.title)
     expect(String(v.purpose)).toContain("remind")
@@ -393,7 +393,7 @@ describe("dialled by us, handed over by SIP (a Twilio trial)", () => {
 
     // ElevenLabs answers the SIP leg and asks what the call is about.
     const init = await initiationData(db, { caller_id: "+17372508034", called_number: "+17372508034", conversation_id: "conv_sip1", sip_header_dynamic_variables: { sip_vaani_call: call._id } }, ist("10:00:22"))
-    expect(init).toMatchObject({ type: "conversation_initiation_client_data", dynamic_variables: { call_id: call._id, contact_name: "Priya", user_name: "Arpit Patel" } })
+    expect(init).toMatchObject({ type: "conversation_initiation_client_data", dynamic_variables: { call_id: call._id, contact_name: "Priya", user_name: "Arpit" } })
     expect((await collections(db).outboundCalls.findOne({ _id: call._id }))?.conversationId).toBe("conv_sip1")
     // Without the header, the one call being dialled right now is it.
     await collections(db).outboundCalls.updateOne({ _id: call._id }, { $unset: { conversationId: 1 } })
@@ -473,7 +473,7 @@ describe("dialled by us into a conference the agent joins (a Twilio trial)", () 
     expect(await joinAgent(db, call._id, { joinSip: fakeJoin }, ist("10:00:22"))).toBe(false)
     expect(joined).toHaveLength(1)
     expect(joined[0].to).toBe("+15550101234")
-    expect(joined[0].variables).toMatchObject({ call_id: call._id, contact_name: "Priya", user_name: "Arpit Patel" })
+    expect(joined[0].variables).toMatchObject({ call_id: call._id, contact_name: "Priya", user_name: "Arpit" })
     expect((await collections(db).outboundCalls.findOne({ _id: call._id }))?.conversationId).toBe("conv_conf1")
 
     // Twilio's SIP domain asks where to put the agent: the room, by the header, or by the only call joining now.
@@ -660,7 +660,7 @@ describe("a talk link by email or WhatsApp, talked through in the browser (free)
 
     const s1 = await startTalk(db, token, { signed }, ist("10:05"))
     expect(s1.signedUrl).toBe("wss://agent.example/one-time")
-    expect(s1.dynamicVariables).toMatchObject({ contact_name: "Priya", user_name: "Arpit Patel" })
+    expect(s1.dynamicVariables).toMatchObject({ contact_name: "Priya", user_name: "Arpit" })
     // The call id the browser carries is signed for this start.
     expect(s1.dynamicVariables.call_id).toMatch(new RegExp(`^${call._id}~1~[A-Za-z0-9_-]{22}$`))
     expect(s1.overrides).toEqual({ tts: { voiceId: "voiceXYZ" } })
@@ -706,6 +706,6 @@ describe("a talk link by email or WhatsApp, talked through in the browser (free)
     expect(await afterProposalDecided(db, me, proposal, true, ist("10:06"))).toBe("A WhatsApp message for Priya is ready on screen: tap Send to let them know.")
     const f = (await collections(db).outboundCalls.findOne({ _id: call._id }))!.followUp!
     expect(f).toMatchObject({ status: "told", toldBy: "whatsapp" })
-    expect(decodeURIComponent(f.whatsappUrl!.split("text=")[1])).toContain("Arpit is fine with tomorrow at 4 pm")
+    expect(decodeURIComponent(f.whatsappUrl!.split("text=")[1])).toContain("Arpit is fine with Friday 2 October at 4 pm")
   })
 })

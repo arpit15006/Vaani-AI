@@ -26,6 +26,7 @@ struct RootTabView: View {
             Tab("People", systemImage: "person.2", value: AppTab.people) {
                 PeopleView()
             }
+            .badge(app.voice?.calls.filter(\.awaitsYes).count ?? 0)
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
                 SettingsView()
             }

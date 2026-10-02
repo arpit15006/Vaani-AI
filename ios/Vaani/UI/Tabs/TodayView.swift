@@ -22,6 +22,11 @@ struct TodayView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     greeting
+                    // A conversation turned up a change: it waits here for your yes, not in a list you might not open.
+                    ForEach(app.voice?.calls.filter(\.awaitsYes) ?? []) { call in
+                        ChangeApproval(call: call)
+                            .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    }
                     if app.usesSampleData { sampleData }
                     if let plan = app.suggestion(at: clock), settings.enabled {
                         SmartWakeCard(plan: plan)
@@ -37,6 +42,7 @@ struct TodayView: View {
                 .padding(.top, 4)
                 .padding(.bottom, 32)
                 .animation(.spring(response: 0.5, dampingFraction: 0.85), value: app.suggestion(at: clock))
+                .animation(.spring(response: 0.5, dampingFraction: 0.85), value: app.voice?.calls.filter(\.awaitsYes).map(\.id))
             }
             .scrollIndicators(.hidden)
             .background(Backdrop())

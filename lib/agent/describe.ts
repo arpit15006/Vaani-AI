@@ -37,7 +37,9 @@ export function describeProposal(tool: ActionTool, input: Record<string, unknown
       const reach = [s(input.email), s(input.phone)].filter(Boolean).join(", ")
       // The meeting it's about, by name: a wrong one picked by the model is the user's to catch here.
       const about = eventTitle ? ` about "${eventTitle}"${when}` : ""
-      return `Reach out to ${s(input.name)}${reach ? ` (${reach})` : ""}${about} ${by ? `by ${by} ` : ""}and say: "${s(input.message).slice(0, 160)}${s(input.message).length > 160 ? "…" : ""}"`
+      // The day it resolved to, so a "tomorrow" said after midnight is the user's to catch here.
+      const wanted = s(input.wantedTime) ? `, asking for ${s(input.wantedTime).replace("T", " ")}` : ""
+      return `Reach out to ${s(input.name)}${reach ? ` (${reach})` : ""}${about}${wanted} ${by ? `by ${by} ` : ""}and say: "${s(input.message).slice(0, 160)}${s(input.message).length > 160 ? "…" : ""}"`
     }
   }
 }

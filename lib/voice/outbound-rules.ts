@@ -25,6 +25,8 @@ export type Draft = {
   meeting?: { title: string; start: string; end: string }
   mayReschedule: boolean
   options: { start: string; end: string }[]
+  /** The time the user asked for, when they named one. */
+  wanted?: { start: string }
 }
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
@@ -55,13 +57,14 @@ export function spokenWhen(local: string, today?: string): string {
 export const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? name
 
 /** What she's calling about, for the prompt and the card. */
-export function purposeLine(purpose: OutboundPurpose, meeting?: { title: string; start: string }, today?: string): string {
+export function purposeLine(purpose: OutboundPurpose, meeting?: { title: string; start: string }, today?: string, wanted?: { start: string }): string {
   const about = meeting ? `the ${meeting.title} ${spokenWhen(meeting.start, today)}` : "something"
+  const to = wanted ? ` to ${spokenWhen(wanted.start, today)}` : ""
   switch (purpose) {
     case "remind":
       return `remind them about ${about}`
     case "reschedule":
-      return meeting ? `ask whether they can move ${about}` : "ask about moving a meeting"
+      return meeting ? `ask whether they can move ${about}${to}` : `ask about moving a meeting${to}`
     case "ask":
       return "ask them a question and note the answer"
     default:
@@ -69,15 +72,19 @@ export function purposeLine(purpose: OutboundPurpose, meeting?: { title: string;
   }
 }
 
-/** Shown before the call, so the user knows exactly how she'll open and what she'll say. */
-export function scriptFor(d: Draft, today?: string): { opening: string; says: string; ifAsked: string } {
+/**
+ * Shown before the call, so the user knows exactly how she'll open and what she'll say. It's read
+ * later than it's written, so days are named ("Saturday 3 October"), never "today" or "tomorrow".
+ */
+export function scriptFor(d: Draft): { opening: string; says: string; ifAsked: string } {
   const user = firstName(d.userName)
   const contact = firstName(d.contactName)
   const opening = `Hi ${contact}, this is Vaani, ${user}'s assistant. Is this a good moment?`
   const says = d.message.trim().replace(/\s+/g, " ")
-  const offers = d.options.length ? ` She can offer ${d.options.map((o) => spokenWhen(o.start, today)).join(", ")}.` : ""
+  const first = d.wanted ? `She asks for ${spokenWhen(d.wanted.start)} first. ` : ""
+  const offers = d.options.length ? ` She can offer ${d.options.map((o) => spokenWhen(o.start)).join(", ")}.` : ""
   const ifAsked = d.mayReschedule
-    ? `If ${contact} asks to move it, she'll take their time, check your calendar, say she'll confirm with you, and then ask you.${offers} She never agrees to anything for you.`
+    ? `${first}If ${contact} asks for another time, she'll take it, check your calendar, say she'll confirm with you, and then ask you.${offers} She never agrees to anything for you.`
     : `If ${contact} asks to move it, she'll say she'll check with you and get back. She never agrees to anything for you.`
   return { opening, says, ifAsked }
 }
@@ -233,4 +240,18 @@ export function plainError(raw?: string | null): string | null {
   const technical = /twilio|contentsid|sip\b|invite|http|status|register-call|elevenlabs|groq|api|[a-z]+_[a-z]+|\b\d{3,}\b|ECONN|timeout/i.test(t)
   const sentence = /^[A-Z]/.test(t) && /[.!?]$/.test(t) && t.split(" ").length >= 4
   return sentence && !technical ? t : "It didn't go through."
+}
+
+/**
+ * The provider's summary, in Vaani's words: it writes "The agent ... using a tool ... ended the call".
+ * She's Vaani, and a talk link is a conversation, not a call.
+ */
+export function tidySummary(summary: string | null | undefined, link: boolean): string | null {
+  if (!summary?.trim()) return null
+  let s = summary
+    .trim()
+    .replace(/\b[Tt]he (?:AI )?(?:agent|assistant)(?:,? Vaani,?)?(?=[\s,.'’])/g, "Vaani")
+    .replace(/\s+(?:using|via|with|through) (?:a|the|its) (?:[\w-]+ )?tool\b/gi, "")
+  if (link) s = s.replace(/\b(?:phone )?call\b(?!ed|ing|s)/gi, "conversation").replace(/\bcalled\b/gi, "talked to")
+  return s.replace(/\bVaani,? Vaani\b/g, "Vaani").replace(/\s{2,}/g, " ")
 }

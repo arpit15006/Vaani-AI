@@ -98,7 +98,9 @@ struct PeopleView: View {
                         Button { detail = call.id } label: { OutboundCallRow(call: call) }
                             .pressable()
                             .accessibilityHint("Shows what she said and what came of it")
-                        if let url = call.whatsappUrl, call.openedAt == nil {
+                        if call.awaitsYes {
+                            ChangeApproval(call: call).padding(.bottom, 10)
+                        } else if let url = call.whatsappUrl, call.openedAt == nil {
                             WhatsAppButton(url: url).padding(.leading, 48).padding(.bottom, 10)
                         } else if let url = call.followUp?.whatsappUrl {
                             WhatsAppButton(url: url, label: "Send the confirmation").padding(.leading, 48).padding(.bottom, 10)

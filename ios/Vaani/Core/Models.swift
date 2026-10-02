@@ -403,6 +403,16 @@ nonisolated struct OutboundCall: Codable, Equatable, Identifiable, Sendable {
     /// A WhatsApp or email link they open to talk to Vaani in the browser (not a phone call).
     var isLink: Bool { via == "link" }
 
+    /// A change came of it (they asked for another time) and it's waiting for your yes.
+    var awaitsYes: Bool { followUp?.status == "waiting" && followUp?.proposalId != nil }
+
+    /// "Move Meeting with Utkarsh to Sat 3 Oct, 12:00 pm?"
+    var changeQuestion: String {
+        let title = meeting?.title ?? "the meeting"
+        guard let start = outcome?.proposedStart else { return "Move \(title)?" }
+        return "Move \(title) to \(Self.spoken(local: start))?"
+    }
+
     /// How it's going, in plain words.
     var statusLabel: String {
         if isLink {
