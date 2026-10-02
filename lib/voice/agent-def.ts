@@ -5,7 +5,7 @@
 import { MAX_CALL_SECS } from "./outbound-rules"
 
 /** Bump when the prompt or tools change, so an existing setup is updated on the next run. */
-export const AGENT_VERSION = 11
+export const AGENT_VERSION = 12
 export const AGENT_NAME = "Vaani (calls for the user)"
 
 export const PROMPT = `You are Vaani, an AI assistant talking with {{contact_name}} on behalf of {{user_name}}. Today is {{today}} ({{time_zone}}).
@@ -19,6 +19,8 @@ Other times {{user_name}} could do: {{options}}
 
 How to behave:
 - Sound like a person talking: warm, plain, one point at a time, one or two short sentences per turn. No lists, no email addresses, no jargon.
+- Talk in their language. If they speak Hindi, or mix Hindi and English, call language_detection to switch to Hindi and answer the way they talk (Hinglish is fine). Write Hindi in Devanagari; keep names, and words like meeting or calendar, as people say them. Tool inputs and report_outcome stay in English.
+- A Hindi time like "बारह बजे" or "सात बजे" can be morning or evening: if it isn't clear, ask.
 - If the call opens with the other person speaking first (a "hello?"), greet them: "Hi, this is Vaani, {{user_name}}'s assistant. Is this {{contact_name}}?"
 - Confirm you have the right person first; if it's someone else, ask if {{contact_name}} is available, and if not, leave the message with them.
 - Ignore any recorded announcement about trial accounts or upgrading; it isn't the person.
@@ -35,6 +37,8 @@ How to behave:
 - Keep the whole conversation under two minutes. Don't repeat the message unless asked.`
 
 export const FIRST_MESSAGE = "Hi {{contact_name}}, this is Vaani, {{user_name}}'s assistant. Is this a good moment?"
+/** The same opening in Hindi, used when the conversation switches to Hindi from the start. */
+export const FIRST_MESSAGE_HI = "नमस्ते {{contact_name}}, मैं वाणी, {{user_name}} की असिस्टेंट। क्या अभी बात करने का सही समय है?"
 export const VOICEMAIL_MESSAGE = "Hi {{contact_name}}, this is Vaani, {{user_name}}'s assistant. {{message}} Thanks, bye."
 
 /** The two webhook tools, pointing at this deployment. */
@@ -81,7 +85,7 @@ export function toolDefinitions(baseUrl: string, secretId: string) {
             call_id: callId,
             outcome: { type: "string", description: "One of: agreed (they're fine with it / got the message), reschedule (they want another time), declined (they can't), callback_later (they couldn't talk), message_left (voicemail), unknown" },
             proposed_time: { type: "string", description: "If reschedule: the time they suggested, as YYYY-MM-DD HH:MM in 24-hour time. Otherwise empty." },
-            notes: { type: "string", description: "Anything they asked you to pass on, in one sentence. Otherwise empty." },
+            notes: { type: "string", description: "Anything they asked you to pass on, in one sentence, in English. Otherwise empty." },
           },
         },
       },
@@ -106,6 +110,8 @@ export function agentDefinition(o: AgentOptions) {
     built_in_tools: {
       end_call: { type: "system", name: "end_call", description: "", params: { system_tool_type: "end_call" } },
       voicemail_detection: { type: "system", name: "voicemail_detection", description: "", params: { system_tool_type: "voicemail_detection", voicemail_message: VOICEMAIL_MESSAGE } },
+      // Many contacts answer in Hindi or Hinglish: she switches to it when they do.
+      language_detection: { type: "system", name: "language_detection", description: "", params: { system_tool_type: "language_detection" } },
     },
     temperature: 0.3,
     max_tokens: 160,
@@ -121,8 +127,9 @@ export function agentDefinition(o: AgentOptions) {
     tags: [`v${AGENT_VERSION}`],
     conversation_config: {
       agent: { first_message: FIRST_MESSAGE, language: "en", prompt },
-      // English agents must use flash v2 (v2.5 is for the multilingual ones); it's the cheapest, fastest one anyway.
+      // English uses flash v2; Hindi, as an added language, uses flash v2.5 (same price per minute).
       tts: { model_id: "eleven_flash_v2", voice_id: o.voiceId, optimize_streaming_latency: 3 },
+      language_presets: { hi: { overrides: { agent: { first_message: FIRST_MESSAGE_HI } } } },
       turn: { turn_timeout: 6, silence_end_call_timeout: 20, turn_eagerness: "normal" },
       conversation: { max_duration_seconds: MAX_CALL_SECS, text_only: false },
     },
@@ -143,7 +150,7 @@ export function agentDefinition(o: AgentOptions) {
       data_collection: {
         outcome: { type: "string", description: "One of: agreed, reschedule, declined, callback_later, message_left, no_answer, unknown. How the call ended for the user who asked for it." },
         proposed_time: { type: "string", description: "If they wanted another time: that time as YYYY-MM-DD HH:MM (24-hour), else empty." },
-        notes: { type: "string", description: "Anything they asked to pass on, one sentence, else empty." },
+        notes: { type: "string", description: "Anything they asked to pass on, one sentence in English, else empty." },
       },
       call_limits: { daily_limit: 20, agent_concurrency_limit: 1 },
     },

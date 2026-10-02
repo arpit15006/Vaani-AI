@@ -74,7 +74,7 @@ export function talkMessage(p: { userName: string; contactName: string; about: s
     "",
     `Hi ${contact}, ${user} asked me to get in touch about ${p.about}.`,
     "",
-    "It takes a minute. Tap the link and talk to me in your browser, no app needed:",
+    "It takes a minute. Tap the link and talk to me in your browser, in English or Hindi, no app needed:",
     p.url,
     "",
     `_This link works for ${p.hours} hours. Vaani is an AI assistant; ${user} sees a summary of what we talk about._`,
@@ -100,7 +100,7 @@ export function talkEmail(p: { userName: string; contactName: string; about: str
     subject: `${user} asked me to get in touch`,
     body: [
       `Hi ${contact},`,
-      `${user} asked me to get in touch about ${p.about}. It takes a minute: tap below and talk to me in your browser, no app needed.`,
+      `${user} asked me to get in touch about ${p.about}. It takes a minute: tap below and talk to me in your browser, in English or Hindi, no app needed.`,
       `[Talk to Vaani](${p.url})`,
       `The link works for ${p.hours} hours. I'm Vaani, ${user}'s AI assistant; ${user} gets a short summary of what we talk about.`,
     ].join("\n\n"),

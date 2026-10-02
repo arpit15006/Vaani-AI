@@ -9,7 +9,7 @@ describe("the WhatsApp message", () => {
       "",
       "Hi Priya, Arpit asked me to get in touch about the Design review tomorrow at 4 pm.",
       "",
-      "It takes a minute. Tap the link and talk to me in your browser, no app needed:",
+      "It takes a minute. Tap the link and talk to me in your browser, in English or Hindi, no app needed:",
       "https://v.example/talk/abc",
       "",
       "_This link works for 24 hours. Vaani is an AI assistant; Arpit sees a summary of what we talk about._",

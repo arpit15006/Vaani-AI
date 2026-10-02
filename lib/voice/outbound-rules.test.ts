@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { callbackFor, confirmMessage, plainError, endFor, parseProposedTime, purposeLine, scriptFor, settle, spokenClock, spokenWhen, startProblem, tidySummary } from "./outbound-rules"
 import { defaultCountryCode, formatPhone, maskPhone, normalizePhone, samePhone } from "./phone"
 import { signElevenBody, verifyElevenSignature } from "./webhook"
-import { agentDefinition, FIRST_MESSAGE, PROMPT, toolDefinitions, variablesFor } from "./agent-def"
+import { agentDefinition, FIRST_MESSAGE, FIRST_MESSAGE_HI, PROMPT, toolDefinitions, variablesFor } from "./agent-def"
 
 describe("phone numbers", () => {
   it("normalises Indian numbers written every way", () => {
@@ -230,6 +230,15 @@ describe("the agent definition", () => {
     expect(PROMPT).toContain("{{wanted}}")
     expect(PROMPT).toMatch(/Between midnight and 5 am/)
     expect(PROMPT).toContain("ask which time zone they mean")
+  })
+  it("switches to Hindi when they speak it, with the same opening in Hindi", () => {
+    const def = agentDefinition({ toolIds: [], voiceId: "v", llm: { kind: "eleven", model: "m" } })
+    expect(def.conversation_config.agent.prompt.built_in_tools).toHaveProperty("language_detection.params.system_tool_type", "language_detection")
+    expect(def.conversation_config.language_presets.hi.overrides.agent.first_message).toBe(FIRST_MESSAGE_HI)
+    // The Hindi opening reads the same variables as the English one.
+    expect([...FIRST_MESSAGE_HI.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1])).toEqual([...FIRST_MESSAGE.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]))
+    expect(PROMPT).toContain("language_detection")
+    expect(PROMPT).toContain("report_outcome stay in English")
   })
   it("keeps calls short and the voice cheap", () => {
     const def = agentDefinition({ toolIds: ["t1"], voiceId: "v", llm: { kind: "groq", model: "llama", secretId: "s", url: "https://v.example/api/voice/llm" } })

@@ -182,7 +182,7 @@ export function TalkRoom({
               <p className="text-2xl leading-snug font-medium tracking-tight text-balance">
                 Hi {contactName}, {userName} asked me to get in touch.
               </p>
-              <p className="text-sm text-neutral-400 text-balance">It takes a minute. I&apos;ll ask to use your microphone, then we just talk.</p>
+              <p className="text-sm text-neutral-400 text-balance">It takes a minute. I&apos;ll ask to use your microphone, then we just talk, in English or Hindi.</p>
             </>
           )}
           {phase === "live" && <p className="text-sm text-neutral-400">{muted ? "You're muted" : "Speak naturally. You can interrupt me any time."}</p>}
