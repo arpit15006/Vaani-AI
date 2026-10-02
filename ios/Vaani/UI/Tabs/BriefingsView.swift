@@ -42,6 +42,7 @@ struct BriefingsView: View {
                         Section(group.title) {
                             ForEach(group.calls) { call in
                                 NavigationLink(value: call.id) { HistoryRow(call: call) }
+                                    .accessibilityIdentifier("briefing-row")
                                     .listRowBackground(Theme.rowFill)
                             }
                             // Swipe to delete, or Edit and tap to delete.

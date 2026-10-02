@@ -33,7 +33,7 @@ struct BriefingOptionsSections: View {
                 LabeledContent {
                     Text("Always")
                 } label: {
-                    Label("Needs Attention", systemImage: "exclamationmark.circle.fill")
+                    Label("Needs attention", systemImage: "exclamationmark.circle.fill")
                 }
                 ForEach(CallPreferences.optional, id: \.id) { section in
                     Picker(selection: binding(for: section.id)) {
@@ -72,7 +72,7 @@ struct BriefingOptionsSections: View {
                 }
                 .tint(Theme.answer)
                 if (askSnooze || askLength || talkBack) && !canListen {
-                    HStack(spacing: 12) {
+                    AdaptiveStack(spacing: 12) {
                         Image(systemName: "mic.fill").foregroundStyle(Theme.answer).accessibilityHidden(true)
                         Text(denied ? "To answer by voice, allow the microphone and speech recognition for Vaani in Settings. Buttons work either way." : "Answer by voice: allow the microphone. She listens only while you talk with her, on your iPhone.")
                             .font(Theme.sans(13))

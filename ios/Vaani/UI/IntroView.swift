@@ -9,6 +9,7 @@ struct IntroView: View {
     @State private var page: Int? = ProcessInfo.processInfo.arguments.contains("-demo") ? UserDefaults.standard.integer(forKey: "introPage") : 0
     @State private var robotReady = false
     @State private var appeared = false
+    @Environment(\.dynamicTypeSize) private var textSize
     private let count = 3
 
     private var current: Int { page ?? 0 }
@@ -93,7 +94,7 @@ struct IntroView: View {
                 HStack(spacing: 8) {
                     Text(current == count - 1 ? "Get Started" : "Next")
                         .contentTransition(.interpolate)
-                    Image(systemName: "arrow.right")
+                    Image(systemName: "arrow.forward")
                         .scaledSystemFont(15, .semibold)
                 }
                 .font(Theme.sans(17, .semibold))
@@ -106,6 +107,15 @@ struct IntroView: View {
         }
         .padding(.horizontal, 22)
         .padding(.bottom, 12)
+        .padding(.top, textSize.isAccessibilitySize ? 40 : 0)
+        // At the accessibility sizes the words scroll under the controls: they fade into the page there.
+        .background {
+            if textSize.isAccessibilitySize {
+                LinearGradient(colors: [Theme.ink.opacity(0), Theme.ink, Theme.ink], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
+        }
     }
 }
 
@@ -121,6 +131,9 @@ private struct IntroPage<Hero: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        // Read here, so the scroll-transition closures capture a plain value. At the accessibility text
+        // sizes the page scrolls vertically, and these page-swipe effects would react to that instead: off.
+        let still = reduceMotion || textSize.isAccessibilitySize
         GeometryReader { geo in
             VStack(spacing: 0) {
                 // The hero gives up room when the words need it (larger text, a smaller iPhone).
@@ -129,7 +142,7 @@ private struct IntroPage<Hero: View>: View {
                     .frame(maxWidth: .infinity)
                     .scrollTransition(.interactive) { view, phase in
                         // Parallax as pages move; with Reduce Motion, none.
-                        view.offset(x: reduceMotion ? 0 : phase.value * -90).scaleEffect(reduceMotion ? 1 : 1 - abs(phase.value) * 0.08)
+                        view.offset(x: still ? 0 : phase.value * -90).scaleEffect(still ? 1 : 1 - abs(phase.value) * 0.08)
                     }
                 VStack(alignment: .leading, spacing: 12) {
                     Eyebrow(text: eyebrow)
@@ -149,7 +162,7 @@ private struct IntroPage<Hero: View>: View {
                 .padding(.horizontal, 26)
                 .layoutPriority(1)
                 .scrollTransition(.interactive) { view, phase in
-                    view.offset(x: reduceMotion ? 0 : phase.value * 40).opacity(1 - abs(phase.value) * 1.4)
+                    view.offset(x: still ? 0 : phase.value * 40).opacity(textSize.isAccessibilitySize ? 1 : 1 - abs(phase.value) * 1.4)
                 }
                 // Clear of the page dots and the Next button over the bottom.
                 Spacer(minLength: 150)

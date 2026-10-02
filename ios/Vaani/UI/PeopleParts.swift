@@ -141,7 +141,7 @@ struct OutboundCallRow: View {
                     .foregroundStyle(Theme.tertiary)
                     .lineLimit(1)
             }
-            Image(systemName: "chevron.right").foregroundStyle(Theme.tertiary).accessibilityHidden(true)
+            Image(systemName: "chevron.forward").foregroundStyle(Theme.tertiary).accessibilityHidden(true)
         }
         .padding(.vertical, 10)
         .contentShape(Rectangle())

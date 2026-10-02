@@ -37,6 +37,7 @@ struct RingSection: View {
             } label: {
                 LabeledContent("Sound", value: sound.name)
             }
+            .accessibilityIdentifier("sound-row")
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Message on the Alarm").font(Theme.sans(13)).foregroundStyle(Theme.secondary)

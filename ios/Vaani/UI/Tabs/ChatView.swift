@@ -809,7 +809,7 @@ private struct WhatsAppCard: View {
                             .lineLimit(2)
                     }
                     Spacer(minLength: 0)
-                    Image(systemName: "arrow.up.right")
+                    Image(systemName: "arrow.up.forward")
                         .scaledSystemFont(13, .bold)
                         .foregroundStyle(Theme.tertiary)
                         .accessibilityHidden(true)

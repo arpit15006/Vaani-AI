@@ -344,7 +344,7 @@ struct TalkView: View {
                     Text("Type to Vaani instead").font(Theme.sans(13)).foregroundStyle(Theme.secondary)
                 }
                 Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(Theme.tertiary).accessibilityHidden(true)
+                Image(systemName: "chevron.forward").foregroundStyle(Theme.tertiary).accessibilityHidden(true)
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 56)

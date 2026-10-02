@@ -39,7 +39,7 @@ struct SmartWakeCard: View {
                 .font(Theme.sans(14))
                 .foregroundStyle(Theme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
+            AdaptiveStack(spacing: 8) {
                 Button {
                     working = true
                     Task {

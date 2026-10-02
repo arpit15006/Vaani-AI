@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage("vaani.length") private var length = BriefingLength.standard.rawValue
     @State private var confirmUnpair = false
     @State private var showAbout = false
+    @State private var choosingVoice = false
 
     var body: some View {
         NavigationStack {
@@ -22,9 +23,10 @@ struct SettingsView: View {
                     } label: {
                         LabeledContent("Briefing Options", value: (BriefingLength(rawValue: length) ?? .standard).name)
                     }
+                    .accessibilityIdentifier("briefing-options-row")
                 }
 
-                VoiceSection()
+                VoiceSection(choosing: $choosingVoice)
 
                 Section("This iPhone") {
                     account
@@ -57,6 +59,7 @@ struct SettingsView: View {
                             }
                         }
                     }
+                    .accessibilityIdentifier("about-row")
                 } footer: {
                     about.padding(.top, 20)
                 }
@@ -68,6 +71,13 @@ struct SettingsView: View {
             .scrollDismissesKeyboard(.interactively)
             .background(Backdrop())
             .navigationTitle("Settings")
+            // Presented from the screen, not the row: a sheet on a lazy list row can fail to present
+            // once the list has scrolled or a pushed screen has come back.
+            .sheet(isPresented: $choosingVoice) {
+                VoicePickerView()
+                    .presentationDetents([.medium, .large])
+                    .presentationCornerRadius(32)
+            }
             .navigationDestination(isPresented: $showAbout) { AboutView() }
             #if DEBUG
             // Screenshots: "-screen about".
@@ -126,7 +136,8 @@ struct SettingsView: View {
 
 /// Her voice (the one chosen: realistic or on the iPhone) and how fast she talks, as the "Voice" section.
 struct VoiceSection: View {
-    @State private var choosing = false
+    /// Shows the voice picker (presented by Settings).
+    @Binding var choosing: Bool
     /// The chosen voice, observed so the row updates the moment it changes.
     @AppStorage("vaani.voice") private var voiceID: String?
     @AppStorage("vaani.rate") private var rate = 1.0
@@ -144,7 +155,8 @@ struct VoiceSection: View {
             Button {
                 choosing = true
             } label: {
-                HStack(spacing: 12) {
+                // Stacked at the accessibility sizes: the quality badge never squeezes the name.
+                AdaptiveStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(realistic ?? current?.name ?? "System voice")
                             .font(Theme.sans(17, .semibold))
@@ -153,9 +165,10 @@ struct VoiceSection: View {
                             .font(Theme.sans(13))
                             .foregroundStyle(Theme.secondary)
                     }
-                    Spacer()
+                    Spacer(minLength: 0)
                     if realistic != nil {
                         Text("Realistic")
+                            .fixedSize()
                             .font(Theme.sans(12, .semibold))
                             .foregroundStyle(Theme.ink)
                             .padding(.horizontal, 8)
@@ -163,6 +176,7 @@ struct VoiceSection: View {
                             .background(Capsule().fill(Theme.live))
                     } else if let current {
                         Text(current.qualityLabel)
+                            .fixedSize()
                             .font(Theme.sans(12, .semibold))
                             .foregroundStyle(current.quality == 3 ? Theme.ink : Theme.text)
                             .padding(.horizontal, 8)
@@ -173,6 +187,7 @@ struct VoiceSection: View {
                 .contentShape(Rectangle())
             }
             .accessibilityHint("Choose her voice")
+            .accessibilityIdentifier("voice-row")
 
             Picker("Speed", selection: $rate) {
                 ForEach(Self.speeds, id: \.0) { value, label in
@@ -194,12 +209,6 @@ struct VoiceSection: View {
             if !VoiceCatalog.hasPremium && realistic == nil {
                 Text("For the most natural voice, download a Premium one: Settings › Accessibility › Spoken Content › Voices › English.")
             }
-        }
-        .sheet(isPresented: $choosing) {
-            VoicePickerView()
-                .presentationDetents([.medium, .large])
-                // The system sheet background: it keeps text legible whatever is underneath (ultra-thin let a white button show through).
-                .presentationCornerRadius(32)
         }
         .onChange(of: phase) { _, now in if now == .active { voicesSeen += 1 } }
     }

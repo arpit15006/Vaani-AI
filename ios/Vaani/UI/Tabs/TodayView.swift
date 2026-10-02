@@ -109,7 +109,7 @@ struct TodayView: View {
                 .font(Theme.sans(14))
                 .foregroundStyle(Theme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
+            AdaptiveStack(spacing: 8) {
                 Button {
                     UIApplication.shared.open(app.server)
                 } label: {
@@ -172,7 +172,7 @@ struct TodayView: View {
                                 .foregroundStyle(Theme.secondary)
                         }
                         Spacer()
-                        Image(systemName: "chevron.right")
+                        Image(systemName: "chevron.forward")
                             .scaledSystemFont(15, .semibold)
                             .foregroundStyle(Theme.tertiary)
                     }
@@ -181,6 +181,7 @@ struct TodayView: View {
                 }
                 .pressable()
                 .accessibilityLabel("Call time \(shownDate.formatted(date: .omitted, time: .shortened))")
+                .accessibilityIdentifier("call-time")
                 .accessibilityHint("Change the time and days")
 
                 if !scheduleNotes.isEmpty { scheduleChips }
@@ -318,7 +319,7 @@ struct TodayView: View {
 
     private var permission: some View {
         Card {
-            HStack(spacing: 14) {
+            AdaptiveStack(spacing: 14) {
                 Image(systemName: "alarm.waves.left.and.right")
                     .scaledSystemFont(22)
                     .foregroundStyle(Theme.attention)

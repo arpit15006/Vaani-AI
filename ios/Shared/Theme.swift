@@ -202,6 +202,21 @@ struct ScrollsAtAccessibilitySizes: ViewModifier {
     }
 }
 
+/// Side by side normally; stacked at the accessibility text sizes, where a row of words and a button
+/// would squeeze the words until they break mid-word (HIG 2.17: stacked layouts at large sizes).
+struct AdaptiveStack<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var size
+    var spacing: CGFloat = 8
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        let layout = size.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: spacing))
+            : AnyLayout(HStackLayout(spacing: spacing))
+        layout { content }
+    }
+}
+
 /// One line in a list row normally; at the accessibility text sizes, as many as the text needs.
 struct RowLineLimit: ViewModifier {
     @Environment(\.dynamicTypeSize) private var size

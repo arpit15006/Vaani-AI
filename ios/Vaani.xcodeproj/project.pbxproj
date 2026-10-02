@@ -65,6 +65,7 @@
 		C728687F2698C4F1F4EC218B /* Geist.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 24A7247C6EBFD1AB56E4E99F /* Geist.ttf */; };
 		C8DA13F9D53AD4618537F848 /* Colors.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F60F093E11A1924F31D6E7BF /* Colors.xcassets */; };
 		D4CEF6E4FDE39D87DA574EE6 /* CallManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AB6418339325FB91162C1AE /* CallManager.swift */; };
+		D8D60BAF099998CFE99CF090 /* MainScreensTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8C515EAD3FC0335D4CD0A4C /* MainScreensTests.swift */; };
 		DA40541258C775F0ACE1272A /* vaani-sunrise.caf in Resources */ = {isa = PBXBuildFile; fileRef = BB5F70BDC807264FE50485C7 /* vaani-sunrise.caf */; };
 		DC1D731AE94BEB62ACF6E151 /* Sample.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3697FBAF3AFA4AA4C383FA60 /* Sample.swift */; };
 		DD7A1EDCDCB00BBA2D928140 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6570C174A52F05BACE829A4 /* Theme.swift */; };
@@ -79,6 +80,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		0F3B1FE5C802A3AE198FD6DD /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E2634C81733B463937BEF60F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A4A255C162602F921F8FADA5;
+			remoteInfo = Vaani;
+		};
 		33BC80478CC30EA4C85EE3B1 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = E2634C81733B463937BEF60F /* Project object */;
@@ -166,10 +174,12 @@
 		E44EBF266D1428EBAD46B66C /* ScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScannerView.swift; sourceTree = "<group>"; };
 		E6570C174A52F05BACE829A4 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		E707ED344A18F2E7FE50AA2D /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
+		E8C515EAD3FC0335D4CD0A4C /* MainScreensTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainScreensTests.swift; sourceTree = "<group>"; };
 		EEEF1A9A95DED86FF4DC25B1 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		F60F093E11A1924F31D6E7BF /* Colors.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Colors.xcassets; sourceTree = "<group>"; };
+		F86F373D42F81D13BB2F3F81 /* VaaniUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VaaniUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		FBCDB19B9C2E396A22DCD22F /* AboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
-		"TEMP_00A1AD81-8349-4362-9815-A5ED2197AAF6" /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		"TEMP_60421288-35D9-4124-A5A1-0783CFFF3EB3" /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -235,6 +245,7 @@
 			children = (
 				4C9F3806919532031AC0ECAF /* Shared */,
 				2FF09BB9F180121BA974EE02 /* Vaani */,
+				3532B5FA1DF1D5A736BF59EA /* VaaniUITests */,
 				4EECE826A50054E323988CC9 /* VaaniWidgets */,
 				CD7A328AF52F78C61BC7A739 /* Products */,
 			);
@@ -254,6 +265,14 @@
 				16C29D11978EEC34D92FBFF0 /* Voice */,
 			);
 			path = Vaani;
+			sourceTree = "<group>";
+		};
+		3532B5FA1DF1D5A736BF59EA /* VaaniUITests */ = {
+			isa = PBXGroup;
+			children = (
+				E8C515EAD3FC0335D4CD0A4C /* MainScreensTests.swift */,
+			);
+			path = VaaniUITests;
 			sourceTree = "<group>";
 		};
 		363CC874B613D6E212D7C61C /* App */ = {
@@ -331,6 +350,7 @@
 			isa = PBXGroup;
 			children = (
 				B7B646BE3DACA940B8612B80 /* Vaani.app */,
+				F86F373D42F81D13BB2F3F81 /* VaaniUITests.xctest */,
 				D23E1D721A380382023A25C2 /* VaaniWidgets.appex */,
 			);
 			name = Products;
@@ -357,10 +377,10 @@
 			path = Tabs;
 			sourceTree = "<group>";
 		};
-		"TEMP_8960884C-1C4E-4745-B7D5-DDA5AF275285" /* ios */ = {
+		"TEMP_E0C9E87F-C12C-46E9-81D8-EEC77F74E174" /* ios */ = {
 			isa = PBXGroup;
 			children = (
-				"TEMP_00A1AD81-8349-4362-9815-A5ED2197AAF6" /* Signing.xcconfig */,
+				"TEMP_60421288-35D9-4124-A5A1-0783CFFF3EB3" /* Signing.xcconfig */,
 			);
 			path = ios;
 			sourceTree = "<group>";
@@ -406,6 +426,24 @@
 			productReference = D23E1D721A380382023A25C2 /* VaaniWidgets.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		E51FAA9D689AA13D168E439D /* VaaniUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3FE3B1059D69FCEF49B5B7E9 /* Build configuration list for PBXNativeTarget "VaaniUITests" */;
+			buildPhases = (
+				50A2327E338F07375AB9B2D3 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				D87B190660DCD28623285888 /* PBXTargetDependency */,
+			);
+			name = VaaniUITests;
+			packageProductDependencies = (
+			);
+			productName = VaaniUITests;
+			productReference = F86F373D42F81D13BB2F3F81 /* VaaniUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -420,6 +458,10 @@
 					};
 					BD4126113907998ED06BAAB0 = {
 						ProvisioningStyle = Automatic;
+					};
+					E51FAA9D689AA13D168E439D = {
+						ProvisioningStyle = Automatic;
+						TestTargetID = A4A255C162602F921F8FADA5;
 					};
 				};
 			};
@@ -438,6 +480,7 @@
 			projectRoot = "";
 			targets = (
 				A4A255C162602F921F8FADA5 /* Vaani */,
+				E51FAA9D689AA13D168E439D /* VaaniUITests */,
 				BD4126113907998ED06BAAB0 /* VaaniWidgets */,
 			);
 		};
@@ -488,6 +531,14 @@
 				77F7FB4B4C4CDB8EDF705B83 /* Theme.swift in Sources */,
 				F6A19CE32960E00A900BBC44 /* VaaniWidgets.swift in Sources */,
 				12972259E0AAA9975398C00D /* WidgetSnapshot.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		50A2327E338F07375AB9B2D3 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D8D60BAF099998CFE99CF090 /* MainScreensTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -550,6 +601,11 @@
 			isa = PBXTargetDependency;
 			target = BD4126113907998ED06BAAB0 /* VaaniWidgets */;
 			targetProxy = 33BC80478CC30EA4C85EE3B1 /* PBXContainerItemProxy */;
+		};
+		D87B190660DCD28623285888 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A4A255C162602F921F8FADA5 /* Vaani */;
+			targetProxy = 0F3B1FE5C802A3AE198FD6DD /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -615,7 +671,7 @@
 		};
 		9B0EF7115618DB06A7AE60C7 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_00A1AD81-8349-4362-9815-A5ED2197AAF6" /* Signing.xcconfig */;
+			baseConfigurationReference = "TEMP_60421288-35D9-4124-A5A1-0783CFFF3EB3" /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -686,7 +742,7 @@
 		};
 		9D2003DDC0883D9A98495BD3 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_00A1AD81-8349-4362-9815-A5ED2197AAF6" /* Signing.xcconfig */;
+			baseConfigurationReference = "TEMP_60421288-35D9-4124-A5A1-0783CFFF3EB3" /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -767,9 +823,56 @@
 			};
 			name = Release;
 		};
+		B01DBAB01898101F64BEF64C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.arpit15006.vaani.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = Vaani;
+			};
+			name = Debug;
+		};
+		B98713DA0C8E33A787173D92 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.arpit15006.vaani.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = Vaani;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		3FE3B1059D69FCEF49B5B7E9 /* Build configuration list for PBXNativeTarget "VaaniUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B01DBAB01898101F64BEF64C /* Debug */,
+				B98713DA0C8E33A787173D92 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		6604CA6FAE9A2C3EB8A37002 /* Build configuration list for PBXNativeTarget "Vaani" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

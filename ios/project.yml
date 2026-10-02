@@ -61,6 +61,8 @@ targets:
         # aps-environment: development
     dependencies:
       - target: VaaniWidgets
+    scheme:
+      testTargets: [VaaniUITests]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.arpit15006.vaani
@@ -69,6 +71,24 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         ENABLE_PREVIEWS: YES
         GENERATE_INFOPLIST_FILE: NO
+  # Screen tests: every main screen at the default text size and at AX5 (key controls on screen and
+  # reachable), plus screenshots of each. `scripts/hig-screenshots.sh` runs the full set of configurations.
+  VaaniUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: VaaniUITests
+    dependencies:
+      - target: Vaani
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.arpit15006.vaani.uitests
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Vaani
+        # XCTest's classes aren't main-actor isolated: the app's default isolation doesn't apply here.
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+        SWIFT_VERSION: "5.0"
   VaaniWidgets:
     type: app-extension
     platform: iOS

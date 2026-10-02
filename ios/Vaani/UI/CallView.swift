@@ -11,6 +11,7 @@ struct CallView: View {
     @Environment(AppState.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var own: CallSession?
     @State private var ringing = false
     @State private var ring: AVAudioPlayer?
@@ -100,11 +101,11 @@ struct CallView: View {
             Text("Vaani")
                 .font(Theme.display(stage == .ended ? 26 : 34))
                 .foregroundStyle(Theme.text)
-            HStack(spacing: 8) {
+            AdaptiveStack(spacing: 8) {
                 Text(session?.label ?? (request.test ? "Test call · \(RingPreferences.message)" : RingPreferences.message))
-                    .lineLimit(1)
+                    .rowLineLimit()
                 if !ringing, stage != .connecting, stage != .ended, let started = session?.startedAt {
-                    Text("·")
+                    if !textSize.isAccessibilitySize { Text("·").accessibilityHidden(true) }
                     TimelineView(.periodic(from: started, by: 1)) { t in
                         Text(Duration.seconds(t.date.timeIntervalSince(started)).formatted(.time(pattern: .minuteSecond)))
                             .monospacedDigit()
