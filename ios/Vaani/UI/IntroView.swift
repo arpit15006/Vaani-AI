@@ -63,8 +63,6 @@ struct IntroView: View {
             .opacity(appeared ? 1 : 0)
         }
         .sensoryFeedback(.selection, trigger: current)
-        // Fixed pages with a hero above the words: the largest text sizes would run under the buttons.
-        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .onAppear { withAnimation(.smooth(duration: 1).delay(0.15)) { appeared = true } }
     }
 
@@ -115,13 +113,14 @@ private struct IntroPage<Hero: View>: View {
     let title: String
     let detail: String
     @ViewBuilder var hero: Hero
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         GeometryReader { geo in
             VStack(spacing: 0) {
                 // The hero gives up room when the words need it (larger text, a smaller iPhone).
                 hero
-                    .frame(minHeight: geo.size.height * 0.32, maxHeight: geo.size.height * 0.58)
+                    .frame(minHeight: geo.size.height * (textSize.isAccessibilitySize ? 0.2 : 0.32), maxHeight: geo.size.height * 0.58)
                     .frame(maxWidth: .infinity)
                     .scrollTransition(.interactive) { view, phase in
                         view.offset(x: phase.value * -90).scaleEffect(1 - abs(phase.value) * 0.08)
@@ -133,7 +132,7 @@ private struct IntroPage<Hero: View>: View {
                         .tracking(-1.2)
                         .foregroundStyle(Theme.text)
                         .minimumScaleFactor(0.7)
-                        .lineLimit(2)
+                        .lineLimit(textSize.isAccessibilitySize ? nil : 2)
                     Text(detail)
                         .font(Theme.sans(17))
                         .foregroundStyle(Theme.secondary)
@@ -149,6 +148,8 @@ private struct IntroPage<Hero: View>: View {
                 // Clear of the page dots and the Next button over the bottom.
                 Spacer(minLength: 150)
             }
+            // At the accessibility text sizes the page scrolls rather than capping the text.
+            .scrollsAtAccessibilitySizes()
         }
     }
 }

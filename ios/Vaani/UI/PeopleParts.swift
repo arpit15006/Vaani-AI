@@ -15,7 +15,8 @@ struct WhatsAppButton: View {
             Link(destination: link) {
                 Label(label, systemImage: "paperplane.fill")
                     .font(Theme.sans(14, .semibold))
-                    .foregroundStyle(.white)
+                    // Dark on WhatsApp green: about 10:1 (white was under 2:1).
+                    .foregroundStyle(Theme.ink)
                     .padding(.horizontal, 16)
                     .frame(minHeight: 44)
                     .background(Capsule().fill(Color(red: 0.145, green: 0.827, blue: 0.4)))

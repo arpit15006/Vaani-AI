@@ -18,6 +18,7 @@ Contrast figures below are computed from `Shared/Theme.swift`. ink = (5,5,5), ra
 - **What's wrong:** People who use accessibility text sizes (AX1–AX5) get smaller text than they asked for on the call screen and the Talk tab, which are the app's two main experiences. The Intro stops scaling at xxLarge.
 - **Rule:** 2.1 Accessibility › Vision: "Support larger text sizes. Let people enlarge text by at least 200%". 2.17 Typography › Supporting Dynamic Type: "Make your layout adapt to all font sizes. Test with Larger Accessibility Text Sizes."
 - **Fix:** Remove the caps. At accessibility sizes, let the middle region scroll and stack the controls (`@Environment(\.dynamicTypeSize).isAccessibilitySize`), as the bible suggests: "Consider adjusting layout at large sizes — stacked layouts…".
+- [x] **Fixed (batch 1):** caps removed in Call, Talk, Intro and Onboarding; at accessibility sizes those fixed screens scroll (`scrollsAtAccessibilitySizes`), the intro hero shrinks and titles wrap; `Theme.sans` now scales along the matching text style's curve (`relativeTo:`).
 
 ### C-02 · White label on WhatsApp green fails contrast (1.98:1)
 - **Severity:** Critical · **Screens:** People, Conversation detail, Call recap
@@ -25,6 +26,7 @@ Contrast figures below are computed from `Shared/Theme.swift`. ink = (5,5,5), ra
 - **What's wrong:** "Send on WhatsApp" and "Send the confirmation" are 14 pt semibold white text on (37,211,102). That's **1.98:1** against a required 4.5:1, which is hard to read for low-vision users, in bright light, and with Increase Contrast on.
 - **Rule:** 2.1 Accessibility: "Meet color contrast minimums… Up to 17 pt — All — 4.5:1".
 - **Fix:** Keep the green (it's WhatsApp's recognisable colour) but use the near-black ink label, which gives about 10:1. Or use a darker green asset with an Increase Contrast variant.
+- [x] **Fixed (batch 1):** the 14 pt semibold label is regular-weight text under 18 pt, so 4.5:1 applies. Dark ink on the unchanged WhatsApp green (37,211,102) gives **10.28:1**. That passes 4.5:1, and 7:1 for Increase Contrast, so the brand green stays exactly as it is. The chat card's paper-plane glyph also uses ink.
 
 ---
 

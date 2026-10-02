@@ -44,10 +44,10 @@ struct CallView: View {
                 .padding(.bottom, 8)
                 .animation(.spring(response: 0.6, dampingFraction: 0.85), value: showingAttention)
                 .animation(.spring(response: 0.5, dampingFraction: 0.85), value: stage)
+                // One screen like the Phone app's; at the accessibility text sizes it scrolls instead of capping text.
+                .scrollsAtAccessibilitySizes()
             }
         }
-        // Like the Phone app's call screen: the controls keep their place at every text size.
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .sensoryFeedback(.success, trigger: answeredTick)
         .sensoryFeedback(.impact(weight: .medium), trigger: endTick)
         .sensoryFeedback(.selection, trigger: player?.currentSection)

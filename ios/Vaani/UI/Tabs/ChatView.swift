@@ -796,7 +796,7 @@ private struct WhatsAppCard: View {
                 HStack(spacing: 12) {
                     Image(systemName: "paperplane.fill")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.ink)
                         .frame(width: 36, height: 36)
                         .background(Circle().fill(Self.green))
                         .accessibilityHidden(true)

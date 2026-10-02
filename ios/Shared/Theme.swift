@@ -17,17 +17,36 @@ nonisolated enum Theme {
     static let hangUp = Color(red: 1.0, green: 0.27, blue: 0.23)
     static let attention = Color(red: 1.0, green: 0.72, blue: 0.24)
 
+    /// Geist at the given default size. It scales with Dynamic Type along the curve of the text style
+    /// that size matches (a 34 pt title grows like Large Title, 13 pt like Footnote), not all like Body.
     static func sans(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        .custom("Geist", size: size).weight(weight)
+        .custom("Geist", size: size, relativeTo: textStyle(for: size)).weight(weight)
     }
 
     /// The wordmark face (Orbitron), as on the site.
     static func display(_ size: CGFloat, _ weight: Font.Weight = .heavy) -> Font {
-        .custom("Orbitron", size: size).weight(weight)
+        .custom("Orbitron", size: size, relativeTo: textStyle(for: size)).weight(weight)
     }
 
+    /// Monospaced, scaling with Dynamic Type like the text style of its size.
     static func mono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        .system(size: size, weight: weight, design: .monospaced)
+        .system(textStyle(for: size), design: .monospaced).weight(weight)
+    }
+
+    /// The system text style whose default (Large) size is closest below `size`.
+    static func textStyle(for size: CGFloat) -> Font.TextStyle {
+        switch size {
+        case 34...: .largeTitle
+        case 28...: .title
+        case 22...: .title2
+        case 20...: .title3
+        case 17...: .body
+        case 16...: .callout
+        case 15...: .subheadline
+        case 13...: .footnote
+        case 12...: .caption
+        default: .caption2
+        }
     }
 }
 
@@ -111,7 +130,24 @@ struct Eyebrow: View {
     }
 }
 
+/// A screen laid out to fit without scrolling scrolls at the accessibility text sizes instead, so the
+/// largest text is never capped or cut off.
+struct ScrollsAtAccessibilitySizes: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var size
+
+    func body(content: Content) -> some View {
+        if size.isAccessibilitySize {
+            ScrollView { content }
+        } else {
+            content
+        }
+    }
+}
+
 extension View {
+    /// See `ScrollsAtAccessibilitySizes`.
+    func scrollsAtAccessibilitySizes() -> some View { modifier(ScrollsAtAccessibilitySizes()) }
+
     /// A springy press: scales a touch down while held.
     func pressable() -> some View { buttonStyle(PressStyle()) }
 }

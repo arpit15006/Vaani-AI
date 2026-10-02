@@ -58,10 +58,10 @@ struct TalkView: View {
                 .padding(.horizontal, 20)
                 .animation(.spring(response: 0.5, dampingFraction: 0.85), value: stage)
                 .animation(.spring(response: 0.45, dampingFraction: 0.85), value: session?.pendingConfirm)
+                // One screen around the orb; at the accessibility text sizes it scrolls, so no text is capped.
+                .scrollsAtAccessibilitySizes()
             }
             .background(Backdrop(glow: isLive ? 1.4 : 1))
-            // One screen around the orb (no scrolling): the largest text sizes would run under the buttons.
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             // Immersive: no title, the orb is the page. The tab bar stays.
             .navigationTitle("Talk")
             .toolbar(.hidden, for: .navigationBar)
