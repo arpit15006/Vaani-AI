@@ -221,7 +221,9 @@ describe("the agent definition", () => {
     expect(def.platform_settings.privacy.record_voice).toBe(false)
     // Only signed URLs start a browser conversation, and a browser can't lift the length limit.
     expect(def.platform_settings.auth).toEqual({ enable_auth: true })
-    expect(def.platform_settings.overrides.conversation_config_override).toEqual({ tts: { voice_id: true }, agent: { first_message: true } })
+    // Only the voice and the opening line can come from a client; the length is explicitly locked
+    // (an update at ElevenLabs keeps any field it doesn't mention).
+    expect(def.platform_settings.overrides.conversation_config_override).toEqual({ tts: { voice_id: true }, agent: { first_message: true }, conversation: { max_duration_seconds: false, text_only: false } })
     const eleven = agentDefinition({ toolIds: ["t1"], voiceId: "v", llm: { kind: "eleven", model: "gemini-2.0-flash" } })
     expect(eleven.conversation_config.agent.prompt.llm).toBe("gemini-2.0-flash")
     expect(eleven.conversation_config.agent.prompt).not.toHaveProperty("custom_llm")
