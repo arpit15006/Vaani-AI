@@ -35,6 +35,10 @@ struct VoicePickerView: View {
                     Text("More natural Premium voices are free: Settings › Accessibility › Spoken Content › Voices › English. Download one, then pick it here.")
                         .font(Theme.sans(13))
                         .foregroundStyle(Theme.secondary)
+                    // iOS has no public link to Spoken Content: this opens Settings, the closest it allows.
+                    Button("Open Settings") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
                 }
             }
             .scrollContentBackground(.hidden)

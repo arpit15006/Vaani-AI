@@ -181,6 +181,13 @@ struct VoiceSection: View {
             }
             .pickerStyle(.segmented)
             .sensoryFeedback(.selection, trigger: rate)
+
+            if !VoiceCatalog.hasPremium && realistic == nil {
+                // iOS has no public link to Spoken Content: this opens Settings, the closest it allows.
+                Button("Get a Premium Voice in Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                }
+            }
         } header: {
             Text("Voice")
         } footer: {

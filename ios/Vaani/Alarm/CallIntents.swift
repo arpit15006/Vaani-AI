@@ -79,7 +79,7 @@ struct VaaniShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: PlayBriefingIntent(),
             phrases: ["Brief me with \(.applicationName)", "Play my \(.applicationName) briefing", "Call me \(.applicationName)"],
-            shortTitle: "Morning briefing",
+            shortTitle: "Play Briefing",
             systemImageName: "phone.fill"
         )
     }

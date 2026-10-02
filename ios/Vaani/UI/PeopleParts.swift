@@ -349,6 +349,7 @@ private struct Bubble: View {
         VStack(alignment: vaani ? .leading : .trailing, spacing: 3) {
             Text(who).font(Theme.sans(11, .semibold)).foregroundStyle(Theme.tertiary)
             Text(line.text)
+                .textSelection(.enabled)
                 .font(Theme.sans(15))
                 .foregroundStyle(vaani ? Theme.text : Theme.ink)
                 .padding(.horizontal, 14)

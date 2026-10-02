@@ -77,16 +77,11 @@ struct IntroView: View {
 
     private var controls: some View {
         VStack(spacing: 22) {
-            HStack(spacing: 7) {
-                ForEach(0..<count, id: \.self) { i in
-                    Capsule()
-                        .fill(i == current ? Theme.text : Theme.text.opacity(0.22))
-                        .frame(width: i == current ? 26 : 7, height: 7)
-                }
+            // The system page control: tap or scrub to move, and VoiceOver reads "page 1 of 3".
+            PageDots(count: count, current: current) { i in
+                withAnimation(.smooth(duration: 0.5)) { page = i }
             }
-            .animation(.spring(response: 0.4, dampingFraction: 0.75), value: current)
-            .accessibilityElement()
-            .accessibilityLabel("Page \(current + 1) of \(count)")
+            .frame(height: 26)
 
             Button {
                 if current == count - 1 {
@@ -355,5 +350,36 @@ private struct MattersPage: View {
             .font(Theme.sans(19, .medium))
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
+    }
+}
+
+/// UIPageControl, bound to the intro's page.
+private struct PageDots: UIViewRepresentable {
+    let count: Int
+    let current: Int
+    var select: (Int) -> Void
+
+    func makeUIView(context: Context) -> UIPageControl {
+        let control = UIPageControl()
+        control.numberOfPages = count
+        // A background only while it's being used: the intro's main navigation is swiping and Next.
+        control.backgroundStyle = .automatic
+        control.addAction(UIAction { [weak control] _ in
+            guard let control else { return }
+            context.coordinator.select(control.currentPage)
+        }, for: .valueChanged)
+        return control
+    }
+
+    func updateUIView(_ control: UIPageControl, context: Context) {
+        context.coordinator.select = select
+        if control.currentPage != current { control.currentPage = current }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(select: select) }
+
+    final class Coordinator {
+        var select: (Int) -> Void
+        init(select: @escaping (Int) -> Void) { self.select = select }
     }
 }

@@ -82,7 +82,7 @@ struct BriefingsView: View {
             }
             #endif
             }
-            .navigationTitle("Your briefings")
+            .navigationTitle("Briefings")
             .toolbar { if !store.calls.isEmpty { EditButton() } }
             .navigationDestination(for: String.self) { id in
                 if let call = store.calls.first(where: { $0.id == id }) {
@@ -180,7 +180,7 @@ struct CallDetailView: View {
                     ForEach(Array(call.transcript.enumerated()), id: \.offset) { _, part in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(part.title).font(Theme.sans(13, .semibold)).foregroundStyle(Theme.live)
-                            Text(part.text).font(Theme.sans(16)).foregroundStyle(Theme.text).lineSpacing(3)
+                            Text(part.text).font(Theme.sans(16)).foregroundStyle(Theme.text).lineSpacing(3).textSelection(.enabled)
                         }
                     }
                 }
@@ -222,6 +222,7 @@ struct CallDetailView: View {
             .padding(20)
         }
         .scrollIndicators(.hidden)
+        .navigationTitle(call.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)))
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -236,7 +237,7 @@ private struct DayBadge: View {
         VStack(spacing: 0) {
             Text(date.formatted(.dateTime.weekday(.abbreviated)).uppercased())
                 .font(Theme.sans(11, .semibold))
-                .foregroundStyle(Theme.hangUp)
+                .foregroundStyle(Theme.secondary)
             Text(date.formatted(.dateTime.day()))
                 .font(Theme.sans(20, .semibold))
                 .foregroundStyle(Theme.text)

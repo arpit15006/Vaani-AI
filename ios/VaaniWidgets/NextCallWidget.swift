@@ -11,7 +11,7 @@ struct NextCallWidget: Widget {
                 .widgetURL(URL(string: "vaani://home"))
         }
         .configurationDisplayName("Morning call")
-        .description("When Vaani calls next, and what needs your attention today.")
+        .description("See when Vaani calls next and what needs your attention today.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryInline, .accessoryCircular])
     }
 }
@@ -170,7 +170,7 @@ struct NextCallView: View {
         if let next {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(next.formatted(.dateTime.hour(.defaultDigits(amPM: .omitted)).minute()))
-                    .font(.custom("Geist", size: size).weight(.light))
+                    .font(.custom("Geist", size: size, relativeTo: .largeTitle).weight(.regular))
                     .tracking(-1.5)
                     .monospacedDigit()
                     .foregroundStyle(Theme.text)
@@ -182,7 +182,7 @@ struct NextCallView: View {
             .lineLimit(1)
         } else {
             Text(s.paired ? "Off" : "Not paired")
-                .font(.custom("Geist", size: size * 0.8).weight(.light))
+                .font(.custom("Geist", size: size * 0.8, relativeTo: .title).weight(.regular))
                 .foregroundStyle(Theme.tertiary)
         }
     }

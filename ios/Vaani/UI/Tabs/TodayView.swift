@@ -50,6 +50,9 @@ struct TodayView: View {
             .refreshable { await app.refresh() }
         }
         .sensoryFeedback(.selection, trigger: tick)
+        // The test call's note ("Calling in 8 seconds") stays until the call comes or you leave, not on a timer.
+        .onChange(of: app.call) { _, call in if call != nil { testMessage = nil } }
+        .onDisappear { testMessage = nil }
         .sheet(isPresented: $editingTime) {
             TimeSheet(initial: settings) { new in
                 Task { await app.update(new) }
@@ -157,7 +160,7 @@ struct TodayView: View {
                 } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(displayTime)
-                            .font(.custom("Geist", size: 84, relativeTo: .largeTitle).weight(.thin))
+                            .font(.custom("Geist", size: 84, relativeTo: .largeTitle).weight(.regular))
                             .tracking(-4)
                             .monospacedDigit()
                             .minimumScaleFactor(0.5)
@@ -355,10 +358,6 @@ struct TodayView: View {
                         testMessage = error.localizedDescription
                     }
                     testing = false
-                    // "Calling in 8 seconds" is only true for a moment.
-                    let shown = testMessage
-                    try? await Task.sleep(for: .seconds(20))
-                    if testMessage == shown { testMessage = nil }
                 }
             } label: {
                 HStack(spacing: 10) {

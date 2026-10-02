@@ -111,7 +111,8 @@ private struct LockScreenCall: View {
                 Controls(paused: context.state.paused)
             }
         }
-        .padding(16)
+        // The Lock Screen's standard margin, aligned with notifications.
+        .padding(14)
     }
 }
 

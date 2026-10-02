@@ -16,6 +16,7 @@ struct SmartWakeCard: View {
                     .scaledSystemFont(15, .semibold)
                     .foregroundStyle(Theme.attention)
                     .symbolEffect(.pulse, isActive: glow && !reduceMotion)
+                    .accessibilityHidden(true)
                 Text("SMART WAKE")
                     .font(Theme.sans(11, .semibold))
                     .tracking(1.4)

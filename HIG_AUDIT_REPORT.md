@@ -211,19 +211,19 @@ Contrast figures below are computed from `Shared/Theme.swift`. ink = (5,5,5), ra
 
 | ID | Finding | Where | Rule | Fix |
 |---|---|---|---|---|
-| L-01 | Decorative symbols read by VoiceOver | `BriefingSettings.swift:157`, `RingSettings.swift:170`, `CallView.swift:880`, `SmartWakeCard.swift:14` | 2.1 "Describe your interface and content for VoiceOver" | `.accessibilityHidden(true)` on decorative icons |
-| L-02 | Thin and Light weights | `TodayView.swift:150` (Thin, 84 pt), `NextCallWidget.swift:162,174` (Light) | 2.17 "Avoid light font weights… avoid Ultralight, Thin, Light, especially at small sizes" | Regular or Medium |
-| L-03 | Test-call message disappears after 20 s | `TodayView.swift:338` | 2.1 "Minimize time-boxed interface elements. Prefer dismissing views with an explicit action rather than auto-dismiss timers." | Keep it until the next action |
-| L-04 | Custom page dots in Intro | `IntroView.swift:73-82` | 4.34 page controls; "Prefer system components" | `TabView(.page)` with the system page indicator |
-| L-05 | Red reused for weekday labels | `BriefingsView.swift:239` | 2.4 "Avoid using the same color to mean different things." | Secondary label colour |
-| L-06 | Describes a Settings path instead of linking to it | `SettingsView.swift:278`, `VoicePickerView.swift:35` | 2.18 "provide a direct link or button rather than describing its location" | An "Open Settings" button next to the text |
-| L-07 | Title "Your briefings" doesn't match the tab "Briefings" | `BriefingsView.swift:88` | 2.18 "Use possessive pronouns sparingly. 'Favorites' beats 'Your Favorites.'" | Title "Briefings" |
-| L-08 | Detail screens without a navigation title | `BriefingsView.swift:227` (`CallDetailView`) | 4.26 "Provide a useful title for each window" | Short date title |
-| L-09 | Transcripts not selectable | `BriefingsView.swift:182-187`, `PeopleParts.swift` (`Bubble`) | 4.19 "Let people select and copy noneditable text when useful" | `.textSelection(.enabled)` |
-| L-10 | Widget description doesn't start with a verb | `NextCallWidget.swift:14` | 5.10 "Write a succinct description starting with an action verb" | "See when Vaani calls next and what needs your attention." |
-| L-11 | App Shortcut title isn't a verb phrase | `CallIntents.swift:81` ("Morning briefing") | 6.1 "title-style capitalization, begin with a verb… maximum three words" | "Play Briefing" |
-| L-12 | App icon is flat PNGs; no clear variants | `AppIcon.appiconset` | 2.2 "layers give the most control"; appearances include clear light and dark | Icon Composer layered icon (needs artwork, see Suggestions) |
-| L-13 | Live Activity Lock Screen margin is 16 pt | `CallLiveActivity.swift:113` | 5.4 "Use standard margins (14 points) to align with notifications" | 14 pt |
+| L-01 ✅ (batch 6: icons hidden in attention cards and Smart Wake; section, sound and checkmark icons done in batches 2 and 4) | Decorative symbols read by VoiceOver | `BriefingSettings.swift:157`, `RingSettings.swift:170`, `CallView.swift:880`, `SmartWakeCard.swift:14` | 2.1 "Describe your interface and content for VoiceOver" | `.accessibilityHidden(true)` on decorative icons |
+| L-02 ✅ (batch 6: Regular) | Thin and Light weights | `TodayView.swift:150` (Thin, 84 pt), `NextCallWidget.swift:162,174` (Light) | 2.17 "Avoid light font weights… avoid Ultralight, Thin, Light, especially at small sizes" | Regular or Medium |
+| L-03 ✅ (batch 6: stays until the call comes or you leave Today) | Test-call message disappears after 20 s | `TodayView.swift:338` | 2.1 "Minimize time-boxed interface elements. Prefer dismissing views with an explicit action rather than auto-dismiss timers." | Keep it until the next action |
+| L-04 ✅ (batch 6: `UIPageControl`, tap or scrub; VoiceOver reads the page) | Custom page dots in Intro | `IntroView.swift:73-82` | 4.34 page controls; "Prefer system components" | `TabView(.page)` with the system page indicator |
+| L-05 ✅ (batch 6: secondary label colour) | Red reused for weekday labels | `BriefingsView.swift:239` | 2.4 "Avoid using the same color to mean different things." | Secondary label colour |
+| L-06 ✅ (batch 6: "Open Settings" and "Get a Premium Voice in Settings" buttons. iOS has no public link to Spoken Content, so they open Settings and the path stays in the text) | Describes a Settings path instead of linking to it | `SettingsView.swift:278`, `VoicePickerView.swift:35` | 2.18 "provide a direct link or button rather than describing its location" | An "Open Settings" button next to the text |
+| L-07 ✅ (batch 6: "Briefings") | Title "Your briefings" doesn't match the tab "Briefings" | `BriefingsView.swift:88` | 2.18 "Use possessive pronouns sparingly. 'Favorites' beats 'Your Favorites.'" | Title "Briefings" |
+| L-08 ✅ (batch 6: title "Fri 2 Oct") | Detail screens without a navigation title | `BriefingsView.swift:227` (`CallDetailView`) | 4.26 "Provide a useful title for each window" | Short date title |
+| L-09 ✅ (batch 6: selectable briefing transcript and conversation bubbles) | Transcripts not selectable | `BriefingsView.swift:182-187`, `PeopleParts.swift` (`Bubble`) | 4.19 "Let people select and copy noneditable text when useful" | `.textSelection(.enabled)` |
+| L-10 ✅ (batch 6) | Widget description doesn't start with a verb | `NextCallWidget.swift:14` | 5.10 "Write a succinct description starting with an action verb" | "See when Vaani calls next and what needs your attention." |
+| L-11 ✅ (batch 6: "Play Briefing") | App Shortcut title isn't a verb phrase | `CallIntents.swift:81` ("Morning briefing") | 6.1 "title-style capitalization, begin with a verb… maximum three words" | "Play Briefing" |
+| L-12 ⏳ Open: needs layered artwork from you | App icon is flat PNGs; no clear variants | `AppIcon.appiconset` | 2.2 "layers give the most control"; appearances include clear light and dark | Icon Composer layered icon (needs artwork, see Suggestions) |
+| L-13 ✅ (batch 6: 14 pt) | Live Activity Lock Screen margin is 16 pt | `CallLiveActivity.swift:113` | 5.4 "Use standard margins (14 points) to align with notifications" | 14 pt |
 | L-14 ✅ (batch 4: Settings › Briefing Options is pushed in place) | "Briefing options" in Settings jumps to another tab | `SettingsView.swift:74-77` | 1.1 Flexibility "Preserve a person's context"; 4.30 tab bars for navigation | Push the options in place, or label it "Opens Briefings" |
 
 ---

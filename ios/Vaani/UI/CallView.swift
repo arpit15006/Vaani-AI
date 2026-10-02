@@ -885,6 +885,7 @@ struct AttentionStack: View {
                     Image(systemName: item.symbol)
                         .scaledSystemFont(14, .semibold)
                         .foregroundStyle(Theme.attention)
+                        .accessibilityHidden(true)
                         .frame(minWidth: 30, minHeight: 30)
                         .background(Circle().fill(Theme.attention.opacity(0.14)))
                     VStack(alignment: .leading, spacing: 2) {
