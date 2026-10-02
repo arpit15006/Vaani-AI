@@ -22,7 +22,8 @@ export async function requireCaller(req: Request): Promise<{ db: Db; session: Se
   } catch {
     return jsonError(503, "Vaani's database is unavailable. Please try again shortly.")
   }
-  const session = await redeemDeviceToken(db, bearer)
+  const session = await redeemDeviceToken(db, bearer).catch(() => undefined)
+  if (session === undefined) return jsonError(503, "Vaani's database is unavailable. Please try again shortly.")
   if (!session) return jsonError(401, "This phone isn't paired any more. Pair it again from Vaani on the web.")
   return { db, session, via: "device", deviceId: createHash("sha256").update(bearer).digest("base64url") }
 }

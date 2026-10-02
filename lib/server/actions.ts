@@ -78,15 +78,18 @@ export async function cancelEmail(db: Db, sessionId: string, actionId: string): 
 
 async function send(db: Db, session: SessionDoc, action: ActionDoc): Promise<ActionStatus> {
   const ws = buildWorkspace(session)
+  let sent
   try {
-    const sent = await ws.sendEmail(action.email!)
-    if (ws instanceof DemoWorkspace) await appendSentEmail(db, session._id, sent)
-    await transition(db, session._id, action._id, "sending", "sent")
-    return "sent"
+    sent = await ws.sendEmail(action.email!)
   } catch (err) {
     await transition(db, session._id, action._id, "sending", "failed", { error: err instanceof Error ? err.message : String(err) })
     return "failed"
   }
+  // It went out. Whatever fails from here is bookkeeping, and must never make it look unsent (the
+  // model would offer to send it again).
+  if (ws instanceof DemoWorkspace) await appendSentEmail(db, session._id, sent).catch((err) => console.error("[vaani] sent folder not updated:", err instanceof Error ? err.message : err))
+  await transition(db, session._id, action._id, "sending", "sent")
+  return "sent"
 }
 
 /**

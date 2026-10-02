@@ -249,6 +249,8 @@ private struct DayBadge: View {
 extension SavedCall {
     var headline: String {
         if briefing.id == "test" { return "Test call" }
+        // A call-back about someone she reached: "About Priya".
+        if briefing.callback != nil { return briefing.sections.first?.title ?? "Call-back" }
         if let top = briefing.attention.first { return top.title }
         return "Nothing urgent"
     }

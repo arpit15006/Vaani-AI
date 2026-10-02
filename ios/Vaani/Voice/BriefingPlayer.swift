@@ -305,6 +305,10 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
         updateNowPlaying()
     }
 
+    func stopPreview() {
+        previewSynth.stopSpeaking(at: .immediate)
+    }
+
     /// "Good morning. This is how I'll sound at six."
     func preview(_ option: VoiceOption) {
         previewSynth.stopSpeaking(at: .immediate)
@@ -377,28 +381,22 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
         guard remoteTargets.isEmpty else { return }
         let center = MPRemoteCommandCenter.shared()
         remoteTargets = [
-            (center.togglePlayPauseCommand, center.togglePlayPauseCommand.addTarget { [weak self] _ in
-                self?.togglePause()
-                return .success
-            }),
-            (center.playCommand, center.playCommand.addTarget { [weak self] _ in
-                if self?.state == .paused { self?.togglePause() }
-                return .success
-            }),
-            (center.pauseCommand, center.pauseCommand.addTarget { [weak self] _ in
-                if self?.state == .speaking { self?.togglePause() }
-                return .success
-            }),
-            (center.nextTrackCommand, center.nextTrackCommand.addTarget { [weak self] _ in
-                self?.nextSection()
-                return .success
-            }),
-            (center.previousTrackCommand, center.previousTrackCommand.addTarget { [weak self] _ in
-                guard let self else { return .commandFailed }
-                self.jump(toSection: self.currentSection)
-                return .success
-            }),
+            (center.togglePlayPauseCommand, center.togglePlayPauseCommand.addTarget(handler: Self.remote(self) { $0.togglePause() })),
+            (center.playCommand, center.playCommand.addTarget(handler: Self.remote(self) { if $0.state == .paused { $0.togglePause() } })),
+            (center.pauseCommand, center.pauseCommand.addTarget(handler: Self.remote(self) { if $0.state == .speaking { $0.togglePause() } })),
+            (center.nextTrackCommand, center.nextTrackCommand.addTarget(handler: Self.remote(self) { $0.nextSection() })),
+            (center.previousTrackCommand, center.previousTrackCommand.addTarget(handler: Self.remote(self) { $0.jump(toSection: $0.currentSection) })),
         ]
+    }
+
+    /// A lock-screen button's handler, built outside the main actor: iOS may call it from another
+    /// thread, and a main-actor closure would stop the app there. The action itself runs on the main actor.
+    private nonisolated static func remote(_ player: BriefingPlayer, _ action: @escaping @MainActor @Sendable (BriefingPlayer) -> Void) -> @Sendable (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus {
+        { [weak player] _ in
+            guard let player else { return .commandFailed }
+            Task { @MainActor in action(player) }
+            return .success
+        }
     }
 
     private func removeRemoteCommands() {
@@ -440,6 +438,14 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
         updateNowPlaying()
     }
 
+    /// The lock screen's picture. Its image handler is called on a background thread, so it's
+    /// built outside the main actor (a main-actor closure there stops the app).
+    private static let icon = UIImage(named: "AppIcon") ?? UIImage(named: "CallKitIcon")
+
+    private nonisolated static func artwork(_ image: UIImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
+    }
+
     private func updateNowPlaying() {
         guard !inCall, let section = sections[safe: currentSection] else { return }
         var info: [String: Any] = [
@@ -449,9 +455,7 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
             MPNowPlayingInfoPropertyPlaybackRate: state == .speaking ? 1.0 : 0.0,
             MPNowPlayingInfoPropertyPlaybackProgress: progress,
         ]
-        if let icon = UIImage(named: "AppIcon") {
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: icon.size) { _ in icon }
-        }
+        if let icon = Self.icon { info[MPMediaItemPropertyArtwork] = Self.artwork(icon) }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 }

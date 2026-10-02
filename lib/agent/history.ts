@@ -15,12 +15,14 @@ export const MAX_CHAT_MESSAGES = 100
  */
 export function mergeIncoming(stored: VaaniUIMessage[], incoming: VaaniUIMessage): VaaniUIMessage[] {
   if (incoming.role === "user") {
+    // "Ask again": the last question, still unanswered (the turn was stopped or lost), sent again as it was.
+    if (stored.at(-1)?.role === "user" && stored.at(-1)?.id === incoming.id) return stored
     if (stored.some((m) => m.id === incoming.id)) throw new HistoryError("Duplicate message id")
     if (stored.length + 1 > MAX_CHAT_MESSAGES) throw new HistoryError("This chat is full. Start a new one.")
     const parts = incoming.parts.filter((p) => p.type === "text")
     if (parts.length === 0) throw new HistoryError("Message has no text")
     // Only one flag is taken from the client's metadata: that the message was spoken.
-    return [...stored, { id: incoming.id, role: "user", parts, ...(incoming.metadata?.voice === true && { metadata: { voice: true } }) }]
+    return [...settleUnanswered(stored), { id: incoming.id, role: "user", parts, ...(incoming.metadata?.voice === true && { metadata: { voice: true } }) }]
   }
 
   const last = stored.at(-1)
@@ -48,6 +50,23 @@ export function mergeIncoming(stored: VaaniUIMessage[], incoming: VaaniUIMessage
   }) as VaaniUIMessage["parts"]
 
   if (applied === 0) throw new HistoryError("No pending approval matches this response")
+  return [...stored.slice(0, -1), { ...last, parts }]
+}
+
+export const MOVED_ON = "The user moved on without answering, so nothing was changed."
+
+/**
+ * A new message while an approval card is still waiting: the card is closed as declined. Left
+ * waiting, the model sees an open request and answers it again instead of the new message.
+ */
+export function settleUnanswered(stored: VaaniUIMessage[]): VaaniUIMessage[] {
+  const last = stored.at(-1)
+  if (last?.role !== "assistant" || !last.parts.some((p) => isToolUIPart(p) && p.state === "approval-requested")) return stored
+  const parts = last.parts.map((part) =>
+    isToolUIPart(part) && part.state === "approval-requested" && part.approval
+      ? { ...part, state: "output-denied" as const, approval: { ...part.approval, approved: false as const, reason: MOVED_ON } }
+      : part,
+  ) as VaaniUIMessage["parts"]
   return [...stored.slice(0, -1), { ...last, parts }]
 }
 

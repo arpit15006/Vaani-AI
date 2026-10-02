@@ -2,6 +2,7 @@
 // changes: secrets, the two tools, the agent, and the Twilio number. Ids are
 // kept in the database, so nothing has to be pasted into env afterwards.
 
+import { timingSafeEqual } from "node:crypto"
 import type { Db } from "mongodb"
 import { collections } from "@/lib/db/mongo"
 import type { VoiceSetupDoc } from "@/lib/db/schema"
@@ -28,7 +29,7 @@ export async function runVoiceSetup(db: Db, input: SetupInput): Promise<{ setup:
   const baseUrl = input.baseUrl.replace(/\/$/, "")
   if (!/^https:\/\/[^/]+$/.test(baseUrl)) throw new Error("baseUrl must be an https origin")
   const toolSecret = process.env.VOICE_TOOL_SECRET
-  if (!toolSecret) throw new Error("VOICE_TOOL_SECRET is not set")
+  if (!toolSecret || toolSecret.length < 32) throw new Error("VOICE_TOOL_SECRET must be set, at least 32 characters")
   const groqKey = process.env.GROQ_API_KEY
   const existing = await col.findOne({ _id: "eleven" })
   const secretIds = { ...(existing?.secretIds ?? {}) }
@@ -169,4 +170,32 @@ export async function runVoiceSetup(db: Db, input: SetupInput): Promise<{ setup:
   await col.replaceOne({ _id: "eleven" }, setup, { upsert: true })
   forgetSetupCache()
   return { setup, steps }
+}
+
+/**
+ * The origin the phone agent's tools and webhooks point at: the app's own public URL, never one
+ * taken from the request body (that would send the agent's calls, and their secret key, elsewhere).
+ * The request's origin is used only when it is the production host. Null: refuse to set up.
+ */
+export function setupBaseUrl(requestOrigin: string, env: Record<string, string | undefined> = process.env): string | null {
+  const origin = (u: string | undefined) => {
+    try {
+      return u ? new URL(u).origin : null
+    } catch {
+      return null
+    }
+  }
+  const configured = origin(env.NEXT_PUBLIC_APP_URL)
+  if (configured) return configured.startsWith("https://") ? configured : null
+  const production = env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : null
+  return production && origin(requestOrigin) === origin(production) ? origin(production) : null
+}
+
+/** The operator's key for the setup route: its own secret (never the cron one), long enough to be one. */
+export function setupAuthorized(header: string | null, env: Record<string, string | undefined> = process.env): boolean {
+  const secret = env.SETUP_SECRET
+  if (!secret || secret.length < 32 || !header) return false
+  const a = Buffer.from(header)
+  const b = Buffer.from(`Bearer ${secret}`)
+  return a.length === b.length && timingSafeEqual(a, b)
 }

@@ -97,3 +97,53 @@ describe("withFallback", () => {
     expect(seen[0].providerOptions?.groq?.reasoningEffort).toBe("none")
   })
 })
+
+describe("withFallback when a provider is down or hangs", () => {
+  it("moves on when the provider can't be reached at all (no status code)", async () => {
+    const down = new MockLanguageModelV4({
+      modelId: "groq",
+      doStream: async () => {
+        throw new APICallError({ message: "Cannot connect to API: getaddrinfo ENOTFOUND api.groq.com", url: "https://api.groq.com", requestBodyValues: {}, isRetryable: true })
+      },
+    })
+    const model = withFallback([down, answering("cerebras", "Hello")])
+    const result = streamText({ model, prompt: "hi", maxRetries: 0 })
+    expect(await result.text).toBe("Hello")
+    expect(model.servedBy()).toBe("cerebras")
+    expect(model.hops()).toEqual([{ from: "groq", to: "cerebras", status: undefined }])
+  })
+
+  it("abandons a model that never starts answering, and the next one answers", async () => {
+    let aborted = false
+    const hung = new MockLanguageModelV4({
+      modelId: "groq",
+      doStream: (options) =>
+        new Promise((_, reject) => {
+          options.abortSignal?.addEventListener("abort", () => {
+            aborted = true
+            reject(options.abortSignal!.reason)
+          })
+        }),
+    })
+    const model = withFallback([hung, answering("cerebras", "Here")], { timeouts: { streamStartMs: 50 } })
+    const result = streamText({ model, prompt: "hi", maxRetries: 0 })
+    expect(await result.text).toBe("Here")
+    expect(aborted).toBe(true)
+    expect(model.hops()[0]).toMatchObject({ from: "groq", to: "cerebras" })
+  })
+
+  it("a non-streamed answer that takes too long fails over too; the caller's own abort never does", async () => {
+    const slow = new MockLanguageModelV4({ modelId: "slow", doGenerate: () => new Promise(() => {}) })
+    const quick = new MockLanguageModelV4({
+      modelId: "quick",
+      doGenerate: async () => ({ content: [{ type: "text", text: "ok" }], finishReason: { unified: "stop", raw: undefined }, usage, warnings: [] }),
+    })
+    const model = withFallback([slow, quick], { timeouts: { generateMs: 50 } })
+    const out = await model.doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }] })
+    expect(out.content).toEqual([{ type: "text", text: "ok" }])
+    const stopped = new AbortController()
+    stopped.abort()
+    const never = withFallback([new MockLanguageModelV4({ modelId: "a", doGenerate: (o) => new Promise((_, r) => o.abortSignal?.addEventListener("abort", () => r(new Error("aborted")))) }), quick], { timeouts: { generateMs: 5000 } })
+    await expect(never.doGenerate({ prompt: [], abortSignal: stopped.signal })).rejects.toThrow()
+  })
+})

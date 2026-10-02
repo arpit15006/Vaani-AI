@@ -46,6 +46,8 @@ struct CallView: View {
                 .animation(.spring(response: 0.5, dampingFraction: 0.85), value: stage)
             }
         }
+        // Like the Phone app's call screen: the controls keep their place at every text size.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .sensoryFeedback(.success, trigger: answeredTick)
         .sensoryFeedback(.impact(weight: .medium), trigger: endTick)
         .sensoryFeedback(.selection, trigger: player?.currentSection)
@@ -99,7 +101,8 @@ struct CallView: View {
                 .font(Theme.display(stage == .ended ? 26 : 34))
                 .foregroundStyle(Theme.text)
             HStack(spacing: 8) {
-                Text(request.test ? "Test call · \(RingPreferences.message)" : session?.isSnoozeCallback == true ? "Calling back" : RingPreferences.message)
+                Text(session?.label ?? (request.test ? "Test call · \(RingPreferences.message)" : RingPreferences.message))
+                    .lineLimit(1)
                 if !ringing, stage != .connecting, stage != .ended, let started = session?.startedAt {
                     Text("·")
                     TimelineView(.periodic(from: started, by: 1)) { t in
@@ -232,10 +235,14 @@ struct CallView: View {
                     }
                     HStack(spacing: 18) {
                         RoundControl(symbol: nil, text: speedLabel) { cycleSpeed() }
+                            .accessibilityLabel("Speed, \(speedLabel)")
+                            .accessibilityHint("Changes how fast she talks")
                         RoundControl(symbol: player?.state == .paused ? "play.fill" : "pause.fill", large: true) { player?.togglePause() }
+                            .accessibilityLabel(player?.state == .paused ? "Carry on" : "Pause")
                         RoundControl(symbol: "forward.end.fill") { player?.nextSection() }
                             .disabled(!canSkip)
                             .opacity(canSkip ? 1 : 0.4)
+                            .accessibilityLabel("Next chapter")
                         if session?.live != nil {
                             // Live conversation: the mic is always on; this mutes it.
                             let muted = session?.muted == true
@@ -718,7 +725,7 @@ private struct Recap: View {
 
                 if let items = session.briefing?.attention, !items.isEmpty, session.snoozedTo == nil, !session.callBackFailed {
                     section("Keep in mind") { AttentionStack(items: items) }
-                } else if session.snoozedTo == nil, !session.callBackFailed, session.drafts.isEmpty {
+                } else if session.snoozedTo == nil, !session.callBackFailed, session.drafts.isEmpty, session.briefing?.callback == nil {
                     Text("Nothing urgent today. Enjoy your morning.")
                         .font(Theme.sans(17, .medium))
                         .frame(maxWidth: .infinity)
@@ -733,6 +740,7 @@ private struct Recap: View {
     private var headline: String {
         let time = Duration.seconds(session.endedAfter).formatted(.time(pattern: .minuteSecond))
         if session.snoozedTo != nil || session.callBackFailed { return "Call-back requested after \(time)" }
+        if session.briefing?.callback != nil { return "\(time) · \(session.label)" }
         return "\(time) · \(session.length.name) briefing"
     }
 
@@ -791,6 +799,11 @@ struct DraftCard: View {
                     } else {
                         RowButton(label: "Discard") { decide(false) }
                         RowButton(label: draft.tool == "send_email" ? "Send" : "Approve", primary: true) { decide(true) }
+                    }
+                case "running":
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small).tint(Theme.text)
+                        Text("Working on it…").font(Theme.sans(13, .semibold)).foregroundStyle(Theme.secondary)
                     }
                 case "approved":
                     if let url = draft.whatsapp {

@@ -49,6 +49,8 @@ struct SplineRobot: UIViewRepresentable {
         private var reference: (roll: Double, pitch: Double)?
         private var gaze = (x: 0.0, y: 0.0)
         private var started = Date()
+        /// The no-motion-sensor loop is running (only one, and only while on screen).
+        private var idling = false
 
         init(onReady: @escaping () -> Void) { self.onReady = onReady }
 
@@ -69,15 +71,17 @@ struct SplineRobot: UIViewRepresentable {
                 motion.deviceMotionUpdateInterval = 1 / 30
                 motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in self?.tick(data) }
                 // No motion sensor (the simulator): still look around gently.
-                if !motion.isDeviceMotionAvailable { idleLoop() }
+                if !motion.isDeviceMotionAvailable, !idling { idleLoop() }
             } else if !on {
                 motion.stopDeviceMotionUpdates()
+                idling = false
             }
         }
 
         private func idleLoop() {
+            idling = true
             Task { @MainActor [weak self] in
-                while let self, self.ready {
+                while let self, self.ready, self.idling {
                     self.tick(nil)
                     try? await Task.sleep(for: .milliseconds(33))
                 }

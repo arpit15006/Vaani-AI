@@ -60,6 +60,8 @@ struct TalkView: View {
                 .animation(.spring(response: 0.45, dampingFraction: 0.85), value: session?.pendingConfirm)
             }
             .background(Backdrop(glow: isLive ? 1.4 : 1))
+            // One screen around the orb (no scrolling): the largest text sizes would run under the buttons.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             // Immersive: no title, the orb is the page. The tab bar stays.
             .navigationTitle("Talk")
             .toolbar(.hidden, for: .navigationBar)
@@ -85,6 +87,10 @@ struct TalkView: View {
         }
         // The morning call (or a replay) takes over the audio: this conversation ends.
         .onChange(of: app.call) { _, call in if call != nil { session?.end() } }
+        // A system call ringing in (Call mode) takes the audio too.
+        .onChange(of: CallManager.shared.activeCall) { _, call in if call != nil { session?.end() } }
+        // Another tab: the microphone doesn't stay open behind a page that doesn't show it.
+        .onDisappear { if isLive { session?.end() } }
         .onChange(of: app.isPaired) { _, paired in
             if !paired {
                 session?.end()
@@ -110,7 +116,7 @@ struct TalkView: View {
         switch stage {
         case nil: 112
         case .connecting?: 32
-        case .failed?: 72
+        case .failed?: Listener.isDenied ? 140 : 72
         case .ended?: height
         default: min(170, height * 0.24)
         }
@@ -184,12 +190,23 @@ struct TalkView: View {
         case .ended?:
             if let session { recap(session) }
         case .failed(let message)?:
-            Text(message)
-                .font(Theme.sans(16))
-                .foregroundStyle(Theme.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 8)
+            VStack(spacing: 12) {
+                Text(message)
+                    .font(Theme.sans(16))
+                    .foregroundStyle(Theme.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                if Listener.isDenied {
+                    // The permission was turned down: only Settings can turn it back on.
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    } label: {
+                        Text("Open Settings").font(Theme.sans(15, .semibold)).frame(minHeight: 44)
+                    }
+                    .buttonStyle(.glass)
+                }
+            }
+            .padding(.top, 8)
         }
     }
 
@@ -389,7 +406,7 @@ struct TalkView: View {
     // MARK: Flow
 
     private func begin() {
-        guard !isLive, app.call == nil else { return }
+        guard !isLive, app.call == nil, CallManager.shared.activeCall == nil else { return }
         problem = nil
         busy = []
         let s = CallSession.talk(api: app.isPaired && !app.demo ? app.api : nil, demo: app.demo, ownerName: app.ownerName)

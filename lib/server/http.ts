@@ -8,8 +8,27 @@ export function jsonError(status: number, message: string, headers?: HeadersInit
   return Response.json({ error: message }, { status, headers })
 }
 
+/**
+ * Who's asking, for rate limits: the IPv4 address, or for IPv6 its /64 network (one home or phone
+ * gets a whole /64, so a per-address limit there would be no limit at all).
+ */
 export function clientIp(req: Request): string {
-  return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip") || "unknown"
+  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip") || "unknown"
+  return ipBucket(ip)
+}
+
+export function ipBucket(ip: string): string {
+  const raw = ip.replace(/^\[|\](:\d+)?$/g, "").split("%")[0]
+  if (!raw.includes(":")) return raw
+  // IPv4-mapped IPv6 ("::ffff:1.2.3.4") is really IPv4.
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(raw)
+  if (mapped) return mapped[1]
+  const [head, tail = ""] = raw.toLowerCase().split("::")
+  const left = head ? head.split(":") : []
+  const right = raw.includes("::") ? (tail ? tail.split(":") : []) : []
+  const groups = raw.includes("::") ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right] : left
+  if (groups.length !== 8 || !groups.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return raw
+  return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`
 }
 
 /** Defence in depth next to SameSite=Lax: reject state-changing requests from other origins. */

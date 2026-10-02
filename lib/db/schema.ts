@@ -28,6 +28,10 @@ export interface ChatDoc {
   mode?: WorkspaceMode
   title: string
   messages: VaaniUIMessage[]
+  /** The turn that owns the chat right now; only its save is kept (a newer turn wins over a late one). */
+  turnId?: string
+  /** Until when that turn holds the chat (a crashed turn's hold runs out). */
+  turnUntil?: Date
   createdAt: Date
   updatedAt: Date
   expiresAt: Date
@@ -130,6 +134,10 @@ export interface PushSubDoc {
   lang: "en" | "hi"
   /** Approximate city (from the request), for the briefing's weather on real accounts. */
   city?: string | null
+  /** Last time the reminder pass looked at it (the oldest go first). */
+  processedAt?: Date
+  /** Last time the background agent worked on its session (the oldest go first). */
+  backgroundAt?: Date
   createdAt: Date
   expiresAt: Date
 }
@@ -465,6 +473,15 @@ export interface OutboundCallDoc {
   followUp?: { proposalId?: string; callbackId?: string; status: "none" | "waiting" | "approved" | "rejected" | "told"; toldBy?: "email" | "call" | "whatsapp"; whatsappUrl?: string }
   /** The call this one confirms the outcome of (a short "it's moved" call). */
   confirms?: string
+  /** check_time requests on this call (capped). */
+  timeChecks?: number
+  /** Settled, but the call-back, change and notification aren't made yet: a sweep finishes them if the first worker died. */
+  followPending?: boolean
+  /** Who may work on the follow-through until when (a crashed worker's lease runs out). */
+  followLease?: Date
+  /** Made by a follow-through that didn't get to the end, so a retry reuses them instead of making them twice. */
+  followProposalId?: string
+  followCallbackId?: string
   error?: string
   createdAt: Date
   updatedAt: Date

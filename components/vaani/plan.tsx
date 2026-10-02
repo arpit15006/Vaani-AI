@@ -87,9 +87,12 @@ export function ChangesCard({
   onRespond,
   actionStatus,
   onAction,
+  stalled = false,
 }: {
   part: ToolPart
   titleOf: (id: string) => string | undefined
+  /** The request carrying the decision failed; it can be sent again. */
+  stalled?: boolean
   onRespond?: (approvalId: string, approved: boolean) => void
   actionStatus?: (id: string) => ActionStatus | undefined
   onAction?: (op: ActionOp, id: string) => void
@@ -133,7 +136,19 @@ export function ChangesCard({
           </Button>
         </div>
       )}
-      {!pending && !results && <p className="text-xs text-muted-foreground">{part.state === "output-denied" || part.approval?.approved === false ? "Not made" : "Working…"}</p>}
+      {!pending && !results && (
+        <p className={cn("text-xs text-muted-foreground", part.state === "output-error" && "text-destructive")}>
+          {part.state === "output-denied" || part.approval?.approved === false
+            ? "Not made"
+            : part.state === "output-error"
+              ? `Not made: ${"errorText" in part && part.errorText ? part.errorText : "something went wrong"}`
+              : part.state === "approval-requested"
+                ? "Not answered, so nothing was changed"
+                : stalled
+                  ? "Approved, not sent yet"
+                  : "Working…"}
+        </p>
+      )}
     </div>
   )
 }

@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto"
 import { createUIMessageStreamResponse, validateUIMessages } from "ai"
+import type { Db } from "mongodb"
 import { directoryAliases, directoryNames } from "@/lib/people/directory"
 import { learnSpellings } from "@/lib/server/people"
 import { z } from "zod"
@@ -8,7 +10,7 @@ import { routeTurn, routerEnabled } from "@/lib/agent/router"
 import { runVaani } from "@/lib/agent/run"
 import { createTools } from "@/lib/agent/tools"
 import type { VaaniUIMessage } from "@/lib/agent/types"
-import { ChatOwnershipError, claimApprovals, getChat, saveChat } from "@/lib/db/chats"
+import { ChatOwnershipError, claimApprovals, claimTurn, getChat, releaseTurn, saveTurn, titleFrom } from "@/lib/db/chats"
 import { getDb } from "@/lib/db/mongo"
 import { hitLimit } from "@/lib/db/rate-limit"
 import { recordRun } from "@/lib/db/runs"
@@ -20,14 +22,13 @@ import { drainScheduledEmails } from "@/lib/server/actions"
 import { after } from "next/server"
 import { modeOf } from "@/lib/server/session-payload"
 import { quickAnswer } from "@/lib/offline/answer"
+import { sharedQuota } from "@/lib/server/quotas"
 
 export const maxDuration = 60
 
 const MAX_BODY_BYTES = 64_000
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
-// Groq's free tier allows ~1,000 model calls a day for the whole app; a turn is 1-3 calls.
-const DAILY_TURN_LIMIT = Number(process.env.DAILY_TURN_LIMIT) || 300
 
 const bodySchema = z.object({
   id: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
@@ -63,6 +64,16 @@ export async function POST(req: Request) {
     return jsonError(503, "Vaani's database is unavailable. Please try again shortly.")
   }
 
+  try {
+    return await turn(req, db, sessionId, body)
+  } catch (err) {
+    // A database or provider failure mid-way: a plain error the client can show, never a bare 500.
+    console.error("[vaani] chat turn failed:", err instanceof Error ? err.name : typeof err, err instanceof Error ? err.message.slice(0, 200) : "")
+    return jsonError(503, "Vaani couldn't answer right now. Please try again in a moment.")
+  }
+}
+
+async function turn(req: Request, db: Db, sessionId: string, body: z.infer<typeof bodySchema>) {
   // No (or a bad) time zone from the browser: keep the session's, never overwrite it with UTC.
   const sentTimeZone = isValidTimeZoneOrNull(body.timezone) ?? undefined
   const session = await touchSession(db, sessionId, sentTimeZone)
@@ -73,7 +84,8 @@ export async function POST(req: Request) {
   const limits = await Promise.all([
     hitLimit(db, "chat-ip", clientIp(req), 20, MINUTE),
     hitLimit(db, "chat-session", sessionId, 150, DAY),
-    hitLimit(db, "chat-global", "all", DAILY_TURN_LIMIT, DAY),
+    // Groq's free tier allows ~1,000 model calls a day; the demo and connected accounts each have their own share.
+    sharedQuota(db, "chat", session),
   ])
   const [perIp, perSession, global] = limits
   if (!perIp.ok) return jsonError(429, "You're sending messages too fast. Take a breath and try again.", { "Retry-After": String(perIp.retryAfterS) })
@@ -88,86 +100,122 @@ export async function POST(req: Request) {
   after(() => drainScheduledEmails(db, sessionId).catch((err) => console.error("[vaani] scheduled send failed:", err?.message)))
   const tools = createTools(workspace, toolDeps)
 
-  let messages: VaaniUIMessage[]
-  let answered: string[] = []
+  let incoming: VaaniUIMessage
   try {
-    const [incoming] = await validateUIMessages<VaaniUIMessage>({ messages: [body.message], tools })
+    ;[incoming] = await validateUIMessages<VaaniUIMessage>({ messages: [body.message], tools })
     const chat = await getChat(db, sessionId, body.id)
     if (chat && (chat.mode ?? "demo") !== mode) return jsonError(409, "You switched workspaces. Start a new chat.")
-    const merged = mergeIncoming(chat?.messages ?? [], incoming)
-    if (incoming.role === "assistant") answered = answeredApprovals(chat?.messages ?? [], merged)
-    messages = await validateUIMessages<VaaniUIMessage>({ messages: merged, tools })
   } catch (err) {
     if (err instanceof ChatOwnershipError) return jsonError(404, "Chat not found.")
-    if (err instanceof HistoryError) return jsonError(409, err.message)
-    console.error("[vaani] rejected message:", err instanceof Error ? err.message.slice(0, 500) : err)
+    console.error("[vaani] rejected message:", err instanceof Error ? err.name : typeof err)
     return jsonError(400, "Invalid message.")
   }
 
-  // Today's model budget is spent: simple look-ups are still answered offline, without a model.
-  let quick
-  if (!global.ok) {
-    const last = messages.at(-1)
-    const text = last?.role === "user" ? last.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ") : ""
-    quick = text ? await quickAnswer({ text, workspace, timeZone }).catch(() => null) : null
-    if (!quick) return jsonError(429, "Vaani has used up today's free AI budget. Please come back tomorrow.")
-  }
+  // One turn at a time per chat: this one waits for the one before it (stopped or finishing) to save,
+  // then reads the history it left. Only this turn's save counts from here on.
+  const turnId = randomUUID()
+  await claimTurn(db, { sessionId, chatId: body.id, turnId, mode, title: incoming.role === "user" ? titleFrom([incoming]) : "New chat" })
+  const release = () => releaseTurn(db, sessionId, body.id, turnId).catch(() => {})
 
-  // Zero-token router: simple look-ups go to the small model, everything else to the big one.
-  const route = routerEnabled() ? routeTurn(messages) : undefined
-  const notes = await contextNotes(db, session, body.language)
-  // Undone changes, cancelled emails and failed sends are marked in the history itself.
-  messages = await annotateReversals(db, sessionId, messages)
-  // A spoken message: the user's people and learned mishearings sharpen the voice hints.
-  const lastUser = messages.findLast((m) => m.role === "user")
-  const spoken = lastUser?.metadata?.voice === true ? lastUser.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ") : null
-  const directory = spoken ? await ctx.people().catch(() => null) : null
-  let model
   try {
-    model = getModel({ privateData: Boolean(google), route: route?.route })
-  } catch {
-    return jsonError(503, "No model that's safe for your Google data is configured. Disconnect Google to use the demo.")
+    let messages: VaaniUIMessage[]
+    let answered: string[] = []
+    try {
+      const chat = await getChat(db, sessionId, body.id)
+      const merged = mergeIncoming(chat?.messages ?? [], incoming)
+      if (incoming.role === "assistant") answered = answeredApprovals(chat?.messages ?? [], merged)
+      messages = await validateUIMessages<VaaniUIMessage>({ messages: merged, tools })
+    } catch (err) {
+      await release()
+      if (err instanceof ChatOwnershipError) return jsonError(404, "Chat not found.")
+      if (err instanceof HistoryError) return jsonError(409, err.message)
+      console.error("[vaani] rejected message:", err instanceof Error ? err.name : typeof err)
+      return jsonError(400, "Invalid message.")
+    }
+
+    // Today's model budget is spent: simple look-ups are still answered offline, without a model.
+    let quick
+    if (!global.ok) {
+      const last = messages.at(-1)
+      const text = last?.role === "user" ? last.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ") : ""
+      quick = text ? await quickAnswer({ text, workspace, timeZone }).catch(() => null) : null
+      if (!quick) {
+        await release()
+        return jsonError(429, "Vaani has used up today's free AI budget. Please come back tomorrow.")
+      }
+    }
+
+    // Zero-token router: simple look-ups go to the small model, everything else to the big one.
+    const route = routerEnabled() ? routeTurn(messages) : undefined
+    const lastUser = messages.findLast((m) => m.role === "user")
+    const lastText = lastUser?.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ") ?? ""
+    const notes = await contextNotes(db, session, body.language, lastText)
+    // Undone changes, cancelled emails and failed sends are marked in the history itself.
+    messages = await annotateReversals(db, sessionId, messages)
+    // A spoken message: the user's people and learned mishearings sharpen the voice hints.
+    const spoken = lastUser?.metadata?.voice === true ? lastText : null
+    const directory = spoken ? await ctx.people().catch(() => null) : null
+    let model
+    try {
+      model = getModel({ privateData: Boolean(google), route: route?.route })
+    } catch {
+      await release()
+      return jsonError(503, "No model that's safe for your Google data is configured. Disconnect Google to use the demo.")
+    }
+    if (answered.length) {
+      // An approval answered twice (double tap, retry) would run the tool twice: only the first request continues.
+      if (!(await claimApprovals(db, sessionId, body.id, messages.at(-1)!.id, answered, messages, new Date(), turnId))) {
+        await release()
+        return jsonError(409, "That approval was already answered.")
+      }
+    } else {
+      // The question is kept the moment it arrives: a reload or a crash mid-turn never loses it.
+      await saveTurn(db, { sessionId, chatId: body.id, turnId, messages, done: false })
+    }
+    const stream = await runVaani({
+      messages,
+      workspace,
+      timeZone,
+      model,
+      modelId: route?.route === "light" ? LIGHT_MODEL : PRIMARY_MODEL,
+      route,
+      servedBy: model.servedBy,
+      hops: model.hops,
+      approvalSecret: process.env.TOOL_APPROVAL_SECRET,
+      toolDeps,
+      contextNotes: notes,
+      people: directory ? { names: directoryNames(directory), aliases: directoryAliases(directory) } : undefined,
+      quickAnswers: true,
+      quick: quick ?? undefined,
+      // Stop (or leaving the page) ends the model run; what was said so far is saved.
+      abortSignal: req.signal,
+      onEnd: async (end) => {
+        // Approved an email to the person a misheard name pointed at: learn that spelling.
+        if (spoken && directory) await learnSpellings(db, session, spoken, directory, end.messages).catch(() => 0)
+        const [kept] = await Promise.all([
+          // A newer turn of this chat took over meanwhile: its history wins, this late one is dropped.
+          saveTurn(db, { sessionId, chatId: body.id, turnId, messages: end.messages, done: true }),
+          // Skipped if an Undo landed during the turn (see saveWorkspace).
+          end.workspace && saveWorkspace(db, sessionId, end.workspace, new Date(), ctx.version()),
+          recordRun(db, {
+            sessionId,
+            chatId: body.id,
+            model: end.metadata.model ?? PRIMARY_MODEL,
+            durationMs: end.metadata.durationMs ?? 0,
+            inputTokens: end.metadata.inputTokens ?? null,
+            outputTokens: end.metadata.outputTokens ?? null,
+            tools: end.tools,
+            outcome: end.outcome,
+            route: end.metadata.trace?.route?.route,
+          }),
+        ])
+        if (!kept) console.warn("[vaani] a newer turn took over this chat; the older turn's save was dropped")
+      },
+    })
+    return createUIMessageStreamResponse({ stream })
+  } catch (err) {
+    // Failed before the turn could run (a database blip): let the next message have the chat at once.
+    await release()
+    throw err
   }
-  // An approval answered twice (double tap, retry) would run the tool twice: only the first
-  // request continues. Claimed last, so an early return above leaves the approval answerable.
-  if (answered.length && !(await claimApprovals(db, sessionId, body.id, messages.at(-1)!.id, answered, messages))) {
-    return jsonError(409, "That approval was already answered.")
-  }
-  const stream = await runVaani({
-    messages,
-    workspace,
-    timeZone,
-    model,
-    modelId: route?.route === "light" ? LIGHT_MODEL : PRIMARY_MODEL,
-    route,
-    servedBy: model.servedBy,
-    hops: model.hops,
-    approvalSecret: process.env.TOOL_APPROVAL_SECRET,
-    toolDeps,
-    contextNotes: notes,
-    people: directory ? { names: directoryNames(directory), aliases: directoryAliases(directory) } : undefined,
-    quickAnswers: true,
-    quick: quick ?? undefined,
-    onEnd: async (end) => {
-      // Approved an email to the person a misheard name pointed at: learn that spelling.
-      if (spoken && directory) await learnSpellings(db, session, spoken, directory, end.messages).catch(() => 0)
-      await Promise.all([
-        saveChat(db, sessionId, body.id, end.messages, new Date(), mode),
-        // Skipped if an Undo landed during the turn (see saveWorkspace).
-        end.workspace && saveWorkspace(db, sessionId, end.workspace, new Date(), ctx.version()),
-        recordRun(db, {
-          sessionId,
-          chatId: body.id,
-          model: end.metadata.model ?? PRIMARY_MODEL,
-          durationMs: end.metadata.durationMs ?? 0,
-          inputTokens: end.metadata.inputTokens ?? null,
-          outputTokens: end.metadata.outputTokens ?? null,
-          tools: end.tools,
-          outcome: end.outcome,
-          route: end.metadata.trace?.route?.route,
-        }),
-      ])
-    },
-  })
-  return createUIMessageStreamResponse({ stream })
 }

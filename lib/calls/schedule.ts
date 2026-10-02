@@ -2,7 +2,7 @@
 // local wall-clock strings ("YYYY-MM-DDTHH:mm" in the user's time zone), so the
 // whole timeline can be tested with a fake clock.
 
-import { addMinutes, minutesBetween } from "@/lib/time"
+import { addMinutes, localToInstant, minutesBetween, nowLocal } from "@/lib/time"
 
 /** Preparation starts this long before the call and is retried every minute until it's done. */
 export const PREP_LEAD_MIN = 15
@@ -92,17 +92,27 @@ export function validOverrides(v: unknown, local: string): Record<string, string
  * yesterday, today and tomorrow, so a 00:05 call is prepared at 23:50 the
  * evening before, and a 23:50 call doesn't hide a 00:05 one the next day.
  */
-export function callsNear(t: CallTiming, local: string): { date: string; callAt: string; minutesToCall: number }[] {
+export function callsNear(t: CallTiming, local: string, clock?: { timeZone: string; now: Date }): { date: string; callAt: string; minutesToCall: number }[] {
   const today = local.slice(0, 10)
   const out: { date: string; callAt: string; minutesToCall: number }[] = []
   for (const date of [shiftDate(today, -1), today, shiftDate(today, 1)]) {
     const time = timeOn(t, date)
     if (!time) continue
     const callAt = `${date}T${time}`
-    const minutesToCall = minutesBetween(local, callAt)
+    // With the real clock, minutes are real minutes, so a daylight-saving change in between counts right.
+    const minutesToCall = clock ? Math.round((callInstant(callAt, clock.timeZone).getTime() - clock.now.getTime()) / 60_000) : minutesBetween(local, callAt)
     if (minutesToCall <= PREP_LEAD_MIN && minutesToCall > -CALL_OVER_MIN) out.push({ date, callAt, minutesToCall })
   }
   return out
+}
+
+/**
+ * The moment a local call time happens. A time the clocks skip (02:30 when they jump from 02:00 to
+ * 03:00) rings just after the jump, as a phone alarm would; a time that happens twice rings the first time.
+ */
+export function callInstant(callAt: string, timeZone: string): Date {
+  const at = localToInstant(callAt, timeZone)
+  return nowLocal(timeZone, at) === callAt ? at : new Date(at.getTime() + 60 * 60_000)
 }
 
 /** The call this moment belongs to: the one still ahead or ringing, else the one just over. */

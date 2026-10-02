@@ -7,6 +7,8 @@ import { seedDemoState } from "@/lib/workspace/demo"
 import type { DemoState } from "@/lib/workspace/types"
 
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000
+/** A session is written back (expiry slid, things it owns slid) at most this often. */
+const TOUCH_EVERY_MS = 60_000
 
 const expiry = (now: Date) => new Date(now.getTime() + SESSION_TTL_MS)
 
@@ -30,6 +32,9 @@ export async function createSession(db: Db, timeZone: string, now = new Date()):
  */
 export async function touchSession(db: Db, id: string, timeZone?: string, now = new Date()): Promise<SessionDoc | null> {
   const c = collections(db)
+  // Seen in the last minute (and nothing to change): no writes at all, just the read.
+  const recent = await c.sessions.findOne({ _id: id, expiresAt: { $gt: now }, lastSeenAt: { $gt: new Date(now.getTime() - TOUCH_EVERY_MS), $lte: now } })
+  if (recent && (!timeZone || recent.timeZone === timeZone)) return recent
   const session = await c.sessions.findOneAndUpdate(
     // TTL cleanup runs about once a minute, so also filter out expired docs.
     { _id: id, expiresAt: { $gt: now } },
@@ -41,7 +46,11 @@ export async function touchSession(db: Db, id: string, timeZone?: string, now = 
     await Promise.all([
       c.routines.updateMany({ sessionId: id }, { $max: { expiresAt } }),
       c.pushSubs.updateMany({ sessionId: id }, { $max: { expiresAt }, ...(timeZone && { $set: { timeZone } }) }),
-      c.memories.updateMany({ owner: `session:${id}` }, { $max: { expiresAt } }),
+      c.memories.updateMany({ owner: { $in: [`session:${id}`, ...(session.google ? [`google:${session.google.sub}`] : [])] } }, { $max: { expiresAt } }),
+      c.nameAliases.updateMany({ owner: { $in: [`session:${id}`, ...(session.google ? [`google:${session.google.sub}`] : [])] } }, { $max: { expiresAt } }),
+      // The people she may reach for the user, and the morning call's settings, stay while the user does.
+      c.phoneContacts.updateMany({ sessionId: id }, { $max: { expiresAt } }),
+      c.callSettings.updateOne({ _id: id }, { $max: { expiresAt } }),
     ])
   }
   return session
@@ -98,4 +107,27 @@ export async function linkGoogle(db: Db, id: string, google: GoogleLink): Promis
 
 export async function unlinkGoogle(db: Db, id: string): Promise<void> {
   await collections(db).sessions.updateOne({ _id: id }, { $unset: { google: "" } })
+}
+
+/**
+ * Disconnecting Google takes everything that came from that account with it: triage and meeting
+ * briefs of its mail, prepared calls (they quote it), its chats, changes and requests, the people
+ * she reached for it and their numbers, and the account's memories, learned spellings and contacts.
+ */
+export async function forgetGoogleData(db: Db, sessionId: string, sub: string): Promise<void> {
+  const c = collections(db)
+  const owner = `google:${sub}`
+  await Promise.all([
+    c.triage.deleteMany({ sessionId }),
+    c.briefs.deleteMany({ sessionId }),
+    c.callBriefings.deleteMany({ sessionId }),
+    c.chats.deleteMany({ sessionId, mode: "google" }),
+    c.actions.deleteMany({ sessionId, mode: "google" }),
+    c.proposals.deleteMany({ sessionId, mode: "google" }),
+    c.outboundCalls.deleteMany({ sessionId }),
+    c.phoneContacts.deleteMany({ sessionId }),
+    c.memories.deleteMany({ owner }),
+    c.nameAliases.deleteMany({ owner }),
+    c.contacts.deleteOne({ _id: owner }),
+  ])
 }

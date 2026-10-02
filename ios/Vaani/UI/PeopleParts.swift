@@ -161,6 +161,9 @@ struct OutboundCallDetail: View {
                     if let notes = call.outcome?.notes, !notes.isEmpty {
                         Text(notes).font(Theme.sans(14)).foregroundStyle(Theme.secondary).lineSpacing(2)
                     }
+                    if let note = OutboundCall.plainSentence(call.note) {
+                        Label(note, systemImage: "info.circle").font(Theme.sans(13)).foregroundStyle(Theme.attention)
+                    }
                     if call.emailed == true, call.isLive {
                         Label("Link emailed from your Gmail", systemImage: "envelope.fill").font(Theme.sans(13)).foregroundStyle(Theme.secondary)
                     }

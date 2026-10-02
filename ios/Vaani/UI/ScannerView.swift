@@ -13,6 +13,9 @@ struct ScannerView: View {
     @State private var torch = false
     @State private var sweep = false
     @State private var window: CGRect = .zero
+    /// Whether the camera can be used: VisionKit says no until access is granted, so it's asked for here first.
+    @State private var available = DataScannerViewController.isAvailable
+    @State private var asked = false
 
     private let side: CGFloat = 260
 
@@ -20,8 +23,8 @@ struct ScannerView: View {
         GeometryReader { geo in
             let rect = CGRect(x: (geo.size.width - side) / 2, y: geo.size.height * 0.42 - side / 2, width: side, height: side)
             ZStack {
-                if DataScannerViewController.isAvailable {
-                    CameraScanner(regionOfInterest: window) { payload in
+                if available {
+                    CameraScanner(regionOfInterest: window, active: !found) { payload in
                         guard !found else { return }
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.6)) { found = true }
                         Task {
@@ -102,12 +105,21 @@ struct ScannerView: View {
                 Text(found ? "Got it" : "Scan the code")
                     .font(Theme.sans(24, .semibold))
                     .contentTransition(.opacity)
-                Text(DataScannerViewController.isAvailable
+                Text(available || !asked
                     ? "Open Vaani on the web, go to Morning call, tap Connect iPhone, and point here."
                     : "The camera isn't available. Allow it in Settings, or type the six digits instead.")
                     .font(Theme.sans(15))
                     .foregroundStyle(Theme.secondary)
                     .multilineTextAlignment(.center)
+                if !available, asked, AVCaptureDevice.authorizationStatus(for: .video) == .denied {
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    } label: {
+                        Text("Open Settings").font(Theme.sans(15, .semibold)).frame(minHeight: 44)
+                    }
+                    .buttonStyle(.glass)
+                    .padding(.top, 6)
+                }
             }
             .foregroundStyle(Theme.text)
             .padding(.horizontal, 36)
@@ -118,6 +130,14 @@ struct ScannerView: View {
         .background(Theme.ink)
         .sensoryFeedback(.success, trigger: found)
         .onDisappear { setTorch(false) }
+        .task {
+            // First time: the camera prompt, then the scanner.
+            if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
+                _ = await AVCaptureDevice.requestAccess(for: .video)
+            }
+            asked = true
+            available = DataScannerViewController.isAvailable
+        }
     }
 
     private func setTorch(_ on: Bool) {
@@ -160,17 +180,26 @@ private nonisolated struct Brackets: Shape {
 /// VisionKit's scanner, looking for QR codes only inside `regionOfInterest`.
 private struct CameraScanner: UIViewControllerRepresentable {
     var regionOfInterest: CGRect
+    /// Scanning until a code is found.
+    var active = true
     var onCode: (String) -> Void
 
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let vc = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])], qualityLevel: .balanced, recognizesMultipleItems: false, isHighFrameRateTrackingEnabled: true, isPinchToZoomEnabled: true, isGuidanceEnabled: false, isHighlightingEnabled: false)
         vc.delegate = context.coordinator
-        try? vc.startScanning()
         return vc
     }
 
     func updateUIViewController(_ vc: DataScannerViewController, context: Context) {
         if regionOfInterest != .zero, vc.regionOfInterest != regionOfInterest { vc.regionOfInterest = regionOfInterest }
+        // Started once it's on screen (starting it before then can fail silently).
+        if active, !vc.isScanning {
+            DispatchQueue.main.async { try? vc.startScanning() }
+        }
+    }
+
+    static func dismantleUIViewController(_ vc: DataScannerViewController, coordinator: Coordinator) {
+        vc.stopScanning()
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(onCode: onCode) }

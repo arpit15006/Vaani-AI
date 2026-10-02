@@ -126,11 +126,25 @@ nonisolated final class CloudSynthesizer: AVSpeechSynthesizer, @unchecked Sendab
             p.rate = min(2, max(0.5, u.rate / (AVSpeechUtteranceDefaultSpeechRate * 0.97)))
             p.prepareToPlay()
             player = p
-            if !held { p.play() }
+            // It can't play at all (the audio session isn't usable): the device voice takes over.
+            if !held, !p.play() {
+                player = nil
+                failOver(from: u)
+                break
+            }
             delegate?.speechSynthesizer?(self, didStart: u)
 
             var next = 0
-            while current === u, p.isPlaying || held {
+            var heard: TimeInterval = 0
+            while current === u {
+                if p.isPlaying {
+                    heard = max(heard, p.currentTime)
+                } else if !held {
+                    // Stopped short of the end without a pause: iOS cut the audio (a phone call, Siri)
+                    // before the interruption reached the player. Hold here, as a pause, until it's resumed.
+                    guard heard < p.duration - 0.25 else { break }
+                    held = true
+                }
                 while next < clip.words.count, clip.words[next].t <= p.currentTime {
                     let w = clip.words[next]
                     delegate?.speechSynthesizer?(self, willSpeakRangeOfSpeechString: NSRange(location: w.i, length: w.n), utterance: u)

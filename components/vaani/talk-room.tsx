@@ -12,13 +12,32 @@ type Session = Awaited<ReturnType<typeof Conversation.startSession>>
  * Someone the user asked Vaani to reach opens the WhatsApp link: one tap and
  * they're talking to her in the browser. Same look as the morning call.
  */
-export function TalkRoom({ token, userName, contactName, about, state }: { token: string; userName: string; contactName: string; about: string; state: "open" | "expired" | "done" }) {
-  const [phase, setPhase] = useState<Phase>(state === "open" ? "idle" : "ended")
+export function TalkRoom({
+  token,
+  userName,
+  contactName,
+  about,
+  state,
+}: {
+  token: string
+  userName: string
+  contactName: string
+  about: string
+  /** "unavailable": the link couldn't be checked right now (not the same as expired). */
+  state: "open" | "expired" | "done" | "unavailable"
+}) {
+  const [phase, setPhase] = useState<Phase>(state === "open" ? "idle" : state === "unavailable" ? "error" : "ended")
   const [speaking, setSpeaking] = useState(false)
   const [muted, setMuted] = useState(false)
-  const [error, setError] = useState<string | null>(state === "expired" ? "This link has expired." : null)
+  const [error, setError] = useState<string | null>(
+    state === "expired" ? "This link has expired or isn't valid." : state === "unavailable" ? "Vaani can't be reached right now. Try again in a minute." : null,
+  )
   const [elapsed, setElapsed] = useState(0)
   const session = useRef<Session | null>(null)
+  const phaseRef = useRef(phase)
+  useEffect(() => {
+    phaseRef.current = phase
+  })
   const orb = useRef<HTMLDivElement>(null)
 
   // The orb follows whoever is talking.
@@ -39,8 +58,15 @@ export function TalkRoom({ token, userName, contactName, about, state }: { token
     }
   }, [phase])
 
-  // Leaving the page ends the conversation cleanly.
-  useEffect(() => () => void session.current?.endSession(), [])
+  // Leaving the page ends the conversation cleanly, even one still connecting.
+  const alive = useRef(true)
+  useEffect(
+    () => () => {
+      alive.current = false
+      void session.current?.endSession()
+    },
+    [],
+  )
 
   async function start() {
     setError(null)
@@ -62,7 +88,7 @@ export function TalkRoom({ token, userName, contactName, about, state }: { token
         setError(body.error ?? "Vaani can't talk right now. Try again in a minute.")
         return
       }
-      session.current = await Conversation.startSession({
+      const started = await Conversation.startSession({
         signedUrl: body.signedUrl,
         connectionType: "websocket",
         dynamicVariables: body.dynamicVariables,
@@ -74,12 +100,18 @@ export function TalkRoom({ token, userName, contactName, about, state }: { token
         onModeChange: ({ mode }) => setSpeaking(mode === "speaking"),
         onDisconnect: () => {
           session.current = null
-          setPhase((p) => (p === "error" ? p : "ended"))
+          // Dropped before it ever connected: that's a failure to retry, not "Thanks for talking".
+          if (phaseRef.current === "connecting") {
+            setError((e) => e ?? "Couldn't connect to Vaani. Check your connection and try again.")
+            setPhase("error")
+          } else setPhase((p) => (p === "error" ? p : "ended"))
         },
         onError: (message) => {
           setError(typeof message === "string" && message.length < 160 ? message : "The connection dropped.")
         },
       })
+      if (!alive.current) return void started.endSession()
+      session.current = started
     } catch {
       setPhase("error")
       setError("Couldn't connect to Vaani. Check your connection and try again.")
@@ -99,7 +131,21 @@ export function TalkRoom({ token, userName, contactName, about, state }: { token
   }
 
   const label =
-    phase === "idle" ? `${userName}'s assistant` : phase === "connecting" ? "Connecting…" : phase === "live" ? (speaking ? "Vaani is speaking" : "Listening") : phase === "ended" ? (state === "done" ? "All done" : "Conversation ended") : "Couldn't connect"
+    phase === "idle"
+      ? `${userName}'s assistant`
+      : phase === "connecting"
+        ? "Connecting…"
+        : phase === "live"
+          ? speaking
+            ? "Vaani is speaking"
+            : "Listening"
+          : phase === "ended"
+            ? state === "done"
+              ? "All done"
+              : state === "expired"
+                ? "Link expired"
+                : "Conversation ended"
+            : "Couldn't connect"
 
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-[#050505] text-[#fafafa]">
@@ -111,7 +157,7 @@ export function TalkRoom({ token, userName, contactName, about, state }: { token
         </p>
         <h1 className="mt-1 font-[family-name:var(--font-orbitron)] text-4xl font-extrabold tracking-tight">Vaani</h1>
         <p className="mt-1 text-sm text-neutral-400">
-          {phase === "live" ? `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}` : `About ${about}`}
+          {phase === "live" ? `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}` : about ? `About ${about}` : " "}
         </p>
 
         <div className="relative my-8 grid size-64 place-items-center">
@@ -145,6 +191,7 @@ export function TalkRoom({ token, userName, contactName, about, state }: { token
             <div className="space-y-2">
               <p className="text-2xl font-medium tracking-tight">{error ?? "Thanks for talking."}</p>
               {!error && <p className="text-sm text-neutral-400 text-balance">I&apos;ll pass this on to {userName}. You can close this page.</p>}
+              {state === "expired" && <p className="text-sm text-neutral-400 text-balance">Ask the person who sent it for a new one.</p>}
             </div>
           )}
           {phase === "error" && <p className="text-neutral-300 text-balance">{error}</p>}

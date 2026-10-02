@@ -20,7 +20,11 @@ export const CLIENT_OPTIONS: MongoClientOptions = {
 function clientPromise(): Promise<MongoClient> {
   const uri = process.env.MONGODB_URI
   if (!uri) throw new Error("MONGODB_URI is not set")
-  globalForMongo.__vaaniMongo ??= new MongoClient(uri, CLIENT_OPTIONS).connect()
+  // A failed connect (Atlas briefly unreachable) isn't kept: the next request tries again instead of failing forever.
+  globalForMongo.__vaaniMongo ??= new MongoClient(uri, CLIENT_OPTIONS).connect().catch((err) => {
+    globalForMongo.__vaaniMongo = undefined
+    throw err
+  })
   return globalForMongo.__vaaniMongo
 }
 
@@ -68,6 +72,9 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.ttsAudio.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.actions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.actions.createIndex({ sessionId: 1, status: 1, sendAt: 1 }),
+    // The cron's sweeps across all sessions: due and overdue scheduled emails, and sends that were cut off.
+    c.actions.createIndex({ status: 1, sendAt: 1 }),
+    c.actions.createIndex({ status: 1, updatedAt: 1 }),
     c.memories.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.memories.createIndex({ owner: 1, createdAt: 1 }),
     c.pushSubs.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
@@ -91,6 +98,8 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.callSettings.createIndex({ enabled: 1 }),
     c.callBriefings.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.callBriefings.createIndex({ sessionId: 1, date: -1 }),
+    // The scheduler's queue of snoozed call-backs, read every minute.
+    c.callBriefings.createIndex({ status: 1, prepareAt: 1 }, { sparse: true }),
     c.deviceTokens.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.deviceTokens.createIndex({ sessionId: 1 }),
     c.pairCodes.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
@@ -101,6 +110,8 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.outboundCalls.createIndex({ status: 1, startedAt: 1 }),
     c.outboundCalls.createIndex({ conversationId: 1 }),
     c.outboundCalls.createIndex({ "talk.token": 1 }, { sparse: true }),
+    c.outboundCalls.createIndex({ followLease: 1 }, { sparse: true }),
+    c.outboundCalls.createIndex({ callSid: 1 }, { sparse: true }),
   ])
 }
 

@@ -15,7 +15,8 @@ export async function requireSession(req: Request): Promise<{ db: Db; session: S
   } catch {
     return jsonError(503, "Vaani's database is unavailable. Please try again shortly.")
   }
-  const session = await touchSession(db, sessionId)
+  const session = await touchSession(db, sessionId).catch(() => undefined)
+  if (session === undefined) return jsonError(503, "Vaani's database is unavailable. Please try again shortly.")
   if (!session) return jsonError(401, "Your session expired. Reload the page.")
   return { db, session }
 }

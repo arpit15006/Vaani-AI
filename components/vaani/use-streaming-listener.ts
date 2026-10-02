@@ -79,6 +79,9 @@ export function useStreamingListener(opts: {
   const gotWords = useRef(false)
   const loudMs = useRef(0)
   const media = useRef<{ stream: MediaStream; ctx: AudioContext; raf: number } | null>(null)
+  const restartTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Bumped by stop() and unmount, so a start() still waiting for the mic knows it was cancelled.
+  const starts = useRef(0)
 
   // Joins phrases into one utterance and sends it once you stop talking. Made in an
   // effect so its callback only ever runs from recogniser events.
@@ -96,6 +99,16 @@ export function useStreamingListener(opts: {
     })
     endpointer.current = ep
     return () => ep.reset()
+  }, [])
+
+  const stopMeter = useCallback(() => {
+    const m = media.current
+    media.current = null
+    if (!m) return
+    cancelAnimationFrame(m.raf)
+    m.stream.getTracks().forEach((t) => t.stop())
+    void m.ctx.close().catch(() => {})
+    level.current = 0
   }, [])
 
   /** Mic level for the orb, from our own audio graph (echo cancelled). */
@@ -118,24 +131,17 @@ export function useStreamingListener(opts: {
         if (loudMs.current > SILENT_RECOGNIZER_MS) {
           active.current = false
           rec.current?.abort()
+          // Release the mic before the fallback opens its own.
+          stopMeter()
           optsRef.current.onUnavailable?.()
+          return
         }
       }
       last = now
       if (media.current) media.current.raf = requestAnimationFrame(tick)
     }
     media.current = { stream, ctx, raf: requestAnimationFrame(tick) }
-  }, [])
-
-  const stopMeter = useCallback(() => {
-    const m = media.current
-    media.current = null
-    if (!m) return
-    cancelAnimationFrame(m.raf)
-    m.stream.getTracks().forEach((t) => t.stop())
-    void m.ctx.close()
-    level.current = 0
-  }, [])
+  }, [stopMeter])
 
   // Recognition restarts itself when the browser ends it, through this ref.
   const relaunch = useRef<() => void>(() => {})
@@ -173,21 +179,30 @@ export function useStreamingListener(opts: {
     }
     r.onerror = (e) => {
       if (e.error === "no-speech" || e.error === "aborted") return
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      if (e.error === "not-allowed") {
         active.current = false
+        stopMeter()
         optsRef.current.onError("Microphone access was blocked. Allow it in the address bar to talk to Vaani.")
         return
       }
-      if (e.error === "network" || e.error === "language-not-supported") {
+      // "service-not-allowed": the mic works but the recogniser may not be used (Safari with
+      // Siri & Dictation off, some managed Chromes). Whisper only needs the mic.
+      if (e.error === "network" || e.error === "language-not-supported" || e.error === "service-not-allowed") {
         active.current = false
+        stopMeter()
         optsRef.current.onUnavailable?.()
       }
     }
     // Recognition stops after long silences or ~60 s; keep it running while live.
     r.onend = () => {
-      if (rec.current === r) rec.current = null
-      if (active.current) setTimeout(() => relaunch.current(), 150)
-      else setState("off")
+      if (rec.current !== r) return // an older recogniser, already replaced
+      rec.current = null
+      if (!active.current) return setState("off")
+      if (restartTimer.current) clearTimeout(restartTimer.current)
+      restartTimer.current = setTimeout(() => {
+        restartTimer.current = null
+        if (active.current && !rec.current) relaunch.current()
+      }, 150)
     }
     rec.current = r
     try {
@@ -195,19 +210,31 @@ export function useStreamingListener(opts: {
     } catch {
       // "already started": the next onend restarts it.
     }
-  }, [])
+  }, [stopMeter])
 
   useEffect(() => {
     relaunch.current = launch
   }, [launch])
 
+  // A new language while listening: end this recogniser; onend starts one in the new language.
+  useEffect(() => {
+    if (active.current) rec.current?.stop()
+  }, [opts.language])
+
   const start = useCallback(async (): Promise<boolean> => {
     if (active.current) return true
     if (!Ctor()) return false
+    const gen = ++starts.current
     setState("loading")
     try {
       await startMeter()
+      if (gen !== starts.current) {
+        // Turned off while the mic permission prompt was up: never leave the mic open.
+        stopMeter()
+        return false
+      }
     } catch (err) {
+      if (gen !== starts.current) return false
       setState("off")
       const denied = err instanceof Error && /permission|notallowed|denied/i.test(err.name + err.message)
       optsRef.current.onError(denied ? "Microphone access was blocked. Allow it in the address bar to talk to Vaani." : "Couldn't start the microphone.")
@@ -217,10 +244,13 @@ export function useStreamingListener(opts: {
     loudMs.current = 0
     launch()
     return true
-  }, [launch, startMeter])
+  }, [launch, startMeter, stopMeter])
 
   const stop = useCallback(async () => {
+    starts.current++
     active.current = false
+    if (restartTimer.current) clearTimeout(restartTimer.current)
+    restartTimer.current = null
     endpointer.current?.reset()
     setInterim("")
     rec.current?.abort()
@@ -235,12 +265,15 @@ export function useStreamingListener(opts: {
 
   useEffect(
     () => () => {
+      starts.current++
       active.current = false
+      if (restartTimer.current) clearTimeout(restartTimer.current)
       rec.current?.abort()
       stopMeter()
     },
     [stopMeter],
   )
 
-  return { state, start, stop, setBargeInMode, interim, getLevel: () => level.current }
+  const getLevel = useCallback(() => level.current, [])
+  return { state, start, stop, setBargeInMode, interim, getLevel }
 }

@@ -15,7 +15,7 @@ import { DemoWorkspace } from "@/lib/workspace/demo"
 import type { Contact } from "@/lib/workspace/types"
 import type { Conversation } from "@/lib/voice/eleven-agents"
 import { callbackFor } from "@/lib/voice/outbound-rules"
-import { addContact, checkCall, checkReach, finishCall, finishFromWebhook, monthSeconds, publicCall, startCall, startTalk, syncCalls, talkFor, talkStarted, toolCheckTime, toolReportOutcome, type CallInput } from "./outbound"
+import { addContact, talkCallRef, checkCall, checkReach, finishCall, finishFromWebhook, monthSeconds, publicCall, startCall, startTalk, syncCalls, talkFor, talkStarted, toolCheckTime, toolReportOutcome, type CallInput } from "./outbound"
 import { approveProposal, propose, rejectProposal } from "./proposals"
 import { confirmOnCall } from "./call-agent"
 import { buildWorkspace } from "./workspace"
@@ -59,7 +59,7 @@ beforeAll(async () => {
   server = await MongoMemoryServer.create()
   client = await new MongoClient(server.getUri(), CLIENT_OPTIONS).connect()
   process.env.ELEVENLABS_API_KEY = "test-key"
-  process.env.VOICE_TOOL_SECRET = "tool-secret"
+  process.env.VOICE_TOOL_SECRET = "tool-secret-0123456789abcdefghijklmnop"
 }, 120_000)
 afterAll(async () => {
   await client?.close()
@@ -86,6 +86,8 @@ beforeEach(async () => {
   forgetSetupCache()
   delete process.env.VOICE_LINE
   provider.getConversation.mockReset()
+  // A conversation the browser reports is checked to be with our agent.
+  provider.getConversation.mockImplementation(async (id: string) => ({ conversation_id: id, status: "in-progress", agent_id: "agent_1" }))
   mail.sent.splice(0)
   mail.fail = false
   pushes.sent.splice(0)
@@ -118,6 +120,11 @@ async function link(s: SessionDoc, input: Partial<CallInput> & { name: string },
   return startCall(db, s, { purpose: "message", message: "Arpit wanted to check in about Friday.", ...input } as CallInput, { workspace: await wsOf(s), timeZone: TZ, now })
 }
 const callOf = async (id: string) => (await collections(db).outboundCalls.findOne({ _id: id }))!
+/** The signed call id the agent's tools carry in a talk-link conversation. */
+const refOf = async (id: string) => {
+  const c = await callOf(id)
+  return talkCallRef(id, c.talk!.token, c.talk!.starts ?? 1)
+}
 const signed = async () => ({ signed_url: "wss://agent.example/one-time" })
 const talked = (id: string, over: Partial<Conversation> = {}): Conversation => ({
   conversation_id: id,
@@ -148,7 +155,7 @@ const proposalOf = async (id: string) => (await collections(db).proposals.findOn
 async function priyaReports(s: SessionDoc, report: { outcome: string; proposed_time?: string; notes?: string }, input: Partial<CallInput> = {}) {
   const call = await link(s, { name: "Priya Sharma", phone: "+919876543210", purpose: "remind", message: "Arpit is running late.", meetingId: "evt_design", mayReschedule: true, ...input })
   await open(call, "conv_priyatalk1")
-  await toolReportOutcome(db, { call_id: call._id, ...report })
+  await toolReportOutcome(db, { call_id: await refOf(call._id), ...report })
   return (await finish(call._id, talked("conv_priyatalk1")))!
 }
 
@@ -365,7 +372,7 @@ describe("3. time", () => {
   it("check_time: past, clash, off-hours, garbage and free, each said plainly", async () => {
     const me = await owner()
     const call = await link(me, { name: "Priya", phone: "+919876543210", purpose: "remind", message: "Arpit is running late.", meetingId: "evt_design", mayReschedule: true })
-    const check = (date: string, time: string) => toolCheckTime(db, { call_id: call._id, date, time })
+    const check = async (date: string, time: string) => toolCheckTime(db, { call_id: await refOf(call._id), date, time })
     expect(await check("2026-10-01", "09:00")).toEqual({ free: false, say: "That time has already passed. Ask for a time later than now." })
     expect((await callOf(call._id)).outcome).toBeUndefined() // a passed time is never kept
     const clash = await check("2026-10-02", "11:00")
@@ -488,12 +495,12 @@ describe("4. the talk page", () => {
     const me = await owner()
     const call = await link(me, { name: "Priya", phone: "+919876543210", purpose: "remind", message: "Arpit is running late.", meetingId: "evt_design", mayReschedule: true })
     await open(call, "conv_twice00001")
-    await toolCheckTime(db, { call_id: call._id, date: "2026-10-02", time: "15:00" })
-    await toolReportOutcome(db, { call_id: call._id, outcome: "reschedule", proposed_time: "2026-10-02 15:00" })
+    await toolCheckTime(db, { call_id: await refOf(call._id), date: "2026-10-02", time: "15:00" })
+    await toolReportOutcome(db, { call_id: await refOf(call._id), outcome: "reschedule", proposed_time: "2026-10-02 15:00" })
     expect((await callOf(call._id)).outcome).toMatchObject({ kind: "reschedule", proposedStart: "2026-10-02T15:00", free: true })
-    await toolReportOutcome(db, { call_id: call._id, outcome: "reschedule", proposed_time: "2026-10-02 17:30" })
+    await toolReportOutcome(db, { call_id: await refOf(call._id), outcome: "reschedule", proposed_time: "2026-10-02 17:30" })
     expect((await callOf(call._id)).outcome).toEqual({ kind: "reschedule", proposedStart: "2026-10-02T17:30", proposedEnd: "2026-10-02T18:30" }) // not "free": that was another time
-    await toolReportOutcome(db, { call_id: call._id, outcome: "agreed", notes: "Actually 4 is fine." })
+    await toolReportOutcome(db, { call_id: await refOf(call._id), outcome: "agreed", notes: "Actually 4 is fine." })
     expect((await callOf(call._id)).outcome).toEqual({ kind: "agreed", notes: "Actually 4 is fine." })
     const done = await finish(call._id, talked("conv_twice00001", { analysis: analysis("reschedule", { proposed_time: "2026-10-02 15:00" }) }))
     expect(done!.outcome?.kind).toBe("agreed") // what she reported beats the analysis
@@ -505,8 +512,8 @@ describe("4. the talk page", () => {
     const call = await link(me, { name: "Kabir", phone: "+919000000001" })
     await open(call, "conv_lateport01")
     await finish(call._id, talked("conv_lateport01", { analysis: analysis("agreed") }))
-    await expect(toolReportOutcome(db, { call_id: call._id, outcome: "declined" })).rejects.toThrow("That call is over.")
-    await expect(toolCheckTime(db, { call_id: call._id, date: "2026-10-02", time: "15:00" })).rejects.toThrow("That call is over.")
+    await expect(toolReportOutcome(db, { call_id: await refOf(call._id), outcome: "declined" })).rejects.toThrow("That call is over.")
+    await expect(toolCheckTime(db, { call_id: await refOf(call._id), date: "2026-10-02", time: "15:00" })).rejects.toThrow("That call is over.")
     expect((await callOf(call._id)).outcome?.kind).toBe("agreed")
   })
 
@@ -529,7 +536,7 @@ describe("5. what came of it", () => {
     // Declined with no meeting involved: not "can't make it".
     const q = await link(me, { name: "Kabir", phone: "+919000000001", purpose: "ask", message: "Can you send the deck by Friday?" })
     await open(q, "conv_declined01")
-    await toolReportOutcome(db, { call_id: q._id, outcome: "declined", notes: "Not before Monday" })
+    await toolReportOutcome(db, { call_id: await refOf(q._id), outcome: "declined", notes: "Not before Monday" })
     await finish(q._id, talked("conv_declined01"))
     expect((await callbackOf(q._id))!.say).toBe("I spoke to Kabir. They said no. Not before Monday.")
   })
@@ -547,7 +554,7 @@ describe("5. what came of it", () => {
     const call = await link(me, { name: "Priya", phone: "+919876543210", purpose: "ask", message: "Does Friday still work?" })
     expect(call.meeting).toBeUndefined()
     await open(call, "conv_findone001")
-    await toolReportOutcome(db, { call_id: call._id, outcome: "reschedule", proposed_time: "2026-10-02 16:00" })
+    await toolReportOutcome(db, { call_id: await refOf(call._id), outcome: "reschedule", proposed_time: "2026-10-02 16:00" })
     const done = await finish(call._id, talked("conv_findone001"))
     expect(done!.meeting?.id).toBe("evt_design")
     expect((await proposalOf(done!.followUp!.proposalId!)).input).toMatchObject({ eventId: "evt_design", newDate: "2026-10-02", newStartTime: "16:00" })
@@ -559,7 +566,7 @@ describe("5. what came of it", () => {
     await changeCalendar(me, (ws) => ws.createEvent({ title: "Sync with Priya", start: "2026-10-02T15:00", end: "2026-10-02T15:30" }))
     const call = await link(me, { name: "Priya", phone: "+919876543210", purpose: "ask", message: "Does Friday still work?" })
     await open(call, "conv_findtwo001")
-    await toolReportOutcome(db, { call_id: call._id, outcome: "reschedule", proposed_time: "2026-10-02 16:00" })
+    await toolReportOutcome(db, { call_id: await refOf(call._id), outcome: "reschedule", proposed_time: "2026-10-02 16:00" })
     const done = await finish(call._id, talked("conv_findtwo001"))
     expect(done!.meeting).toBeUndefined()
     expect(done!.followUp).toMatchObject({ status: "none" })
@@ -575,7 +582,7 @@ describe("5. what came of it", () => {
     const call = await link(me, { name: "Priya", phone: "+919876543210", purpose: "remind", message: "Arpit is running late.", meetingId: "evt_design", mayReschedule: true })
     await changeCalendar(me, (ws) => ws.deleteEvent("evt_design"))
     await open(call, "conv_deleted001")
-    await toolReportOutcome(db, { call_id: call._id, outcome: "reschedule", proposed_time: "2026-10-02 16:00" })
+    await toolReportOutcome(db, { call_id: await refOf(call._id), outcome: "reschedule", proposed_time: "2026-10-02 16:00" })
     await finish(call._id, talked("conv_deleted001"))
     const cb = (await callbackOf(call._id))!
     expect(cb.question).toBeUndefined()
@@ -623,7 +630,7 @@ describe("6. the user decides", () => {
     const me = await owner()
     const call = await link(me, { name: "Meera", email: "meera@example.com", purpose: "reschedule", message: "Can the design review move?", meetingId: "evt_design" })
     await open(call, "conv_meeraconf1")
-    await toolReportOutcome(db, { call_id: call._id, outcome: "reschedule", proposed_time: "2026-10-02 16:00" })
+    await toolReportOutcome(db, { call_id: await refOf(call._id), outcome: "reschedule", proposed_time: "2026-10-02 16:00" })
     const done = await finish(call._id, talked("conv_meeraconf1"))
     mail.fail = true
     const approved = await approveProposal(db, await fresh(me), done!.followUp!.proposalId!)
@@ -789,5 +796,121 @@ describe("9. what's said and shown", () => {
     await finish(used._id, talked("conv_usedlink01", { analysis: analysis("agreed") }))
     expect(publicCall(await callOf(used._id)).whatsappUrl).toBeNull()
     expect(publicCall(await callOf(used._id)).error).toBeNull()
+  })
+})
+
+describe("10. production gaps", () => {
+  it("the webhook for a talk dropped before anyone spoke leaves the link open (like the sweep does)", async () => {
+    const me = await owner()
+    const call = await link(me, { name: "Kabir", phone: "+919000000001" })
+    await open(call, "conv_hookdrop01")
+    const dropped: Conversation = { conversation_id: "conv_hookdrop01", status: "done", transcript: [{ role: "agent", message: "Hi, this is Vaani.", time_in_call_secs: 0 }], metadata: { call_duration_secs: 3 } }
+    expect(await finishFromWebhook(db, dropped, ist("10:06"))).toBe(true)
+    const after = await callOf(call._id)
+    expect(after.status).toBe("calling")
+    expect(after.conversationId).toBeUndefined()
+    expect((await talkFor(db, call.talk!.token, ist("10:07")))!.state).toBe("open")
+    expect(pushes.sent.filter((p) => p.tag === "outbound-call")).toHaveLength(0)
+    // They open it again and talk: that one settles it.
+    await open(call, "conv_hookdrop02", ist("10:10"))
+    expect(await finishFromWebhook(db, talked("conv_hookdrop02", { analysis: analysis("agreed") }), ist("10:15"))).toBe(true)
+    expect((await callOf(call._id)).status).toBe("done")
+    // A late replay of the first, dropped one changes nothing.
+    expect(await finishFromWebhook(db, dropped, ist("10:16"))).toBe(false)
+    expect((await callOf(call._id)).outcome?.kind).toBe("agreed")
+  })
+
+  it("a link reopened hours after it was first opened isn't cut off mid-conversation by the sweep", async () => {
+    const me = await owner()
+    const call = await link(me, { name: "Kabir", phone: "+919000000001" })
+    await open(call, "conv_firstopen1", ist("10:05"))
+    provider.getConversation.mockResolvedValueOnce({ conversation_id: "conv_firstopen1", status: "done", transcript: [] })
+    await checkCall(db, await callOf(call._id), ist("10:07"))
+    // Back at 13:00, talking for a minute when the sweep looks.
+    await open(call, "conv_laterone01", ist("13:00"))
+    provider.getConversation.mockResolvedValue({ conversation_id: "conv_laterone01", status: "in-progress", transcript: [{ role: "user", message: "Hi", time_in_call_secs: 2 }] })
+    const during = await checkCall(db, await callOf(call._id), ist("13:01"))
+    expect(during.status).toBe("calling")
+    await toolReportOutcome(db, { call_id: await refOf(call._id), outcome: "agreed" })
+    // Still stuck "in progress" long after any talk could last: then it's settled.
+    const stuck = await checkCall(db, await callOf(call._id), ist("13:20"))
+    expect(stuck.status).not.toBe("calling")
+  })
+
+  it("a crash right after the finish was claimed: the next sweep still makes the call-back, the change and the notification, once", async () => {
+    const me = await owner()
+    const call = await link(me, { name: "Priya", phone: "+919876543210", purpose: "remind", message: "Arpit is running late.", meetingId: "evt_design", mayReschedule: true })
+    await open(call, "conv_crashed001")
+    await toolReportOutcome(db, { call_id: await refOf(call._id), outcome: "reschedule", proposed_time: "2026-10-02 16:00" })
+    const conv = talked("conv_crashed001")
+    // The database fails on the first write after the claim (the call-back), as if the function died there.
+    const proto = Object.getPrototypeOf(collections(db).callBriefings) as { insertOne: (...a: unknown[]) => Promise<unknown> }
+    const original = proto.insertOne
+    let failed = false
+    const insert = vi.spyOn(proto, "insertOne").mockImplementation(function (this: { collectionName: string }, ...args: unknown[]) {
+      if (!failed && this.collectionName === "call_briefings") {
+        failed = true
+        return Promise.reject(new Error("connection reset"))
+      }
+      return original.apply(this, args)
+    })
+    await expect(finishCall(db, await callOf(call._id), conv, ist("10:30"))).rejects.toThrow("connection reset")
+    insert.mockRestore()
+    expect((await callOf(call._id)).status).toBe("done")
+    expect(await callbackOf(call._id)).toBeUndefined()
+    // Two sweeps a minute later (overlapping schedulers): finished once.
+    await Promise.all([syncCalls(db, { now: ist("10:32") }), syncCalls(db, { now: ist("10:32") })])
+    expect((await callbackOf(call._id))!.question).toBe("Shall I move it to tomorrow at 4 pm and let Priya know?")
+    expect(await collections(db).proposals.countDocuments()).toBe(1)
+    expect(await collections(db).callBriefings.countDocuments({ "callback.callId": call._id })).toBe(1)
+    expect(pushes.sent.filter((p) => p.tag === "outbound-call")).toHaveLength(1)
+    expect((await callOf(call._id)).followUp?.status).toBe("waiting")
+    await syncCalls(db, { now: ist("10:40") })
+    expect(await collections(db).proposals.countDocuments()).toBe(1)
+    expect(pushes.sent.filter((p) => p.tag === "outbound-call")).toHaveLength(1)
+  })
+})
+
+describe("11. a talk link can't be turned against the user", () => {
+  it("the agent's tools act only on the signed id of that conversation: a bare or forged call id is refused", async () => {
+    const me = await owner()
+    const call = await link(me, { name: "Priya", phone: "+919876543210", purpose: "remind", message: "Arpit is running late.", meetingId: "evt_design", mayReschedule: true })
+    await open(call, "conv_signed0001")
+    await expect(toolReportOutcome(db, { call_id: call._id, outcome: "declined" })).rejects.toThrow("Unknown call.")
+    await expect(toolReportOutcome(db, { call_id: `${call._id}~1~${"A".repeat(22)}`, outcome: "declined" })).rejects.toThrow("Unknown call.")
+    // Another call's signature doesn't fit this one.
+    const other = await link(me, { name: "Kabir", phone: "+919000000001" })
+    await open(other, "conv_signed0002")
+    const otherRef = await refOf(other._id)
+    await expect(toolReportOutcome(db, { call_id: `${call._id}${otherRef.slice(other._id.length)}`, outcome: "declined" })).rejects.toThrow("Unknown call.")
+    await toolReportOutcome(db, { call_id: await refOf(call._id), outcome: "agreed" })
+    expect((await callOf(call._id)).outcome?.kind).toBe("agreed")
+  })
+
+  it("a conversation with someone else's agent is never recorded", async () => {
+    const me = await owner()
+    const call = await link(me, { name: "Kabir", phone: "+919000000001" })
+    await startTalk(db, call.talk!.token, { signed }, ist("10:05"))
+    const theirs = async (id: string) => ({ conversation_id: id, status: "in-progress" as const, agent_id: "agent_someone_else" })
+    expect(await talkStarted(db, call.talk!.token, "conv_notours0001", ist("10:05"), { conversation: theirs, wait: async () => {} })).toBe(false)
+    const unknown = async () => {
+      throw new Error("404")
+    }
+    expect(await talkStarted(db, call.talk!.token, "conv_notours0002", ist("10:05"), { conversation: unknown, wait: async () => {} })).toBe(false)
+    expect((await callOf(call._id)).conversationId).toBeUndefined()
+    // Ours, listed a moment late: still recorded.
+    let tries = 0
+    const late = async (id: string) => (++tries < 2 ? Promise.reject(new Error("404")) : { conversation_id: id, status: "in-progress" as const, agent_id: "agent_1" })
+    expect(await talkStarted(db, call.talk!.token, "conv_oursslow001", ist("10:05"), { conversation: late, wait: async () => {} })).toBe(true)
+  })
+
+  it("check_time looks at most two weeks ahead and only a few times per conversation", async () => {
+    const me = await owner()
+    const call = await link(me, { name: "Priya", phone: "+919876543210", purpose: "remind", message: "Arpit is running late.", meetingId: "evt_design", mayReschedule: true })
+    await open(call, "conv_checks00001")
+    const ref = await refOf(call._id)
+    expect((await toolCheckTime(db, { call_id: ref, date: "2026-11-30", time: "15:00" })).say).toMatch(/too far ahead/)
+    for (let i = 0; i < 8; i++) expect((await toolCheckTime(db, { call_id: ref, date: "2026-10-02", time: "15:00" })).free).toBe(true)
+    expect(await toolCheckTime(db, { call_id: ref, date: "2026-10-02", time: "15:00" })).toEqual({ free: false, say: "Say you'll check with them and get back about the time." })
   })
 })

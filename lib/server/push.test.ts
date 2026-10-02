@@ -131,6 +131,28 @@ describe("runProactivePass", () => {
   })
 })
 
+describe("passes cut short by the deadline", () => {
+  it("the subscriptions that waited longest go first, so nobody is starved", async () => {
+    const a = await subscribed()
+    const b = await createSession(db, "Asia/Kolkata", NOW)
+    await saveSubscription(db, b, { ...SUB, endpoint: SUB.endpoint + "b" }, { timeZone: "Asia/Kolkata", lang: "en" }, NOW)
+    const send: Sender = async () => {
+      await new Promise((r) => setTimeout(r, 40))
+      return "ok"
+    }
+    // A pass with time for only one (the first send outlasts the deadline), twice: each subscription gets its turn.
+    await runProactivePass(db, send, at("2026-09-25T04:15:00Z"), { deadline: Date.now() + 10 })
+    expect((await collections(db).pushSubs.find({ processedAt: { $exists: true } }).toArray()).length).toBe(1)
+    await runProactivePass(db, send, at("2026-09-25T04:16:00Z"), { deadline: Date.now() + 10 })
+    const after = await collections(db).pushSubs.find({}).toArray()
+    expect(new Set(after.map((x) => x.processedAt?.toISOString())).size).toBe(2)
+    // The pass with no time left does nothing.
+    const none = await runProactivePass(db, send, at("2026-09-25T04:17:00Z"), { deadline: Date.now() - 1 })
+    expect(none.subscriptions).toBe(0)
+    void a
+  })
+})
+
 describe("createWebPushSender", () => {
   let https: Server
   let port = 0

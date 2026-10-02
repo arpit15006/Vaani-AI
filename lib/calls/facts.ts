@@ -63,6 +63,8 @@ export interface CallFacts {
   /** The calendar or inbox couldn't be read (never say "clear" then). */
   calendarUnavailable: boolean
   inboxUnavailable: boolean
+  /** The Google connection has expired: the user has to reconnect (not a passing hiccup). */
+  reconnect?: boolean
   /** More unread mail than was fetched: say "at least". */
   unreadAtLeast: boolean
   /** Nothing unread: the latest emails, newest first, so the inbox section still says something useful. */
@@ -87,6 +89,8 @@ export interface FactsInput {
   inboxOk?: boolean
   /** The unread list hit its limit: there may be more. */
   unreadCapped?: boolean
+  /** Google said the connection has expired. */
+  reconnect?: boolean
 }
 
 /** All day, or long enough (or started earlier) that it isn't a meeting at a time today. */
@@ -221,6 +225,7 @@ export function buildCallFacts(i: FactsInput): CallFacts {
     earlier: allTimed.length - timed.length,
     calendarUnavailable: i.calendarOk === false,
     inboxUnavailable: i.inboxOk === false,
+    ...(i.reconnect && { reconnect: true }),
     unreadAtLeast: Boolean(i.unreadCapped) && emails.length > 0,
     recap: emails.length === 0 ? (i.recent ?? []).slice(0, 3).map((m) => ({ from: displayName(m.from), subject: spoken(m.subject) || "no subject", when: spokenWhen(m.receivedAt, date) })) : [],
   }

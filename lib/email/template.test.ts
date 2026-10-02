@@ -55,3 +55,14 @@ describe("renderEmail", () => {
     expect(text).toContain("Written by Vaani, Arpit's AI assistant")
   })
 })
+
+describe("on a narrow phone", () => {
+  it("the signature card fits: fluid widths and long addresses wrap", async () => {
+    const { renderEmail } = await import("./template")
+    const { html } = renderEmail({ subject: "Hi", body: "Hello", sender: { name: "Arpit Kumar Patel", email: "a.very.long.address.that.goes.on.and.on@some-long-company-domain.example" }, logoSrc: "cid:x" })
+    const sig = html.slice(html.indexOf('class="v-sig"') - 200, html.indexOf("</table>", html.indexOf('class="v-sig"')))
+    expect(sig).toContain("max-width:100%")
+    expect(sig).toContain("table-layout:fixed")
+    expect(sig).toContain("word-break:break-all")
+  })
+})

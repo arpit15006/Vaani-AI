@@ -3,6 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { getToolName, type DynamicToolUIPart, type ToolUIPart } from "ai"
 import {
+  Brain,
+  BrainCog,
+  CalendarSearch,
+  ClipboardList,
+  ListChecks,
   CalendarDays,
   CalendarPlus,
   CalendarX,
@@ -46,6 +51,12 @@ const TOOL_ICONS: Record<string, typeof Mail> = {
   list_routines: Repeat,
   delete_routine: Repeat,
   call_contact: MessagesSquare,
+  find_free_slots: CalendarSearch,
+  remember: Brain,
+  forget: BrainCog,
+  meeting_prep: ClipboardList,
+  make_plan: ListChecks,
+  propose_changes: ShieldCheck,
 }
 
 function formatWhen(local?: string) {
@@ -200,7 +211,7 @@ export function EmailCountdown({ id, sendAt, status, onAction }: { id: string; s
     return (
       <span className="flex items-center gap-2">
         <span className="text-muted-foreground">sending in {left}s</span>
-        <button className="font-medium underline-offset-2 hover:underline" onClick={() => onAction("cancel", id)}>
+        <button type="button" className="-my-1.5 cursor-pointer rounded-full px-1.5 py-1.5 font-medium underline-offset-2 hover:underline" onClick={() => onAction("cancel", id)}>
           Cancel
         </button>
       </span>
@@ -225,8 +236,11 @@ export function ToolCall({
   onAction,
   onRespond,
   sender,
+  stalled,
 }: {
   part: AnyToolPart
+  /** Nothing is running this step any more: the turn was stopped, or its request failed. */
+  stalled?: "stopped" | "failed"
   /** Who an email goes out on behalf of, for the preview. */
   sender?: EmailSender
   /** Resolves an event id to its title, for approval cards. */
@@ -239,6 +253,11 @@ export function ToolCall({
   onRespond: (approvalId: string, approved: boolean) => void
 }) {
   const name = getToolName(part)
+  // Refused or failed: the WhatsApp tab opened on approval has nothing to show.
+  const deadContact = part.type === "tool-call_contact" && (part.state === "output-error" || part.state === "output-denied")
+  useEffect(() => {
+    if (deadContact) closeWhatsAppTab(part.toolCallId)
+  }, [deadContact, part.toolCallId])
   const meta = { label: TOOL_LABELS[name] ?? name, icon: TOOL_ICONS[name] ?? CircleAlert }
   const Icon = meta.icon
   const input = (part.input ?? {}) as Record<string, unknown>
@@ -285,8 +304,12 @@ export function ToolCall({
         : part.state === "output-denied" || (part.state === "approval-responded" && part.approval?.approved === false)
           ? { text: "rejected by you", tone: "text-muted-foreground" }
           : part.state === "approval-requested"
-            ? { text: "skipped", tone: "text-muted-foreground" }
-          : { text: "running", tone: "text-muted-foreground" }
+            ? { text: "not answered", tone: "text-muted-foreground" }
+          : part.state === "approval-responded" && stalled === "failed"
+            ? { text: "approved, not sent yet", tone: "text-muted-foreground" }
+            : stalled && part.state !== "approval-responded"
+              ? { text: "stopped", tone: "text-muted-foreground" }
+              : { text: "running", tone: "text-muted-foreground" }
 
   const running = status.text === "running"
 
@@ -299,9 +322,6 @@ export function ToolCall({
     const c = output.calling
     return <TalkLinkResult toolCallId={part.toolCallId} name={c.name} emailed={Boolean(c.emailed)} whatsappUrl={c.whatsappUrl ?? null} />
   }
-  // Refused or failed: the WhatsApp tab opened on approval has nothing to show.
-  if (part.type === "tool-call_contact" && (part.state === "output-error" || part.state === "output-denied")) closeWhatsAppTab(part.toolCallId)
-
   // A phone call she's placing: the result arrives later, by her calling you back.
   if (output?.calling) {
     return (
@@ -344,7 +364,7 @@ export function ToolCall({
         ) : (
           <>
             <span className="text-emerald-600 dark:text-emerald-400">approved · done</span>
-            <button className="font-medium underline-offset-2 hover:underline" onClick={() => onAction("undo", output.actionId!)}>
+            <button type="button" className="-my-1.5 cursor-pointer rounded-full px-1.5 py-1.5 font-medium underline-offset-2 hover:underline" onClick={() => onAction("undo", output.actionId!)}>
               Undo
             </button>
           </>

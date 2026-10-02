@@ -202,7 +202,7 @@ struct TodayView: View {
         if settings.hasPerDay {
             out.append(("usual", "Usually \(CallTime.spoken(settings.time))", nil))
             for (day, time) in (settings.perDay ?? [:]).sorted(by: { $0.key < $1.key }) {
-                if let d = Int(day), settings.days.contains(d) { out.append(("d\(day)", "\(names[d]) \(CallTime.spoken(time))", nil)) }
+                if let d = Int(day), (0..<7).contains(d), settings.days.contains(d) { out.append(("d\(day)", "\(names[d]) \(CallTime.spoken(time))", nil)) }
             }
         }
         let f = DateFormatter()
@@ -327,6 +327,10 @@ struct TodayView: View {
                         testMessage = error.localizedDescription
                     }
                     testing = false
+                    // "Calling in 8 seconds" is only true for a moment.
+                    let shown = testMessage
+                    try? await Task.sleep(for: .seconds(20))
+                    if testMessage == shown { testMessage = nil }
                 }
             } label: {
                 HStack(spacing: 10) {
@@ -345,6 +349,7 @@ struct TodayView: View {
                 app.startCall(test: false)
             } label: {
                 Label("Hear today's briefing now", systemImage: "play.fill")
+                    .multilineTextAlignment(.center)
                     .font(Theme.sans(16, .medium))
                     .frame(maxWidth: .infinity, minHeight: 52)
             }
@@ -395,6 +400,6 @@ enum CallTime {
         if set == [0, 6] { return "Weekends" }
         if set == [1, 2, 3, 4, 5, 6] { return "Mon to Sat" }
         let names = Calendar.current.shortWeekdaySymbols
-        return days.sorted().map { names[$0] }.joined(separator: ", ")
+        return days.sorted().compactMap { names[safe: $0] }.joined(separator: ", ")
     }
 }

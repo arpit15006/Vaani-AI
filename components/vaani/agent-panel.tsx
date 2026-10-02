@@ -116,7 +116,7 @@ export function AgentPanel({
         <MorningCallPanel />
       </CollapsibleSection>
       <CollapsibleSection id="calls" icon={MessagesSquare} title="Conversations she has for you" hint="Ask in chat: 'reach out to Priya about tomorrow'. She sends a link by email or WhatsApp, and shows you what she'll say first.">
-        <CallsPanel />
+        <CallsPanel version={memoryVersion} />
       </CollapsibleSection>
       <CollapsibleSection
         id="approvals"

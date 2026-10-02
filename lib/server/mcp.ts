@@ -39,7 +39,10 @@ export function buildMcpServer(db: Db, session: SessionDoc, token: McpTokenDoc) 
       { description: String(tools[name].description), inputSchema: shape(name), annotations: { readOnlyHint: true, openWorldHint: name === "web_search" } },
       async (input) => {
         try {
-          return text(await tools[name].execute!(input, { toolCallId: `mcp_${name}`, messages: [], context: {} }))
+          const output = await tools[name].execute!(input, { toolCallId: `mcp_${name}`, messages: [], context: {} })
+          // The same view a model gets in the chat (calendar text marked as data).
+          const forModel = tools[name].toModelOutput ? await tools[name].toModelOutput!({ toolCallId: `mcp_${name}`, input, output }) : null
+          return text(forModel && forModel.type === "json" ? forModel.value : output)
         } catch (err) {
           return text(err instanceof Error ? err.message : "Failed", true)
         }

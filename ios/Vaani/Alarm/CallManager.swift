@@ -95,6 +95,7 @@ final class CallManager: NSObject {
         session?.end()
         activeCall = nil
         audioActive = false
+        AppAudio.systemCallActive = false
     }
 
     // MARK: Incoming
@@ -110,10 +111,19 @@ final class CallManager: NSObject {
         callID = id
         session = nil
         answered = false
+        // From now the system call owns the audio: anything else in the app leaves the session alone.
+        AppAudio.systemCallActive = true
         provider.reportNewIncomingCall(with: uuid, update: Self.incoming) { [weak self] error in
             // PushKit's completion may be called from any thread.
             completion.run()
-            if error != nil { Task { @MainActor in self?.activeCall = nil } }
+            guard error != nil else { return }
+            Task { @MainActor in
+                guard let self, self.activeCall == uuid else { return }
+                self.activeCall = nil
+                self.unansweredTimer?.cancel()
+                AppAudio.systemCallActive = false
+                // Do Not Disturb or a blocked caller refused the call: the backup alarm still rings.
+            }
         }
         // Backup: if this call can't be heard (Silent, Focus), an alarm rings three minutes later.
         Task { try? await AlarmBook.scheduleBackup(at: Date().addingTimeInterval(180), callID: id) }
@@ -162,6 +172,11 @@ final class CallManager: NSObject {
         let s = CallSession(test: callID == "test", callID: callID == "today" ? nil : callID, callKit: true, api: api())
         // She's done (or you said goodbye): hang up a moment later, like a person would.
         s.onEnd = { [weak self] in Task { try? await Task.sleep(for: .seconds(1)); self?.hangUp() } }
+        // Muted in the app: the system call screen shows it too.
+        s.onMute = { [weak self] muted in
+            guard let self, let call = self.activeCall else { return }
+            self.controller.request(CXTransaction(action: CXSetMutedCallAction(call: call, muted: muted))) { _ in }
+        }
         self.session = s
         Task {
             await s.connect()
@@ -184,6 +199,14 @@ extension CallManager: PKPushRegistryDelegate {
             self.canRingAsCall = true
             if !was { self.onCanRingAsCall?() }
             Task { await self.uploadToken() }
+        }
+    }
+
+    /// Apple took the token back (the app was reinstalled or restored): no calls reach it until a new one comes.
+    nonisolated func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
+        MainActor.assumeIsolated {
+            UserDefaults.standard.removeObject(forKey: Self.tokenKey)
+            self.canRingAsCall = false
         }
     }
 
@@ -225,6 +248,23 @@ extension CallManager: CXProviderDelegate {
 
     nonisolated func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
         MainActor.assumeIsolated { self.audioActive = false }
+    }
+
+    /// The system call screen's (or the lock screen's) mute button.
+    nonisolated func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
+        let muted = action.isMuted
+        MainActor.assumeIsolated {
+            if let s = self.session, s.muted != muted { s.toggleMute() }
+        }
+        action.fulfill()
+    }
+
+    /// Hold isn't offered (supportsHolding is false), but a second call can still ask: the conversation ends.
+    nonisolated func provider(_ provider: CXProvider, perform action: CXSetHeldCallAction) {
+        if action.isOnHold {
+            MainActor.assumeIsolated { self.hangUp() }
+        }
+        action.fulfill()
     }
 }
 

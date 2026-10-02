@@ -48,10 +48,10 @@ async function reset() {
   await page.goto(BASE + "/chat")
   await page.getByRole("heading", { name: /namaste/i }).or(page.locator("[data-role]").first()).first().waitFor({ timeout: 30_000 })
   if (await page.getByTitle("Reset demo").isVisible().catch(() => false)) {
-    await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/session/reset")), page.getByTitle("Reset demo").click()])
+    await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/session/reset")), page.getByTitle("Reset demo").click().then(() => page.getByTestId("confirm-reset").click())])
   } else {
     await page.getByRole("button", { name: "Workspace" }).click()
-    await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/session/reset")), page.getByTitle("Reset demo").click()])
+    await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/session/reset")), page.getByTitle("Reset demo").click().then(() => page.getByTestId("confirm-reset").click())])
     await page.getByRole("button", { name: "Chat" }).click()
   }
   await page.getByRole("heading", { name: /namaste/i }).waitFor({ timeout: 30_000 })

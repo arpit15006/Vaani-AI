@@ -41,7 +41,9 @@ function buildChain(): ChainEntry[] {
     })
   }
   groqModel("openai/gpt-oss-20b", "low")
-  groqModel("qwen/qwen3.8-27b", "none")
+  // Qwen 3.8 27B was dropped from the default chain: as a fallback it made up calendar entries and
+  // ignored tool results. A model can still be added at the end with GROQ_EXTRA_MODEL.
+  if (process.env.GROQ_EXTRA_MODEL) groqModel(process.env.GROQ_EXTRA_MODEL, process.env.GROQ_EXTRA_MODEL.includes("gpt-oss") ? "low" : "none")
   if (google) {
     // The "-latest" alias follows Google's current Flash-Lite, so a model retirement
     // can't take Vaani down (a retired Groq model ID is what killed Vaani 1.0).

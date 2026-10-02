@@ -57,7 +57,22 @@ struct PeopleView: View {
     private var list: some View {
         List {
             Section {
-                if app.voice == nil {
+                if app.voice == nil, let problem = app.voiceProblem {
+                    // Couldn't load (offline, the server): say so, and try again on a tap, never a spinner forever.
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label(problem, systemImage: "wifi.exclamationmark")
+                            .font(Theme.sans(15))
+                            .foregroundStyle(Theme.secondary)
+                        Button {
+                            Task { await app.loadVoice() }
+                        } label: {
+                            Text("Try again").font(Theme.sans(15, .semibold)).frame(minHeight: 44)
+                        }
+                        .buttonStyle(.glass)
+                    }
+                    .padding(.vertical, 4)
+                    .listRowBackground(Color.white.opacity(0.04))
+                } else if app.voice == nil {
                     HStack(spacing: 10) {
                         ProgressView()
                         Text("Checking…").font(Theme.sans(15)).foregroundStyle(Theme.secondary)

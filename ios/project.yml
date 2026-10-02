@@ -39,7 +39,7 @@ targets:
         NSSupportsLiveActivities: true
         NSAlarmKitUsageDescription: Vaani rings you at the time you choose with your morning briefing, even on Silent.
         NSCameraUsageDescription: Scan the pairing code shown in Vaani on the web.
-        NSMicrophoneUsageDescription: So you can answer Vaani on the call ("call me back in ten minutes", "reply to Priya"). She only listens right after she asks you something, and nothing is recorded.
+        NSMicrophoneUsageDescription: So you can talk with Vaani on the morning call and in Talk ("call me back in ten minutes", "reply to Priya"). She listens only while you're in a conversation with her, and nothing is recorded.
         NSSpeechRecognitionUsageDescription: Vaani understands your answers on the call on your iPhone. Nothing you say is recorded or stored.
         NSUserActivityTypes: [INStartCallIntent]
         ITSAppUsesNonExemptEncryption: false

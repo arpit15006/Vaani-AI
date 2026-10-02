@@ -155,7 +155,10 @@ struct RingSoundPicker: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .sensoryFeedback(.selection, trigger: selected)
-        .onDisappear { player?.stop() }
+        .onDisappear {
+            player?.stop()
+            AppAudio.release()
+        }
     }
 
     private func row(_ sound: RingSound) -> some View {
@@ -185,6 +188,8 @@ struct RingSoundPicker: View {
     /// A few seconds of the sound. The iPhone default can't be played by apps, so there's nothing to preview.
     private func preview(_ sound: RingSound) {
         player?.stop()
+        // Not over a system call's audio.
+        guard CallManager.shared.activeCall == nil else { return }
         guard let file = sound.file, let url = Bundle.main.url(forResource: (file as NSString).deletingPathExtension, withExtension: "caf") else {
             playing = nil
             return

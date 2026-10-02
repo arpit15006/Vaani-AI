@@ -204,6 +204,7 @@ nonisolated struct Proposal: Codable, Equatable, Identifiable, Sendable {
         case "send_email": "paperplane.fill"
         case "delete_event": "calendar.badge.minus"
         case "create_event": "calendar.badge.plus"
+        case "call_contact": "person.wave.2.fill"
         default: "calendar.badge.clock"
         }
     }
@@ -236,12 +237,13 @@ nonisolated struct CallPlan: Codable, Equatable, Sendable {
 nonisolated struct PairResult: Codable, Sendable {
     struct Owner: Codable, Sendable {
         let name: String
-        let email: String
+        /// No longer sent by newer servers.
+        var email: String? = nil
     }
 
     let token: String
     let owner: Owner
-    let mode: String
+    var mode: String? = nil
 }
 
 nonisolated struct ServerError: Codable, Sendable {
@@ -393,6 +395,8 @@ nonisolated struct OutboundCall: Codable, Equatable, Identifiable, Sendable {
     var emailed: Bool? = nil
     /// Opens WhatsApp with the talk link's message filled in, for you to send.
     var whatsappUrl: String? = nil
+    /// A way of reaching them that was asked for but didn't go ("No WhatsApp: I don't have a number for Priya.").
+    var note: String? = nil
 
     /// Still on the line, or about to be: worth polling.
     var isLive: Bool { status == "queued" || status == "calling" }

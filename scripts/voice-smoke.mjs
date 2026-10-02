@@ -52,7 +52,7 @@ async function run(wav, name, steps) {
     await page.goto(BASE + "/chat")
     await page.getByRole("heading", { name: /namaste/i }).waitFor({ timeout: 20_000 })
     // Fresh sandbox and chat for every run.
-    await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/session/reset")), page.getByTitle("Reset demo").click()])
+    await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/session/reset")), page.getByTitle("Reset demo").click().then(() => page.getByTestId("confirm-reset").click())])
     await page.getByRole("heading", { name: /namaste/i }).waitFor({ timeout: 20_000 })
     const started = Date.now()
     await page.getByTitle("Talk to Vaani").click()

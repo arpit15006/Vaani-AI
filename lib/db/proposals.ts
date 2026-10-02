@@ -22,7 +22,17 @@ export async function createProposal(
   return doc
 }
 
-export async function listProposals(db: Db, sessionId: string, opts: { status?: ProposalStatus[]; limit?: number } = {}): Promise<ProposalDoc[]> {
+/** An approval that started running and never finished (the request was cut off) after this long is settled. */
+export const STUCK_RUNNING_MS = 5 * 60_000
+export const INTERRUPTED = "This was interrupted while it ran, so it may or may not have happened. Check before trying again."
+
+export async function listProposals(db: Db, sessionId: string, opts: { status?: ProposalStatus[]; limit?: number; now?: Date } = {}): Promise<ProposalDoc[]> {
+  const now = opts.now ?? new Date()
+  // Never "running" forever on the card.
+  await collections(db).proposals.updateMany(
+    { sessionId, status: "running", updatedAt: { $lt: new Date(now.getTime() - STUCK_RUNNING_MS) } },
+    { $set: { status: "failed", error: INTERRUPTED, updatedAt: now, expiresAt: new Date(now.getTime() + SESSION_TTL_MS) } },
+  )
   return collections(db)
     .proposals.find({ sessionId, ...(opts.status && { status: { $in: opts.status } }) })
     .sort({ createdAt: -1 })

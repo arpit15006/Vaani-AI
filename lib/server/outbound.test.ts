@@ -27,7 +27,7 @@ beforeAll(async () => {
   server = await MongoMemoryServer.create()
   client = await new MongoClient(server.getUri(), CLIENT_OPTIONS).connect()
   process.env.ELEVENLABS_API_KEY = "test-key"
-  process.env.VOICE_TOOL_SECRET = "tool-secret"
+  process.env.VOICE_TOOL_SECRET = "tool-secret-0123456789abcdefghijklmnop"
 }, 120_000)
 afterAll(async () => {
   await client?.close()
@@ -40,6 +40,8 @@ beforeEach(async () => {
   const { forgetSetupCache } = await import("./outbound")
   forgetSetupCache()
   provider.getConversation.mockReset()
+  // A conversation the browser reports is checked to be with our agent.
+  provider.getConversation.mockImplementation(async (id: string) => ({ conversation_id: id, status: "in-progress", agent_id: "agent_1" }))
 })
 
 const TZ = "Asia/Kolkata"
@@ -230,9 +232,14 @@ describe("the tools she calls from the line", () => {
   })
 
   it("guards the tool route with the shared key", () => {
-    expect(toolKeyOk("tool-secret")).toBe(true)
-    expect(toolKeyOk("tool-secre")).toBe(false)
+    expect(toolKeyOk("tool-secret-0123456789abcdefghijklmnop")).toBe(true)
+    expect(toolKeyOk("tool-secret-0123456789abcdefghijklmno")).toBe(false)
     expect(toolKeyOk(null)).toBe(false)
+    // A secret too short to be one is treated as not set.
+    const before = process.env.VOICE_TOOL_SECRET
+    process.env.VOICE_TOOL_SECRET = "short"
+    expect(toolKeyOk("short")).toBe(false)
+    process.env.VOICE_TOOL_SECRET = before
   })
 })
 
@@ -653,7 +660,9 @@ describe("a talk link by email or WhatsApp, talked through in the browser (free)
 
     const s1 = await startTalk(db, token, { signed }, ist("10:05"))
     expect(s1.signedUrl).toBe("wss://agent.example/one-time")
-    expect(s1.dynamicVariables).toMatchObject({ call_id: call._id, contact_name: "Priya", user_name: "Arpit Patel" })
+    expect(s1.dynamicVariables).toMatchObject({ contact_name: "Priya", user_name: "Arpit Patel" })
+    // The call id the browser carries is signed for this start.
+    expect(s1.dynamicVariables.call_id).toMatch(new RegExp(`^${call._id}~1~[A-Za-z0-9_-]{22}$`))
     expect(s1.overrides).toEqual({ tts: { voiceId: "voiceXYZ" } })
     expect(await talkStarted(db, token, "conv_abcdefgh1")).toBe(true)
     expect(await talkStarted(db, token, "not a conversation")).toBe(false)

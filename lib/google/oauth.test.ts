@@ -59,6 +59,21 @@ describe("Google OAuth", () => {
     spy.mockRestore()
   })
 
+  it("reads made at the same moment share one refresh", async () => {
+    let n = 0
+    const spy = vi.spyOn(OAuth2Client.prototype, "getAccessToken").mockImplementation(async function (this: OAuth2Client) {
+      await new Promise((r) => setTimeout(r, 30))
+      this.credentials.expiry_date = Date.now() + 3600_000
+      return { token: `access-${++n}`, res: null }
+    } as never)
+    const sid = `s_${randomBytes(4).toString("hex")}`
+    const sealed = encryptSecret("refresh-shared")
+    const tokens = await Promise.all([googleAccessToken(sid, sealed), googleAccessToken(sid, sealed), googleAccessToken(sid, sealed)])
+    expect(tokens).toEqual(["access-1", "access-1", "access-1"])
+    expect(n).toBe(1)
+    spy.mockRestore()
+  })
+
   it("derives the callback URL from the request origin", () => {
     expect(redirectUriFor(new Request("https://vaani-ai-pi.vercel.app/api/google/connect"))).toBe("https://vaani-ai-pi.vercel.app/api/google/callback")
   })

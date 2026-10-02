@@ -13,12 +13,14 @@ import { addDepth, writeScript } from "@/lib/calls/script"
 import { collections } from "@/lib/db/mongo"
 import type { CallBriefingDoc, CallFollowUps, CallSettingsDoc, DeviceTokenDoc, SessionDoc } from "@/lib/db/schema"
 import { SESSION_TTL_MS, touchSession } from "@/lib/db/sessions"
-import { hitLimit } from "@/lib/db/rate-limit"
+import { hitLimit, peekLimit } from "@/lib/db/rate-limit"
 import { cached, cacheKey } from "@/lib/db/tool-cache"
 import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
 import { getWeather } from "@/lib/weather"
+import { GoogleAuthExpiredError } from "@/lib/workspace/google"
 import type { VoipSender } from "./apns"
 import { sendToSession, type Sender } from "./push"
+import { BACKGROUND_DAILY_LIMIT } from "./routines"
 import { triageSession } from "./triage"
 import { buildWorkspace } from "./workspace"
 
@@ -128,6 +130,8 @@ export async function buildBriefing(
     ws.listEmails({ primaryOnly: true, limit: 3 }),
   ])
   const mail = unread.status === "fulfilled" ? unread.value : []
+  // An expired Google connection won't fix itself: the call tells them to reconnect (from the template, no model).
+  const reconnect = [events, unread].some((r) => r.status === "rejected" && r.reason instanceof GoogleAuthExpiredError)
   const triaged = await collections(db)
     .triage.find({ sessionId: session._id, emailId: { $in: mail.map((m) => m.id) } })
     .toArray()
@@ -144,9 +148,10 @@ export async function buildBriefing(
     calendarOk: events.status === "fulfilled",
     inboxOk: unread.status === "fulfilled",
     unreadCapped: mail.length >= UNREAD_LIMIT,
+    reconnect,
   })
   // Real Gmail never goes to a provider that may train on it (see getModel).
-  let model = opts.model
+  let model = reconnect ? null : opts.model
   if (model === undefined) {
     try {
       model = getModel({ privateData: Boolean(session.google) })
@@ -155,7 +160,8 @@ export async function buildBriefing(
     }
   }
   const script = await writeScript(model, facts, { timeoutMs: opts.scriptTimeoutMs, attempts: opts.attempts })
-  if (script.by === "template" && script.problems.length) console.warn("[vaani] call script fell back to the template:", script.problems.join(" | "))
+  // How many problems, never what they were: they quote names and subjects from the user's mail.
+  if (script.by === "template" && script.problems.length) console.warn(`[vaani] call script fell back to the template (${script.problems.length} problem${script.problems.length === 1 ? "" : "s"})`)
   // What to do after the call: the emails worth acting on, and the next meetings.
   const followUps: CallFollowUps = {
     emails: facts.emails
@@ -268,7 +274,7 @@ export async function warmVoice(db: Db, session: SessionDoc, b: CallBriefingDoc)
 
 // ---- The scheduler pass (every minute) ----
 
-type Due = { settings: CallSettingsDoc; session: SessionDoc; call: { date: string; callAt: string; minutesToCall: number } }
+type Due = { settings: CallSettingsDoc; session: SessionDoc; call: { date: string; callAt: string; minutesToCall: number }; fresh?: boolean }
 
 /**
  * Every minute: ring what's ready first (cheap, so nobody's ring waits behind
@@ -283,7 +289,7 @@ export async function runCallPass(db: Db, opts: { send?: Sender; voip?: VoipSend
 
   const due: Due[] = []
   for (const settings of await c.callSettings.find({ enabled: true, expiresAt: { $gt: now } }).limit(2000).toArray()) {
-    const calls = callsNear(settings, nowLocal(settings.timeZone, now))
+    const calls = callsNear(settings, nowLocal(settings.timeZone, now), { timeZone: settings.timeZone, now })
     if (!calls.length) continue
     const session = await c.sessions.findOne({ _id: settings._id, expiresAt: { $gt: now } })
     if (!session) continue
@@ -301,7 +307,7 @@ export async function runCallPass(db: Db, opts: { send?: Sender; voip?: VoipSend
     try {
       const b = await c.callBriefings.findOne({ _id: `${d.session._id}:${d.call.date}` })
       if (b?.status === "ready") await ringAndNudge(db, d, b, now, opts, stats)
-      else waiting.push(d)
+      else waiting.push({ ...d, fresh: !b })
     } catch (err) {
       stats.errors++
       console.error("[vaani] call ring failed for a session:", err instanceof Error ? err.message : err)
@@ -314,7 +320,9 @@ export async function runCallPass(db: Db, opts: { send?: Sender; voip?: VoipSend
     if (late()) break
     if (d.call.minutesToCall <= -RING_WINDOW_MIN) continue // too late to ring: served on the spot if they call back
     try {
-      const ready = await prepareCall(db, d.session, d.settings, d.call, { now, model: d.call.minutesToCall <= 0 ? null : opts.model })
+      // A demo session's scripted call spends the shared background budget (a new preparation only); past it, the template.
+      const scripted = d.call.minutesToCall > 0 && (d.session.google || !d.fresh || (await hitLimit(db, "bg-global", "all", BACKGROUND_DAILY_LIMIT, DAY_MS, now.getTime())).ok)
+      const ready = await prepareCall(db, d.session, d.settings, d.call, { now, model: scripted ? opts.model : null })
       if (ready) {
         stats.prepared++
         await ringAndNudge(db, d, ready, now, opts, stats)
@@ -357,11 +365,15 @@ async function ringAndNudge(db: Db, d: Due, briefing: CallBriefingDoc, now: Date
   const ringing = call.minutesToCall <= 0 && call.minutesToCall > -RING_WINDOW_MIN
   const settled = { answeredAt: { $exists: false }, declinedAt: { $exists: false } }
 
-  // The iPhone, as a real call (VoIP push). If Apple's push service fails, the next minute tries again.
+  // The iPhone, as a real call (VoIP push). If Apple's push service fails (or throws), the next minute tries again.
   if (ringing && s.ring === "call" && opts.voip) {
     const claim = await c.callBriefings.updateOne({ _id, callRungAt: { $exists: false }, ...settled }, { $set: { callRungAt: now } })
     if (claim.modifiedCount === 1) {
-      if ((await ringPhones(db, session._id, { id: call.date }, opts.voip)) > 0) stats.called++
+      const phones = await ringPhones(db, session._id, { id: call.date }, opts.voip).catch((err) => {
+        console.error("[vaani] VoIP ring failed:", err instanceof Error ? err.message : err)
+        return 0
+      })
+      if (phones > 0) stats.called++
       else await c.callBriefings.updateOne({ _id, callRungAt: now }, { $unset: { callRungAt: "" } })
     }
   }
@@ -370,8 +382,14 @@ async function ringAndNudge(db: Db, d: Due, briefing: CallBriefingDoc, now: Date
   if (ringing) {
     const claim = await c.callBriefings.updateOne({ _id, rungAt: { $exists: false }, ...settled }, { $set: { rungAt: now } })
     if (claim.modifiedCount === 1) {
-      await sendToSession(db, session._id, { title: "Vaani is calling", body: "Your briefing", url: `/call?id=${encodeURIComponent(call.date)}`, tag: "vaani-call", kind: "call" }, opts.send)
-      stats.rung++
+      const browsers = await sendToSession(db, session._id, { title: "Vaani is calling", body: "Your briefing", url: `/call?id=${encodeURIComponent(call.date)}`, tag: "vaani-call", kind: "call" }, opts.send).catch((err) => {
+        console.error("[vaani] call ring failed:", err instanceof Error ? err.message : err)
+        return 0
+      })
+      // Nothing rang (the push service failed, or no browser is subscribed): release the claim, so the
+      // next minute tries again and no "missed call" is sent for a call that never rang.
+      if (browsers > 0) stats.rung++
+      else await c.callBriefings.updateOne({ _id, rungAt: now }, { $unset: { rungAt: "" } })
     }
   }
   // One missed-call nudge if nobody answered or declined. It opens the briefing, not another ring.
@@ -655,11 +673,25 @@ export async function createPairCode(db: Db, session: SessionDoc, now = new Date
   }
 }
 
+/** Wrong codes from everyone together in a window; past this, pairing pauses for the rest of the window. */
+export const PAIR_FAILURES_GLOBAL = 200
+export const PAIR_WINDOW_MS = 15 * 60_000
+
+/** True while pairing is paused because too many wrong codes were tried (a distributed guessing attempt). */
+export async function pairingPaused(db: Db, now = new Date()): Promise<boolean> {
+  return (await peekLimit(db, "pair-fail", "all", PAIR_WINDOW_MS, now.getTime())) >= PAIR_FAILURES_GLOBAL
+}
+
 /** Trades a pairing code for a long-lived device token (shown once; only its hash is stored). */
 export async function redeemPairCode(db: Db, code: string, name: string, now = new Date()): Promise<{ token: string; session: SessionDoc } | null> {
-  if (!/^\d{6}$/.test(code)) return null
+  const failed = async () => {
+    // Six digits are a million guesses: counted across all callers, so many addresses can't share the work.
+    await hitLimit(db, "pair-fail", "all", PAIR_FAILURES_GLOBAL, PAIR_WINDOW_MS, now.getTime())
+    return null
+  }
+  if (!/^\d{6}$/.test(code)) return failed()
   const pair = await collections(db).pairCodes.findOneAndDelete({ _id: hash(code), expiresAt: { $gt: now } })
-  if (!pair) return null
+  if (!pair) return failed()
   const session = await touchSession(db, pair.sessionId, undefined, now)
   if (!session) return null
   const token = `vdev_${randomBytes(32).toString("base64url")}`

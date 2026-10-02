@@ -1,6 +1,11 @@
 import Foundation
 import UIKit
 
+nonisolated extension Notification.Name {
+    /// A request was turned away with 401: this iPhone's key was revoked.
+    static let vaaniUnpaired = Notification.Name("vaaniUnpaired")
+}
+
 /// Talks to the same backend as the website, with the paired device token.
 struct VaaniAPI: Sendable {
     static let defaultServer = URL(string: "https://vaani-ai-pi.vercel.app")!
@@ -51,11 +56,20 @@ struct VaaniAPI: Sendable {
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            if status == 401, token != nil { throw Failure.notPaired }
+            if status == 401, let token {
+                Self.revoked(token)
+                throw Failure.notPaired
+            }
             let message = (try? Self.decoder.decode(ServerError.self, from: data))?.error ?? "Something went wrong (\(status))."
             throw Failure.server(message)
         }
         return try Self.decoder.decode(T.self, from: data)
+    }
+
+    /// The server no longer knows this key (unpaired on the web, or expired): the app goes back to pairing.
+    /// The key is passed along, so a late answer to an old key never unpairs a newer pairing.
+    private static func revoked(_ token: String) {
+        Task { @MainActor in NotificationCenter.default.post(name: .vaaniUnpaired, object: nil, userInfo: ["token": token]) }
     }
 
     func pair(code: String) async throws -> PairResult {
@@ -68,7 +82,25 @@ struct VaaniAPI: Sendable {
     }
 
     func save(_ settings: CallSettings) async throws -> CallSettings {
-        struct Body: Encodable { let enabled: Bool; let time: String; let days: [Int]; let timeZone: String; let ring: String; let perDay: [String: String]; let overrides: [String: String]; let voice: String? }
+        struct Body: Encodable {
+            let enabled: Bool; let time: String; let days: [Int]; let timeZone: String; let ring: String; let perDay: [String: String]; let overrides: [String: String]; let voice: String?
+
+            // `voice` goes as null when it's the iPhone's own voice: left out, the server would keep
+            // preparing the call's audio in the realistic voice chosen before.
+            func encode(to encoder: any Encoder) throws {
+                var c = encoder.container(keyedBy: Keys.self)
+                try c.encode(enabled, forKey: .enabled)
+                try c.encode(time, forKey: .time)
+                try c.encode(days, forKey: .days)
+                try c.encode(timeZone, forKey: .timeZone)
+                try c.encode(ring, forKey: .ring)
+                try c.encode(perDay, forKey: .perDay)
+                try c.encode(overrides, forKey: .overrides)
+                try c.encode(voice, forKey: .voice)
+            }
+
+            enum Keys: String, CodingKey { case enabled, time, days, timeZone, ring, perDay, overrides, voice }
+        }
         return try await request("PUT", "api/call/settings", body: Body(enabled: settings.enabled, time: settings.time, days: settings.days, timeZone: TimeZone.current.identifier, ring: settings.ringStyle, perDay: settings.perDay ?? [:], overrides: settings.overrides ?? [:], voice: VoiceCatalog.realisticID))
     }
 
@@ -130,7 +162,7 @@ struct VaaniAPI: Sendable {
         if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         req.httpBody = try? JSONEncoder().encode(body)
         let request = req
-        let paired = token != nil
+        let paired = token
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -139,7 +171,10 @@ struct VaaniAPI: Sendable {
                     guard status == 200 else {
                         var data = Data()
                         for try await byte in bytes { data.append(byte) }
-                        if status == 401, paired { throw Failure.notPaired }
+                        if status == 401, let paired {
+                            Self.revoked(paired)
+                            throw Failure.notPaired
+                        }
                         throw Failure.server((try? Self.decoder.decode(ServerError.self, from: data))?.error ?? "Something went wrong (\(status)).")
                     }
                     for try await raw in bytes.lines {

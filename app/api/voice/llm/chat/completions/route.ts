@@ -1,6 +1,8 @@
 import { timingSafeEqual } from "node:crypto"
 import { collections, getDb } from "@/lib/db/mongo"
 import { jsonError } from "@/lib/server/http"
+import { toolSecret } from "@/lib/server/outbound"
+import { voiceLlmAllowed } from "@/lib/server/voice-limits"
 
 export const maxDuration = 60
 
@@ -11,7 +13,7 @@ const FALLBACK = "openai/gpt-oss-20b"
 const KEEP = ["messages", "tools", "tool_choice", "temperature", "max_tokens", "max_completion_tokens", "top_p", "stop", "seed", "stream_options", "parallel_tool_calls"] as const
 
 function authorized(req: Request): boolean {
-  const secret = process.env.VOICE_TOOL_SECRET
+  const secret = toolSecret()
   const bearer = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "")
   const given = bearer || req.headers.get("x-vaani-key") || ""
   if (!secret || !given) return false
@@ -40,6 +42,11 @@ export async function POST(req: Request) {
   if (!key) return jsonError(503, "No model key.")
   const incoming = (await req.json().catch(() => null)) as Record<string, unknown> | null
   if (!incoming || !Array.isArray(incoming.messages)) return jsonError(400, "Bad request.")
+  // Every turn of every conversation costs model quota shared with the app: capped per minute and per day.
+  const allowed = await getDb()
+    .then((db) => voiceLlmAllowed(db))
+    .catch(() => true)
+  if (!allowed) return jsonError(429, "The phone agent is at its limit right now.")
   const body: Record<string, unknown> = { stream: true }
   for (const k of KEEP) if (incoming[k] !== undefined) body[k] = incoming[k]
   if (Array.isArray(body.tools) && body.tools.length === 0) delete body.tools

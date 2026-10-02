@@ -11,7 +11,9 @@ describe("model chain", () => {
 
   it("orders providers and only includes those with keys", async () => {
     const m = await freshModelModule({ GROQ_API_KEY: "g", CEREBRAS_API_KEY: "", GOOGLE_GENERATIVE_AI_API_KEY: "k" })
-    expect(m.MODEL_LABELS).toEqual(["groq/gpt-oss-120b", "groq/gpt-oss-20b", "groq/qwen3.8-27b", "google/gemini-flash-lite-latest"])
+    expect(m.MODEL_LABELS).toEqual(["groq/gpt-oss-120b", "groq/gpt-oss-20b", "google/gemini-flash-lite-latest"])
+    const extra = await freshModelModule({ GROQ_API_KEY: "g", GROQ_EXTRA_MODEL: "qwen/qwen3.8-27b", GOOGLE_GENERATIVE_AI_API_KEY: "" })
+    expect(extra.MODEL_LABELS).toEqual(["groq/gpt-oss-120b", "groq/gpt-oss-20b", "groq/qwen3.8-27b"])
     const withCerebras = await freshModelModule({ GROQ_API_KEY: "g", CEREBRAS_API_KEY: "c", GOOGLE_GENERATIVE_AI_API_KEY: "" })
     expect(withCerebras.MODEL_LABELS[1]).toBe("cerebras/gpt-oss-120b")
   })

@@ -213,7 +213,7 @@ function WhatsAppButton({ href, label = "Send on WhatsApp" }: { href: string; la
  * People Vaani talks to on your behalf: who she can reach, the minutes left
  * this month, and how each conversation went. Started from chat ("ask Priya…").
  */
-export function CallsPanel() {
+export function CallsPanel({ version = 0 }: { version?: number }) {
   const [overview, setOverview] = useState<Overview | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [contacts, setContacts] = useState<PhoneContact[] | null>(null)
@@ -239,9 +239,10 @@ export function CallsPanel() {
     if (c) setContacts(c.contacts)
   }, [])
 
+  // Again after every chat turn: "reach out to Priya" from the chat shows up here without a reload.
   useEffect(() => {
     void load()
-  }, [load])
+  }, [load, version])
 
   // While any call is queued or on the line, ask about each one every few seconds;
   // once one finishes, reload everything so the outcome and the minutes left are fresh.
@@ -330,7 +331,7 @@ export function CallsPanel() {
 
   const { available, reason, minutesLeft, minutesPerMonth } = overview
   const calls = [...overview.calls].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-  const inputClass = "h-11 w-full rounded-xl border border-border/70 bg-background px-3 text-sm focus-visible:outline-2 focus-visible:outline-brand"
+  const inputClass = "h-11 w-full rounded-xl border border-border/70 bg-background px-3 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-brand"
 
   return (
     <div className="space-y-4 text-sm">

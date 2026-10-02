@@ -312,7 +312,7 @@ export function MorningCallPanel() {
         />
         <div className="min-w-0 flex-1">
           <p className="font-medium">{settings.enabled ? "Vaani will call you" : "Morning call is off"}</p>
-          <p className="truncate text-xs text-muted-foreground">{settings.enabled ? (describeNext(settings.next, settings.timeZone, now) ?? "") : "Turn it on to be called with your briefing."}</p>
+          <p className="line-clamp-2 text-xs text-muted-foreground">{settings.enabled ? (describeNext(settings.next, settings.timeZone, now) ?? "") : "Turn it on to be called with your briefing."}</p>
         </div>
         <button
           type="button"

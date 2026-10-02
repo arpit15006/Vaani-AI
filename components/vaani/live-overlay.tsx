@@ -92,8 +92,25 @@ export function LiveOverlay({
   realistic?: React.ReactNode
   note?: string | null
 }) {
+  // Keyboard: focus starts on End, and Escape ends the conversation.
+  const endRef = useRef<HTMLButtonElement>(null)
+  const onEndRef = useRef(onEnd)
+  useEffect(() => {
+    onEndRef.current = onEnd
+  })
+  useEffect(() => {
+    endRef.current?.focus()
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onEndRef.current()
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
   return (
-    <div className="absolute inset-0 z-30 flex flex-col items-center justify-between bg-background px-5 py-6" role="dialog" aria-label="Live conversation">
+    <div
+      className="absolute inset-0 z-30 flex flex-col items-center justify-between bg-background px-5 pt-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Live conversation"
+    >
       <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground" aria-live="polite" data-testid="live-phase">
         {LABEL[phase]}
       </p>
@@ -122,10 +139,10 @@ export function LiveOverlay({
             ))}
             <p className="text-xs text-muted-foreground">Say &ldquo;haan&rdquo; or &ldquo;nahi&rdquo;, or tap.</p>
             <div className="flex gap-2">
-              <button onClick={() => onApprove(true)} className="flex items-center gap-1 rounded-full bg-primary px-4 py-1.5 text-sm text-primary-foreground">
+              <button type="button" onClick={() => onApprove(true)} className="flex min-h-9 items-center gap-1 rounded-full bg-primary px-4 py-1.5 text-sm text-primary-foreground">
                 <Check className="size-4" /> Approve
               </button>
-              <button onClick={() => onApprove(false)} className="flex items-center gap-1 rounded-full border px-4 py-1.5 text-sm">
+              <button type="button" onClick={() => onApprove(false)} className="flex min-h-9 items-center gap-1 rounded-full border px-4 py-1.5 text-sm">
                 <X className="size-4" /> Reject
               </button>
             </div>
@@ -145,7 +162,7 @@ export function LiveOverlay({
             <Sparkles className="size-3.5" /> {hd.label}
           </button>
           {realistic}
-          <button onClick={onEnd} aria-label="End conversation" className="flex size-14 items-center justify-center rounded-full bg-red-600 text-white shadow-lg hover:bg-red-700">
+          <button ref={endRef} type="button" onClick={onEnd} aria-label="End conversation" className="flex size-14 items-center justify-center rounded-full bg-red-600 text-white shadow-lg hover:bg-red-700">
             <PhoneOff className="size-6" />
           </button>
         </div>

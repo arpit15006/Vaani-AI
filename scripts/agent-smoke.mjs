@@ -31,7 +31,7 @@ async function ask(text) {
 try {
   await page.goto(BASE + "/chat")
   await page.getByRole("heading", { name: /namaste/i }).waitFor({ timeout: 30_000 })
-  await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/session/reset")), page.getByTitle("Reset demo").click()])
+  await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/session/reset")), page.getByTitle("Reset demo").click().then(() => page.getByTestId("confirm-reset").click())])
   await page.getByRole("button", { name: "Dismiss briefing" }).click().catch(() => {})
 
   // ---- Plan: several changes, one card ----

@@ -22,7 +22,7 @@ export async function getChat(db: Db, sessionId: string, chatId: string): Promis
   return chat
 }
 
-function titleFrom(messages: VaaniUIMessage[]): string {
+export function titleFrom(messages: VaaniUIMessage[]): string {
   const first = messages.find((m) => m.role === "user")
   const text = first?.parts.find((p) => p.type === "text")?.text ?? "New chat"
   return text.length > 60 ? `${text.slice(0, 57)}...` : text
@@ -42,10 +42,11 @@ export async function claimApprovals(
   approvalIds: string[],
   messages: VaaniUIMessage[],
   now = new Date(),
+  turnId?: string,
 ): Promise<boolean> {
   if (approvalIds.length === 0) return false
   const waiting = approvalIds.map((id) => ({ messages: { $elemMatch: { id: messageId, parts: { $elemMatch: { "approval.id": id, state: "approval-requested" } } } } }))
-  const res = await collections(db).chats.updateOne({ _id: chatId, sessionId, $and: waiting }, { $set: { messages, updatedAt: now } })
+  const res = await collections(db).chats.updateOne({ _id: chatId, sessionId, ...(turnId && { turnId }), $and: waiting }, { $set: { messages, updatedAt: now } })
   return res.modifiedCount === 1
 }
 
@@ -72,4 +73,67 @@ export async function saveChat(
     if ((err as { code?: number }).code === 11000) throw new ChatOwnershipError("Chat not found")
     throw err
   }
+}
+
+/** How long one turn holds a chat: past the route's own time limit, so a crashed turn's hold always runs out. */
+export const TURN_LEASE_MS = 75_000
+
+/**
+ * Takes the chat for one turn. Turns of one chat run one at a time: a new message waits (up to
+ * `waitMs`) for the turn before it to finish or be stopped, then reads the history that turn saved.
+ * A turn that is still holding on after that is overtaken: the newest message wins, and the older
+ * turn's late save is refused (see saveTurn). Creates the chat if it's new.
+ */
+export async function claimTurn(
+  db: Db,
+  p: { sessionId: string; chatId: string; turnId: string; mode: WorkspaceMode; title: string },
+  opts: { now?: () => Date; waitMs?: number; pollMs?: number } = {},
+): Promise<"claimed" | "overtook"> {
+  const c = collections(db).chats
+  const now = opts.now ?? (() => new Date())
+  const until = () => new Date(now().getTime() + TURN_LEASE_MS)
+  const give = () => Date.now() + (opts.waitMs ?? 8_000)
+  const stopAt = give()
+  for (;;) {
+    const t = now()
+    try {
+      const r = await c.updateOne(
+        { _id: p.chatId, sessionId: p.sessionId, $or: [{ turnUntil: { $exists: false } }, { turnUntil: { $lte: t } }] },
+        {
+          $set: { turnId: p.turnId, turnUntil: until() },
+          $setOnInsert: { title: p.title, messages: [], createdAt: t, updatedAt: t, mode: p.mode, expiresAt: new Date(t.getTime() + SESSION_TTL_MS) },
+        },
+        { upsert: true },
+      )
+      if (r.matchedCount || r.upsertedCount) return "claimed"
+    } catch (err) {
+      // The chat exists and another turn holds it (or it's someone else's: getChat checks that first).
+      if ((err as { code?: number }).code !== 11000) throw err
+    }
+    if (Date.now() >= stopAt) break
+    await new Promise((r) => setTimeout(r, opts.pollMs ?? 250))
+  }
+  const r = await c.updateOne({ _id: p.chatId, sessionId: p.sessionId }, { $set: { turnId: p.turnId, turnUntil: until() } })
+  if (!r.matchedCount) throw new ChatOwnershipError("Chat not found")
+  return "overtook"
+}
+
+/**
+ * Saves the history for this turn, only if the turn still owns the chat. `done` releases the chat for
+ * the next turn. False: a newer turn took over, and this (older) save is dropped.
+ */
+export async function saveTurn(db: Db, p: { sessionId: string; chatId: string; turnId: string; messages: VaaniUIMessage[]; done: boolean }, now = new Date()): Promise<boolean> {
+  const r = await collections(db).chats.updateOne(
+    { _id: p.chatId, sessionId: p.sessionId, turnId: p.turnId },
+    {
+      $set: { messages: p.messages, updatedAt: now, expiresAt: new Date(now.getTime() + SESSION_TTL_MS) },
+      ...(p.done && { $unset: { turnUntil: "" } }),
+    },
+  )
+  return r.matchedCount === 1
+}
+
+/** Lets go of the chat without saving (the turn ended before it ran, e.g. a refused message). */
+export async function releaseTurn(db: Db, sessionId: string, chatId: string, turnId: string): Promise<void> {
+  await collections(db).chats.updateOne({ _id: chatId, sessionId, turnId }, { $unset: { turnUntil: "" } })
 }

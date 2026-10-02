@@ -24,6 +24,11 @@ nonisolated struct SavedCall: Codable, Identifiable, Equatable, Sendable {
 
     var id: String { briefing.id }
 
+    /// Today's morning briefing (or its call-back): not a test, and not a call-back about someone she reached.
+    var isTodaysBriefing: Bool {
+        briefing.date == CallSettings.dayKey(.now) && briefing.id != "test" && briefing.callback == nil
+    }
+
     /// Everything she said on the call, in order, for reading back.
     var transcript: [(title: String, text: String)] {
         let length = self.length ?? .standard
@@ -132,15 +137,11 @@ final class BriefingStore {
     func offline(for callID: String?, test: Bool) -> Briefing? {
         if let callID, let exact = calls.first(where: { $0.id == callID }) { return exact.briefing }
         if test { return calls.first { $0.id == "test" }?.briefing }
-        let today = CallSettings.dayKey(.now)
-        return calls.first { $0.briefing.date == today && $0.id != "test" }?.briefing
+        return calls.first { $0.isTodaysBriefing }?.briefing
     }
 
     /// Today's briefing is on the phone already.
-    var hasToday: Bool {
-        let today = CallSettings.dayKey(.now)
-        return calls.contains { $0.briefing.date == today && $0.id != "test" }
-    }
+    var hasToday: Bool { calls.contains { $0.isTodaysBriefing } }
 
     func delete(_ id: String) {
         try? FileManager.default.removeItem(at: file(id))

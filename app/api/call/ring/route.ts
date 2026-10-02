@@ -1,6 +1,6 @@
 import { hitLimit } from "@/lib/db/rate-limit"
 import { apnsConfig, createVoipSender } from "@/lib/server/apns"
-import { briefingForCaller, ringPhones } from "@/lib/server/calls"
+import { briefingForCaller, CallError, ringPhones } from "@/lib/server/calls"
 import { requireCaller } from "@/lib/server/caller"
 import { jsonError, safeTimeZone } from "@/lib/server/http"
 
@@ -21,7 +21,10 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { timeZone?: unknown }
   try {
     await briefingForCaller(ctx.db, ctx.session, { timeZone: safeTimeZone(body.timeZone ?? ctx.session.timeZone), test: true })
-  } catch {
+  } catch (err) {
+    // A refusal with its own status (today's limit, still being prepared) says so; anything else is a 503.
+    if (err instanceof CallError) return jsonError(err.status, err.message)
+    console.error("[vaani] test call briefing failed:", err instanceof Error ? err.message : err)
     return jsonError(503, "Your briefing couldn't be prepared right now. Try again in a moment.")
   }
   const rung = await ringPhones(ctx.db, ctx.session._id, { id: "test" }, createVoipSender(apns), ctx.deviceId)

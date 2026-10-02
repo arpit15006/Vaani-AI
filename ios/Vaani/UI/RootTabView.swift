@@ -31,7 +31,7 @@ struct RootTabView: View {
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
-        .environment(\.showTab) { tab = $0 }
+        .environment(\.showTab, ShowTab { tab = $0 })
         .onAppear(perform: openFirstPage)
     }
 
@@ -61,9 +61,18 @@ struct RootTabView: View {
     }
 }
 
+/// Switches to another page of the tab bar (e.g. Settings › Briefing options opens Briefings).
+/// Equatable (always equal), so views reading it aren't redrawn whenever the tab bar is.
+struct ShowTab: Equatable {
+    let action: @MainActor (AppTab) -> Void
+
+    @MainActor func callAsFunction(_ tab: AppTab) { action(tab) }
+
+    static func == (_: ShowTab, _: ShowTab) -> Bool { true }
+}
+
 extension EnvironmentValues {
-    /// Switches to another page of the tab bar (e.g. Settings › Briefing options opens Briefings).
-    @Entry var showTab: @MainActor @Sendable (AppTab) -> Void = { _ in }
+    @Entry var showTab = ShowTab { _ in }
 }
 
 extension AppState {

@@ -114,13 +114,16 @@ struct NextCallView: View {
                     .foregroundStyle(Theme.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 6)
-                Link(destination: URL(string: "vaani://play")!) {
-                    Label("Play now", systemImage: "play.fill")
-                        .font(Theme.sans(12, .semibold))
-                        .foregroundStyle(Theme.ink)
-                        .padding(.horizontal, 12)
-                        .frame(height: 28)
-                        .background(Capsule().fill(Theme.text))
+                // Only when there's a briefing to play (the app does nothing with it unpaired).
+                if s.paired, let play = URL(string: "vaani://play") {
+                    Link(destination: play) {
+                        Label("Play now", systemImage: "play.fill")
+                            .font(Theme.sans(12, .semibold))
+                            .foregroundStyle(Theme.ink)
+                            .padding(.horizontal, 12)
+                            .frame(height: 28)
+                            .background(Capsule().fill(Theme.text))
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -208,7 +211,7 @@ struct NextCallView: View {
     }
 
     private var inline: some View {
-        Label(next.map { "Vaani \($0.formatted(date: .omitted, time: .shortened))" } ?? "Vaani off", systemImage: "phone.fill")
+        Label(next.map { "Vaani \($0.formatted(date: .omitted, time: .shortened))" } ?? (s.paired ? "Vaani off" : "Vaani not paired"), systemImage: "phone.fill")
     }
 
     private var circular: some View {

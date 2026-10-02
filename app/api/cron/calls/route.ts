@@ -23,13 +23,22 @@ function authorized(req: Request): boolean {
  */
 export async function GET(req: Request) {
   if (!authorized(req)) return jsonError(401, "Unauthorized.")
-  const db = await getDb()
+  let db
+  try {
+    db = await getDb()
+  } catch (err) {
+    console.error("[vaani] call scheduler: database unavailable:", err instanceof Error ? err.message : err)
+    return jsonError(503, "Database unavailable.")
+  }
   const apns = apnsConfig()
-  const stats = await runCallPass(db, { send: pushConfigured() ? webPushSender : undefined, voip: apns ? createVoipSender(apns) : undefined, deadline: Date.now() + 40_000 })
+  const stats = await runCallPass(db, { send: pushConfigured() ? webPushSender : undefined, voip: apns ? createVoipSender(apns) : undefined, deadline: Date.now() + 40_000 }).catch((err) => {
+    console.error("[vaani] call pass failed:", err instanceof Error ? err.message : err)
+    return null
+  })
   // Calls she's making for users: finished ones become outcomes and call-backs (the webhook is the fast path; this is the backup).
   const outbound = await syncCalls(db, { deadline: Date.now() + 50_000 }).catch((err) => {
     console.error("[vaani] outbound sync failed:", err instanceof Error ? err.message : err)
     return null
   })
-  return Response.json({ ...stats, outbound })
+  return Response.json({ ...(stats ?? { error: "call pass failed" }), outbound }, { status: stats ? 200 : 500 })
 }

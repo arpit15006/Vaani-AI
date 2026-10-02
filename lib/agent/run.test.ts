@@ -868,3 +868,111 @@ describe("unverifiedRecipient", () => {
     expect(unverifiedRecipient("a@x.co", messages, "me@x.example")).toBe(true)
   })
 })
+
+describe("a new message while a card waits", () => {
+  it("the waiting card reaches the model as declined, and the new question is what gets answered", async () => {
+    const { mergeIncoming, MOVED_ON } = await import("./history")
+    const { scriptedStreamModel } = await import("@/lib/test/mock-model")
+    const state = seedDemoState(TZ, NOW)
+    const gym = state.events.find((e) => /gym/i.test(e.title)) ?? state.events[0]
+    const first = await turn({ messages: [user("Delete my gym session")], state, turns: [{ toolCalls: [{ name: "delete_event", input: { eventId: gym.id } }] }] })
+    expect(toolPart(first.assistant, "delete_event")?.state).toBe("approval-requested")
+    const history = mergeIncoming([user("Delete my gym session"), first.assistant], { id: "u_weather", role: "user", parts: [{ type: "text", text: "What's the weather on Sunday?" }] })
+    const { model, prompts } = scriptedStreamModel([{ text: "Sunny on Sunday." }])
+    const stream = await runVaani({ messages: history, workspace: new DemoWorkspace(state, TZ), timeZone: TZ, model, modelId: "mock", toolDeps: { now: () => NOW } })
+    const chunks: UIMessageChunk[] = []
+    const reader = stream.getReader()
+    for (let r = await reader.read(); !r.done; r = await reader.read()) chunks.push(r.value as UIMessageChunk)
+    expect(chunks.some((c) => c.type === "error")).toBe(false)
+    const sent = JSON.stringify(prompts[0])
+    expect(sent).toContain(MOVED_ON)
+    expect(sent).toContain("What's the weather on Sunday?")
+    // Nothing was deleted.
+    expect(state.events.some((e) => e.id === gym.id)).toBe(true)
+  })
+})
+
+describe("grounded answers", () => {
+  it("finds times however they're written", async () => {
+    const { timesIn } = await import("./run")
+    expect(timesIn("At 3 PM, then 10:30 am and 17:45; at 12 p.m.")).toEqual(["15:00", "10:30", "17:45", "12:00"])
+  })
+
+  it("a reply describing meetings nobody looked up gets a correction; a looked-up one doesn't", async () => {
+    const state = seedDemoState(TZ, NOW)
+    const madeUp = await turn({ messages: [user("Anything on Sunday?")], state, turns: [{ text: "You have a doctor's appointment at 11 AM and a kickoff at 4 PM." }] })
+    expect(madeUp.assistant.parts.filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join(" ")).toMatch(/didn't actually check your calendar/)
+    const day = NOW.toISOString().slice(0, 10)
+    const real = await turn({ messages: [user("What's on today?")], state, turns: [{ toolCalls: [{ name: "list_events", input: { fromDate: day, toDate: day } }] }, { text: "Standup at 10 AM." }] })
+    expect(JSON.stringify(real.assistant.parts)).not.toContain("didn't actually check")
+  })
+
+  it("asks the model for a look-up first when the question is about the calendar", async () => {
+    const { scriptedStreamModel } = await import("@/lib/test/mock-model")
+    const seen: unknown[] = []
+    const { model } = scriptedStreamModel([{ text: "Let me check." }])
+    const original = model.doStream.bind(model)
+    model.doStream = async (o) => {
+      seen.push(o.toolChoice)
+      return original(o)
+    }
+    const stream = await runVaani({ messages: [user("What meetings do I have tomorrow?")], workspace: new DemoWorkspace(seedDemoState(TZ, NOW), TZ), timeZone: TZ, model, modelId: "mock", toolDeps: { now: () => NOW } })
+    const reader = stream.getReader()
+    while (!(await reader.read()).done);
+    expect(seen[0]).toEqual({ type: "required" })
+  })
+
+  it("an email in its undo window is never called sent", async () => {
+    const state = seedDemoState(TZ, NOW)
+    const out = await turn({
+      messages: [user("Email Priya hello")],
+      state,
+      toolDeps: { scheduleEmail: async () => ({ actionId: "act_1", sendAt: new Date(Date.now() + 10_000) }) },
+      turns: [{ toolCalls: [{ name: "send_email", input: { to: "priya@acme.example", subject: "Hi", body: "Hello" } }] }],
+    })
+    const card = toolPart(out.assistant, "send_email")!
+    const after = await turn({ messages: [user("Email Priya hello"), respond(out.assistant, "send_email", true)], state, toolDeps: { scheduleEmail: async () => ({ actionId: "act_1", sendAt: new Date(Date.now() + 10_000) }) }, turns: [{ text: "Done, the email has been sent to Priya." }] })
+    void card
+    expect(JSON.stringify(after.assistant.parts)).toContain("you can still cancel it")
+  })
+})
+
+describe("Stop", () => {
+  it("a deliberate stop ends the model run, and the turn is saved as it stands", async () => {
+    const controller = new AbortController()
+    const model = new MockLanguageModelV4({
+      doStream: async (o) => ({
+        stream: new ReadableStream({
+          start(c) {
+            c.enqueue({ type: "text-start", id: "t" })
+            c.enqueue({ type: "text-delta", id: "t", delta: "Your inbox has twelve emails. First, " })
+            o.abortSignal?.addEventListener("abort", () => c.error(Object.assign(new Error("aborted"), { name: "AbortError" })))
+          },
+        }),
+      }),
+    })
+    let ended: { outcome: string; messages: VaaniUIMessage[] } | null = null
+    const stream = await runVaani({
+      messages: [user("Read my inbox")],
+      workspace: new DemoWorkspace(seedDemoState(TZ, NOW), TZ),
+      timeZone: TZ,
+      model,
+      modelId: "mock",
+      toolDeps: { now: () => NOW },
+      abortSignal: controller.signal,
+      onEnd: (end) => {
+        ended = end
+      },
+    })
+    const reader = stream.getReader()
+    await reader.read()
+    setTimeout(() => controller.abort(), 50)
+    const started = Date.now()
+    while (!(await reader.read()).done);
+    await new Promise((r) => setTimeout(r, 50))
+    expect(Date.now() - started).toBeLessThan(3000)
+    expect(ended).not.toBeNull()
+    expect(ended!.messages[0].id).toBe(user("Read my inbox").id)
+    expect(["aborted", "error"]).toContain(ended!.outcome)
+  })
+})

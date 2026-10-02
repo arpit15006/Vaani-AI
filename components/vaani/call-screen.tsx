@@ -345,6 +345,7 @@ export function CallScreen() {
   const jump = (section: number) => {
     const i = lines.findIndex((l) => l.section === section)
     if (i >= 0) void play(i)
+    else if (section >= sections.length) end() // Next on the last section: that was the whole briefing
   }
 
   const end = () => {

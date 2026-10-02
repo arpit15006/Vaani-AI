@@ -29,15 +29,20 @@ struct OnboardingView: View {
 
                     VStack(spacing: 12) {
                         Wordmark(size: 20)
+                            #if DEBUG
                             .onLongPressGesture(minimumDuration: 1.2) {
-                                serverText = app.server.absoluteString
+                                serverText = (app.pairingServer ?? app.server).absoluteString
                                 editingServer = true
                             }
+                            #endif
                         Text("Your morning,\nbriefed.")
                             .font(Theme.sans(40, .semibold))
                             .tracking(-1.2)
                             .multilineTextAlignment(.center)
                             .foregroundStyle(Theme.text)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.5)
+                            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                         Text("Vaani calls you at the time you choose and tells you what needs your attention, your day, your inbox and the weather.")
                             .font(Theme.sans(16))
                             .foregroundStyle(Theme.secondary)
@@ -63,6 +68,7 @@ struct OnboardingView: View {
                             .modifier(Shake(trigger: shake))
                             .onChange(of: code) { _, value in
                                 error = nil
+                                if !value.isEmpty { externalError = nil }
                                 if value.count == 6 { submit() }
                             }
 
@@ -125,10 +131,17 @@ struct OnboardingView: View {
             TextField("https://vaani-ai-pi.vercel.app", text: $serverText)
                 .textInputAutocapitalization(.never)
                 .keyboardType(.URL)
-            Button("Save") { if let url = URL(string: serverText), url.scheme?.hasPrefix("http") == true { app.server = url } }
+            Button("Save") {
+                // Used for the next pairing only, and only if it's a server development builds may use.
+                if let url = AppState.allowed(URL(string: serverText.trimmingCharacters(in: .whitespaces))) {
+                    app.pairingServer = url == VaaniAPI.defaultServer ? nil : url
+                } else {
+                    error = "That server can't be used."
+                }
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("For development: the Vaani server this iPhone talks to.")
+            Text("For development: the Vaani server the next pairing uses.")
         }
         .onAppear {
             withAnimation(.smooth(duration: 1.1).delay(0.1)) { appeared = true }

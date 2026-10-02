@@ -67,11 +67,25 @@ struct RootView: View {
         .onOpenURL { url in
             Task { pairError = await app.handle(url) }
         }
+        #if DEBUG
+        // A pairing link for a development server: paired only once you've seen which server it is.
+        .confirmationDialog("Pair with a development server?", isPresented: Binding(get: { app.pendingPair != nil }, set: { if !$0 { app.pendingPair = nil } }), titleVisibility: .visible) {
+            if let pending = app.pendingPair {
+                Button("Pair with \(pending.server.host() ?? "this server")") {
+                    app.pendingPair = nil
+                    Task { pairError = await app.pairing(code: pending.code, server: pending.server) }
+                }
+            }
+            Button("Cancel", role: .cancel) { app.pendingPair = nil }
+        } message: {
+            Text("This link pairs your iPhone with \(app.pendingPair?.server.absoluteString ?? "another server"). Only continue if you set it up.")
+        }
+        #endif
         .task {
             #if DEBUG
             // Testing on the simulator: "-pair vaani://pair?code=...&server=..." pairs without the system prompt.
             if let link = UserDefaults.standard.string(forKey: "pair"), !app.isPaired, let url = URL(string: link) {
-                pairError = await app.handle(url)
+                pairError = await app.handle(url, confirmServer: false)
             }
             #endif
             app.takeCallRequest()

@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { CodeChallengeMethod, OAuth2Client } from "google-auth-library"
 import { decryptSecret, encryptSecret, hasEncryptionKey } from "@/lib/server/crypto"
 import { GoogleAuthExpiredError } from "@/lib/workspace/google"
+import { WorkspaceError } from "@/lib/workspace/types"
 
 /** Holds "<state>.<pkce verifier>" between /api/google/connect and the callback. */
 export const OAUTH_COOKIE = "vaani_oauth"
@@ -88,14 +89,32 @@ export async function finishGoogleAuth(code: string, verifier: string, redirectU
 const accessCache = new Map<string, { token: string; expiresAt: number }>()
 const cacheKey = (sessionId: string, sealedRefreshToken: string) => `${sessionId}:${createHash("sha256").update(sealedRefreshToken).digest("base64url").slice(0, 16)}`
 
+// Refreshes in flight: a briefing reads the calendar and the inbox at once, and they share one refresh.
+const refreshing = new Map<string, Promise<string>>()
+const REFRESH_TIMEOUT_MS = 10_000
+
 export async function googleAccessToken(sessionId: string, sealedRefreshToken: string): Promise<string> {
   const key = cacheKey(sessionId, sealedRefreshToken)
   const hit = accessCache.get(key)
   if (hit && hit.expiresAt - 60_000 > Date.now()) return hit.token
+  const running = refreshing.get(key)
+  if (running) return running
+  const p = refreshAccessToken(key, sealedRefreshToken).finally(() => refreshing.delete(key))
+  refreshing.set(key, p)
+  return p
+}
+
+async function refreshAccessToken(key: string, sealedRefreshToken: string): Promise<string> {
   const c = client()
   c.setCredentials({ refresh_token: decryptSecret(sealedRefreshToken) })
   try {
-    const { token } = await c.getAccessToken()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const { token } = await Promise.race([
+      c.getAccessToken(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new WorkspaceError("Vaani couldn't reach Google just now (sign-in didn't answer in time). Try again in a moment.")), REFRESH_TIMEOUT_MS)
+      }),
+    ]).finally(() => clearTimeout(timer))
     if (!token) throw new Error("no access token")
     if (accessCache.size > 1000) accessCache.clear()
     accessCache.set(key, { token, expiresAt: c.credentials.expiry_date ?? Date.now() + 30 * 60_000 })
@@ -105,7 +124,8 @@ export async function googleAccessToken(sessionId: string, sealedRefreshToken: s
     accessCache.delete(key)
     const msg = err instanceof Error ? err.message : String(err)
     if (/invalid_grant|expired|revoked/i.test(msg)) throw new GoogleAuthExpiredError("The Google connection has expired. Reconnect Google from the workspace panel.")
-    throw err
+    if (err instanceof WorkspaceError) throw err
+    throw new WorkspaceError("Vaani couldn't reach Google just now. Try again in a moment.")
   }
 }
 

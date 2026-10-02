@@ -1,31 +1,24 @@
-import { timingSafeEqual } from "node:crypto"
 import { getDb } from "@/lib/db/mongo"
 import { jsonError } from "@/lib/server/http"
 import { collections } from "@/lib/db/mongo"
 import { OutboundError, publicCall, startCall } from "@/lib/server/outbound"
-import { runVoiceSetup } from "@/lib/server/voice-setup"
+import { runVoiceSetup, setupAuthorized, setupBaseUrl } from "@/lib/server/voice-setup"
 import { buildWorkspace } from "@/lib/server/workspace"
 import { AgentsError } from "@/lib/voice/eleven-agents"
 
 export const maxDuration = 60
 
-function authorized(req: Request): boolean {
-  const secret = process.env.CRON_SECRET
-  const given = req.headers.get("authorization") ?? ""
-  const expected = `Bearer ${secret}`
-  return Boolean(secret) && given.length === expected.length && timingSafeEqual(Buffer.from(given), Buffer.from(expected))
-}
-
 /**
  * POST /api/voice/setup {baseUrl?, twilio?: {sid, token, number}, llm?, voiceId?, force?}:
- * creates or updates the phone agent at ElevenLabs. Operator-only (CRON_SECRET);
- * Twilio credentials are passed through once and never stored here.
+ * creates or updates the phone agent at ElevenLabs. Operator-only (SETUP_SECRET, its own
+ * secret); Twilio credentials are passed through once and never stored here. The agent always
+ * points at the app's own public URL (NEXT_PUBLIC_APP_URL, or the production host).
  */
 export async function POST(req: Request) {
-  if (!authorized(req)) return jsonError(401, "Unauthorized.")
+  if (!setupAuthorized(req.headers.get("authorization"))) return jsonError(401, "Unauthorized.")
   const body = (await req.json().catch(() => ({}))) as { baseUrl?: unknown; twilio?: { sid?: unknown; token?: unknown; number?: unknown }; llm?: unknown; voiceId?: unknown; force?: unknown; testCall?: { email?: unknown; to?: unknown; name?: unknown; message?: unknown } }
-  // An operator's test: one short call to a number, for the connected account with this email.
-  if (body.testCall) {
+  // An operator's test: one short call to a number, for the connected account with this email. Never in production.
+  if (body.testCall && process.env.NODE_ENV !== "production") {
     const t = body.testCall
     if (typeof t.email !== "string" || typeof t.to !== "string") return jsonError(400, "testCall needs email and to.")
     const db = await getDb()
@@ -43,7 +36,9 @@ export async function POST(req: Request) {
       return jsonError(err instanceof OutboundError ? err.status : 500, err instanceof Error ? err.message : "Failed.")
     }
   }
-  const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl : new URL(req.url).origin
+  const baseUrl = setupBaseUrl(new URL(req.url).origin)
+  if (!baseUrl) return jsonError(400, "Set NEXT_PUBLIC_APP_URL to the app's https address first.")
+  if (typeof body.baseUrl === "string" && body.baseUrl.replace(/\/$/, "") !== baseUrl) return jsonError(400, `The agent can only point at ${baseUrl}.`)
   const t = body.twilio
   const twilio = t && typeof t.sid === "string" && typeof t.token === "string" && typeof t.number === "string" ? { sid: t.sid, token: t.token, number: t.number } : undefined
   try {

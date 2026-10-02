@@ -28,21 +28,33 @@ function authorized(req: Request): boolean {
  */
 export async function GET(req: Request) {
   if (!authorized(req)) return jsonError(401, "Unauthorized.")
-  const db = await getDb()
+  let db
+  try {
+    db = await getDb()
+  } catch (err) {
+    console.error("[vaani] tick: database unavailable:", err instanceof Error ? err.message : err)
+    return jsonError(503, "Database unavailable.")
+  }
   const deadline = Date.now() + 45_000
-  // Emails whose undo window ended with nobody around to send them. A failure here never stops the calls.
-  const emails = await sendAllDueEmails(db, { deadline }).catch((err) => {
-    console.error("[vaani] scheduled email sweep failed:", err instanceof Error ? err.message : err)
-    return null
-  })
+  // Each stage on its own: one failing (a database blip, a provider down) never skips the ones after it.
+  const stage = async <T>(name: string, run: () => Promise<T>): Promise<T | null> => {
+    try {
+      return await run()
+    } catch (err) {
+      console.error(`[vaani] tick: ${name} failed:`, err instanceof Error ? err.message : err)
+      return null
+    }
+  }
+  // Emails whose undo window ended with nobody around to send them.
+  const emails = await stage("scheduled emails", () => sendAllDueEmails(db, { deadline }))
   const push = pushConfigured()
-  const reminders = push ? await runProactivePass(db, webPushSender) : null
+  const reminders = push ? await stage("reminders", () => runProactivePass(db, webPushSender, new Date(), { deadline })) : null
   // Backup for the per-minute /api/cron/calls scheduler. The iPhone rings without web push.
   const apns = apnsConfig()
-  const calls = await runCallPass(db, { send: push ? webPushSender : undefined, voip: apns ? createVoipSender(apns) : undefined, deadline })
-  await syncCalls(db, { deadline }).catch((err) => console.error("[vaani] outbound sync failed:", err instanceof Error ? err.message : err))
+  const calls = await stage("calls", () => runCallPass(db, { send: push ? webPushSender : undefined, voip: apns ? createVoipSender(apns) : undefined, deadline }))
+  await stage("outbound sync", () => syncCalls(db, { deadline }))
   if (!push) return Response.json({ error: "VAPID keys are not configured.", emails, calls }, { status: 503 })
-  const routines = await runDueRoutines(db, { send: webPushSender, deadline })
-  const background = await runBackgroundAgent(db, { send: webPushSender, deadline })
+  const routines = await stage("routines", () => runDueRoutines(db, { send: webPushSender, deadline }))
+  const background = await stage("background agent", () => runBackgroundAgent(db, { send: webPushSender, deadline }))
   return Response.json({ emails, reminders, calls, routines, background })
 }

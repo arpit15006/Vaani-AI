@@ -68,6 +68,7 @@ try {
 
   // Reset
   await page.getByTitle("Reset demo").click()
+  await page.getByTestId("confirm-reset").click()
   await page.getByRole("heading", { name: /namaste/i }).waitFor({ timeout: 20_000 })
   check("reset: chat cleared", true)
   check("reset: sandbox reseeded", (await aside.getByText(/call.*priya|priya.*call/i).count()) === 0)

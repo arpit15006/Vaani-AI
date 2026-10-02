@@ -8,6 +8,11 @@ export function openWhatsAppTab(key: string): void {
   if (typeof window === "undefined") return
   const w = window.open("", "_blank")
   if (!w) return
+  // The tab is about to leave for another site: it mustn't be able to reach back into Vaani
+  // through window.opener (what rel="noopener" does for links).
+  try {
+    w.opener = null
+  } catch {}
   try {
     w.document.title = "Opening WhatsApp…"
     w.document.body.style.cssText = "margin:0;display:grid;place-items:center;height:100vh;background:#050505;color:#a3a3a3;font:15px -apple-system,system-ui,sans-serif"
@@ -25,6 +30,11 @@ export function sendToWhatsAppTab(key: string, url: string): boolean {
   if (!w || w.closed) return false
   w.location.href = url
   return true
+}
+
+/** The turn failed (offline, server error): close every tab still waiting for WhatsApp. */
+export function closeAllWhatsAppTabs(): void {
+  for (const key of [...pending.keys()]) closeWhatsAppTab(key)
 }
 
 /** Nothing to send after all (refused, failed, email only). */

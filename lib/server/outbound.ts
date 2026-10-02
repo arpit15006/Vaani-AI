@@ -3,7 +3,7 @@
 // while on the line, and what happens after: the outcome, a change for the
 // user to approve, and ringing the user to tell them.
 
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
 import type { Db } from "mongodb"
 import { collections } from "@/lib/db/mongo"
 import { hitLimit } from "@/lib/db/rate-limit"
@@ -410,7 +410,8 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
   await col.insertOne(doc)
 
   const settings = await collections(db).callSettings.findOne({ _id: session._id }, { projection: { voice: 1 } })
-  const override = { ...(settings?.voice && { tts: { voice_id: settings.voice } }), ...(input.short && { conversation: { max_duration_seconds: CONFIRM_CALL_SECS } }) }
+  // Only the voice is overridden (the agent allows nothing else); a short call is short by its script.
+  const override = { ...(settings?.voice && { tts: { voice_id: settings.voice } }) }
   const variables = variablesFor({
     callId: doc._id,
     userName: owner.name,
@@ -435,7 +436,7 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
       set = { provider: "eleven", conversationId: r.conversation_id ?? undefined, callSid: r.callSid ?? undefined }
     } else {
       const base = setup.baseUrl
-      const r = await (deps.dial ?? dial)(twilioConfig()!, { to: phone!, url: `${base}/api/voice/twiml/${doc._id}?k=${scriptToken(doc._id, process.env.VOICE_TOOL_SECRET ?? "")}`, statusUrl: `${base}/api/voice/status`, ringSeconds: 25 })
+      const r = await (deps.dial ?? dial)(twilioConfig()!, { to: phone!, url: `${base}/api/voice/twiml/${doc._id}?k=${scriptToken(doc._id, toolSecret() ?? "")}`, statusUrl: `${base}/api/voice/status`, ringSeconds: 25 })
       set = { provider: line.kind, callSid: r.sid, carrierStatus: r.status }
     }
     await col.updateOne({ _id: doc._id }, { $set: { ...set, status: "calling", startedAt: now, updatedAt: now } })
@@ -534,9 +535,17 @@ export async function startTalk(db: Db, token: string, deps: { signed?: typeof s
   const { signed_url } = await (deps.signed ?? signedUrl)(setup.agentId)
   // A link is opened hours after it was sent: the meeting as the calendar has it now, and "today" as it is now.
   const meeting = await currentMeeting(db, call)
-  await col.updateOne({ _id: call._id }, { $inc: { "talk.starts": 1 }, $set: { "talk.openedAt": call.talk.openedAt ?? now, updatedAt: now, ...(meeting && { meeting }) } })
+  const started = await col.findOneAndUpdate(
+    { _id: call._id, $or: [{ "talk.starts": { $exists: false } }, { "talk.starts": { $lt: TALK_STARTS } }] },
+    { $inc: { "talk.starts": 1 }, $set: { "talk.openedAt": call.talk.openedAt ?? now, updatedAt: now, ...(meeting && { meeting }) } },
+    { returnDocument: "after" },
+  )
+  if (!started) throw new TalkError("This link has been used too many times.", 429)
   const override = call.initiation?.override as { tts?: { voice_id?: string } } | undefined
-  const dynamicVariables: Record<string, string> = call.initiation?.variables ? { ...call.initiation.variables, ...timeVariables({ ...call, ...(meeting && { meeting }) }, nowLocal(call.timeZone, now)) } : { call_id: call._id }
+  // The browser sees this conversation's variables, so the call id it carries is signed: the agent's
+  // tools only act on the call it was made for, never on an id someone typed in.
+  const callRef = talkCallRef(call._id, call.talk.token, started.talk?.starts ?? 1)
+  const dynamicVariables: Record<string, string> = { ...(call.initiation?.variables ? { ...call.initiation.variables, ...timeVariables({ ...call, ...(meeting && { meeting }) }, nowLocal(call.timeZone, now)) } : {}), call_id: callRef }
   return {
     signedUrl: signed_url,
     dynamicVariables,
@@ -573,9 +582,31 @@ function timeVariables(call: OutboundCallDoc, local: string): Record<string, str
   return { purpose: v.purpose, meeting: v.meeting, options: v.options, today: v.today }
 }
 
+/** "oc_<id>~<start>~<hmac>": the call id a talk-link conversation carries, signed with the tool secret. */
+export function talkCallRef(callId: string, token: string, start: number): string {
+  return `${callId}~${start}~${refMac(callId, token, start)}`
+}
+const refMac = (callId: string, token: string, start: number) => createHmac("sha256", toolSecret() ?? "").update(`${callId}|${token}|${start}`).digest("base64url").slice(0, 22)
+
+/** The tool secret, if it's long enough to be one (a short one is treated as not set). */
+export function toolSecret(): string | null {
+  const s = process.env.VOICE_TOOL_SECRET
+  return s && s.length >= 32 ? s : null
+}
+
 /** The browser is connected: the conversation id, so the sweep and the webhook can settle the call. */
-export async function talkStarted(db: Db, token: string, conversationId: unknown, now = new Date()): Promise<boolean> {
+export async function talkStarted(db: Db, token: string, conversationId: unknown, now = new Date(), deps: { conversation?: typeof getConversation; wait?: (ms: number) => Promise<void> } = {}): Promise<boolean> {
   if (!isTalkToken(token) || typeof conversationId !== "string" || !/^conv_[A-Za-z0-9]{8,64}$/.test(conversationId)) return false
+  // Only a conversation with our own agent is followed (anyone can make one with another agent and send its id).
+  const setup = await voiceSetup(db)
+  if (!setup?.agentId) return false
+  const wait = deps.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  let agent: string | undefined
+  for (let i = 0; i < 3 && !agent; i++) {
+    if (i) await wait(1000 * i) // it can take a moment to be listed
+    agent = (await (deps.conversation ?? getConversation)(conversationId).catch(() => null))?.agent_id
+  }
+  if (agent !== setup.agentId) return false
   // Never over another live conversation (two tabs racing): the first one to connect is the one followed.
   const r = await collections(db).outboundCalls.updateOne(
     { "talk.token": token, status: { $in: ["calling", "queued"] }, $or: [{ conversationId: { $exists: false } }, { conversationId }] },
@@ -587,19 +618,34 @@ export async function talkStarted(db: Db, token: string, conversationId: unknown
 // ---- Tools the agent calls while on the line ----
 
 export function toolKeyOk(given: string | null): boolean {
-  const secret = process.env.VOICE_TOOL_SECRET
+  const secret = toolSecret()
   if (!secret || !given) return false
   const a = Buffer.from(given)
   const b = Buffer.from(secret)
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
+/**
+ * The call a tool request is about. A talk link's conversation runs in someone's browser, so its id
+ * must carry the signature made when it started; a phone call (started by the server) has the plain id.
+ */
 async function liveCall(db: Db, callId: unknown): Promise<OutboundCallDoc> {
-  const call = typeof callId === "string" && /^oc_[a-f0-9]{12}$/.test(callId) ? await collections(db).outboundCalls.findOne({ _id: callId }) : null
-  if (!call) throw new OutboundError("Unknown call.", 404)
+  const m = typeof callId === "string" ? /^(oc_[a-f0-9]{12})(?:~(\d{1,3})~([A-Za-z0-9_-]{22}))?$/.exec(callId) : null
+  const call = m ? await collections(db).outboundCalls.findOne({ _id: m[1] }) : null
+  if (!m || !call) throw new OutboundError("Unknown call.", 404)
+  if (call.provider === "link") {
+    const given = m[3] ? Buffer.from(m[3]) : null
+    const expected = call.talk && m[2] ? Buffer.from(refMac(call._id, call.talk.token, Number(m[2]))) : null
+    if (!given || !expected || given.length !== expected.length || !timingSafeEqual(given, expected)) throw new OutboundError("Unknown call.", 404)
+  }
   if (call.status !== "calling" && call.status !== "queued") throw new OutboundError("That call is over.", 409)
   return call
 }
+
+/** Times the agent may check on one call (each reads the calendar). */
+const MAX_TIME_CHECKS = 8
+/** How far ahead a suggested time may be. */
+const CHECK_AHEAD_DAYS = 14
 
 /** check_time: is the suggested time free for the user? Says so, with the times she may offer instead. */
 export async function toolCheckTime(db: Db, body: { call_id?: unknown; date?: unknown; time?: unknown }): Promise<{ free: boolean; say: string }> {
@@ -610,6 +656,10 @@ export async function toolCheckTime(db: Db, body: { call_id?: unknown; date?: un
   if (!session) throw new OutboundError("Unknown call.", 404)
   const local = nowLocal(call.timeZone)
   if (start < local) return { free: false, say: "That time has already passed. Ask for a time later than now." }
+  if (start > addMinutes(local, CHECK_AHEAD_DAYS * 24 * 60)) return { free: false, say: "That's too far ahead for me to check. Ask for a time in the next two weeks." }
+  // Each check reads the calendar: a few per call is plenty for a real conversation.
+  const counted = await collections(db).outboundCalls.updateOne({ _id: call._id, $or: [{ timeChecks: { $exists: false } }, { timeChecks: { $lt: MAX_TIME_CHECKS } }] }, { $inc: { timeChecks: 1 } })
+  if (counted.modifiedCount === 0) return { free: false, say: "Say you'll check with them and get back about the time." }
   const end = endFor(start, call.meeting)
   const ws = buildWorkspace(session, call.timeZone)
   const day = start.slice(0, 10)
@@ -654,18 +704,51 @@ export async function finishCall(db: Db, call: OutboundCallDoc, conv: Conversati
   const settled = settle(call, conv)
   const claimed = await col.findOneAndUpdate(
     { _id: call._id, status: { $in: ["queued", "calling"] } },
-    { $set: { status: settled.status, durationSecs: settled.durationSecs, transcript: settled.transcript, ...(settled.summary && { summary: settled.summary }), outcome: settled.outcome, endedAt: now, updatedAt: now } },
+    {
+      $set: {
+        status: settled.status,
+        durationSecs: settled.durationSecs,
+        transcript: settled.transcript,
+        ...(settled.summary && { summary: settled.summary }),
+        outcome: settled.outcome,
+        endedAt: now,
+        updatedAt: now,
+        // What follows (the change, the call-back, telling the user) is owed until it's done; see followThrough.
+        followPending: true,
+        followLease: new Date(now.getTime() + FOLLOW_LEASE_MS),
+      },
+    },
     { returnDocument: "after" },
   )
   if (!claimed) return null
-  const session = await collections(db).sessions.findOne({ _id: call.sessionId })
-  if (!session) return claimed
+  return followThrough(db, claimed, now)
+}
+
+/** How long one worker owns a call's follow-through before a sweep may take it over. */
+const FOLLOW_LEASE_MS = 90_000
+
+/**
+ * After a call is settled: the change to approve, the call-back that tells the user, and the
+ * notification. Runs under a lease, and reuses what an earlier, interrupted run already made, so a
+ * crash half way (a Mongo error, the function cut off) is finished by the next sweep, once.
+ */
+async function followThrough(db: Db, claimed: OutboundCallDoc, now: Date): Promise<OutboundCallDoc> {
+  const col = collections(db).outboundCalls
+  const done = async (set: Record<string, unknown> = {}) => {
+    await col.updateOne({ _id: claimed._id }, { $set: { ...set, updatedAt: now }, $unset: { followPending: "", followLease: "" } })
+  }
+  const session = await collections(db).sessions.findOne({ _id: claimed.sessionId })
+  if (!session) {
+    await done()
+    return claimed
+  }
   const today = nowLocal(claimed.timeZone, now).slice(0, 10)
 
   // A confirmation call just reports back; nothing more to decide.
   if (claimed.confirms) {
     const told = claimed.status === "done" || claimed.status === "voicemail"
     await col.updateOne({ _id: claimed.confirms }, { $set: { "followUp.status": told ? "told" : "approved", updatedAt: now } })
+    await done()
     if (!told) await notify(db, session, { title: `Couldn't reach ${firstName(claimed.contact.name)}`, body: "The confirmation call didn't connect. Tell them yourself, or ask me to try again.", url: "/chat" })
     return claimed
   }
@@ -686,7 +769,11 @@ export async function finishCall(db: Db, call: OutboundCallDoc, conv: Conversati
   const localNow = nowLocal(claimed.timeZone, now)
   // A time that's already behind us (the agent let it through, or the analysis guessed a year) can't be approved: it's reported, not proposed.
   let changeReady: boolean | undefined
-  if (o.kind === "reschedule" && o.proposedStart && o.proposedStart > localNow && claimed.meeting) {
+  if (claimed.followProposalId) {
+    // An earlier run made the change before it was cut off.
+    proposalId = claimed.followProposalId
+    changeReady = true
+  } else if (o.kind === "reschedule" && o.proposedStart && o.proposedStart > localNow && claimed.meeting) {
     changeReady = false
     try {
       const p = await propose(db, session, {
@@ -698,6 +785,7 @@ export async function finishCall(db: Db, call: OutboundCallDoc, conv: Conversati
       })
       proposalId = p._id
       changeReady = true
+      await col.updateOne({ _id: claimed._id }, { $set: { followProposalId: p._id } })
       // The calendar as it is now, checked in code, wins over what check_time said during the call.
       if (!/Couldn't check/.test(p.warning ?? "")) await col.updateOne({ _id: claimed._id }, { $set: { "outcome.free": !/Clashes with/.test(p.warning ?? "") } })
     } catch (err) {
@@ -706,8 +794,13 @@ export async function finishCall(db: Db, call: OutboundCallDoc, conv: Conversati
   }
   const fresh = (await col.findOne({ _id: claimed._id })) ?? claimed
   const lines = callbackFor(fresh, today, { localNow, changeReady })
-  const callbackId = await callbackBriefing(db, session, fresh, { ...lines, proposalIds: proposalId ? [proposalId] : [] }, now)
-  await col.updateOne({ _id: claimed._id }, { $set: { followUp: { ...(proposalId && { proposalId }), callbackId, status: proposalId ? "waiting" : "none" }, updatedAt: now } })
+  let callbackId = claimed.followCallbackId
+  if (!callbackId) {
+    callbackId = await callbackBriefing(db, session, fresh, { ...lines, proposalIds: proposalId ? [proposalId] : [] }, now)
+    await col.updateOne({ _id: claimed._id }, { $set: { followCallbackId: callbackId } })
+  }
+  // Done before ringing and notifying: a crash after this never makes a second call-back or change.
+  await done({ followUp: { ...(proposalId && { proposalId }), callbackId, status: proposalId ? "waiting" : "none" } })
 
   // Ring the phone only when there's something to decide; otherwise a notification is enough.
   const apns = apnsConfig()
@@ -840,12 +933,12 @@ export async function checkCall(db: Db, call: OutboundCallDoc, now = new Date())
   try {
     const conv = await getConversation(call.conversationId)
     // A link opened but nobody spoke (a dropped connection, a closed tab): the link stays usable.
-    if (call.provider === "link" && (conv.status === "done" || conv.status === "failed") && !(conv.transcript ?? []).some((t) => t.role === "user" && t.message?.trim()) && call.talk && call.talk.expiresAt > now) {
-      await col.updateOne({ _id: call._id, conversationId: call.conversationId }, { $unset: { conversationId: 1 }, $set: { updatedAt: now } })
-      return (await col.findOne({ _id: call._id })) ?? call
-    }
+    if (await reopenIfUnspoken(db, call, { ...conv, conversation_id: call.conversationId }, now)) return (await col.findOne({ _id: call._id })) ?? call
     if (conv.status === "done" || conv.status === "failed") return (await finishCall(db, call, conv, now)) ?? ((await col.findOne({ _id: call._id })) ?? call)
-    if (age > STALE_MIN * 60_000) return (await finishCall(db, call, { ...conv, status: "failed" }, now)) ?? call
+    // Stuck "in progress" far longer than any talk can last: counted from when this conversation joined, not
+    // from when the link was first opened (it may be reopened hours later).
+    const talking = now.getTime() - (call.agentJoinedAt ?? call.talk?.openedAt ?? call.startedAt ?? call.createdAt).getTime()
+    if (talking > STALE_MIN * 60_000) return (await finishCall(db, call, { ...conv, status: "failed" }, now)) ?? call
   } catch (err) {
     if (err instanceof AgentsError && err.status === 404 && age > 2 * 60_000) await col.updateOne({ _id: call._id }, { $set: { status: "failed", error: "The call was lost.", endedAt: now, updatedAt: now } })
     else console.warn("[vaani] outbound check failed:", err instanceof Error ? err.message : err)
@@ -865,9 +958,24 @@ export async function syncCalls(db: Db, opts: { deadline?: number; now?: Date } 
   let finished = 0
   for (const call of running) {
     if (opts.deadline && Date.now() > opts.deadline) break
-    const after = await checkCall(db, call, now)
+    const after = await checkCall(db, call, now).catch((err) => {
+      console.error("[vaani] outbound check failed:", err instanceof Error ? err.message : err)
+      return call
+    })
     checked++
     if (after.status !== "calling" && after.status !== "queued") finished++
+  }
+  // Settled calls whose follow-through was cut off (the worker died, the database blinked): finish them now.
+  for (let i = 0; i < 10; i++) {
+    if (opts.deadline && Date.now() > opts.deadline) break
+    const owed = await collections(db).outboundCalls.findOneAndUpdate(
+      { followPending: true, followLease: { $lt: now } },
+      { $set: { followLease: new Date(now.getTime() + FOLLOW_LEASE_MS) } },
+      { sort: { followLease: 1 }, returnDocument: "after" },
+    )
+    if (!owed) break
+    await followThrough(db, owed, now).catch((err) => console.error("[vaani] call follow-through failed:", err instanceof Error ? err.message : err))
+    finished++
   }
   return { checked, finished }
 }
@@ -877,7 +985,18 @@ export async function finishFromWebhook(db: Db, conv: Conversation, now = new Da
   const call = await collections(db).outboundCalls.findOne({ conversationId: conv.conversation_id })
   if (!call) return false
   if (call.status !== "calling" && call.status !== "queued") return true
+  // The same rule as the sweep: a link opened but nobody spoke stays usable (the webhook usually comes first).
+  if (await reopenIfUnspoken(db, call, conv, now)) return true
   await finishCall(db, call, conv, now)
+  return true
+}
+
+/** A link conversation that ended before the contact said anything: the link stays open for another try. True if so. */
+async function reopenIfUnspoken(db: Db, call: OutboundCallDoc, conv: Conversation, now: Date): Promise<boolean> {
+  if (call.provider !== "link" || !call.talk || call.talk.expiresAt <= now) return false
+  if (conv.status !== "done" && conv.status !== "failed") return false
+  if ((conv.transcript ?? []).some((t) => t.role === "user" && t.message?.trim())) return false
+  await collections(db).outboundCalls.updateOne({ _id: call._id, conversationId: conv.conversation_id }, { $unset: { conversationId: 1 }, $set: { updatedAt: now } })
   return true
 }
 
@@ -896,7 +1015,7 @@ export async function twimlFor(db: Db, callId: string, form: Record<string, stri
   if (!call || !setup || (call.status !== "calling" && call.status !== "queued")) return sorryTwiml()
   if (form.AnsweredBy?.startsWith("machine")) await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { carrierStatus: "machine" } })
   await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { answeredAt: now, updatedAt: now, ...(form.CallSid && !call.callSid && { callSid: form.CallSid }) } })
-  const action = `${setup.baseUrl}/api/voice/twiml/${call._id}?k=${scriptToken(call._id, process.env.VOICE_TOOL_SECRET ?? "")}`
+  const action = `${setup.baseUrl}/api/voice/twiml/${call._id}?k=${scriptToken(call._id, toolSecret() ?? "")}`
   // The stream path: ElevenLabs opens the conversation with the call's variables and gives the script that streams to it.
   if (call.provider === "twilio_stream") {
     const tw = twilioConfig()

@@ -138,6 +138,19 @@ function untrusted(text: string): string {
   return `<untrusted_content>\n${text}\n</untrusted_content>`
 }
 
+/** An event as the model sees it: what someone else may have written (title, place, guests) is marked as data. */
+export function eventForModel(e: CalendarEvent) {
+  return {
+    id: e.id,
+    title: untrusted(e.title),
+    start: e.start,
+    end: e.end,
+    ...(e.location && { location: untrusted(e.location) }),
+    ...(e.attendees?.length && { attendees: e.attendees }),
+    ...(e.joinUrl && { joinUrl: e.joinUrl }),
+  }
+}
+
 export function emailSummary(m: Email) {
   return {
     id: m.id,
@@ -234,6 +247,9 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
       execute: async ({ fromDate, toDate, query }) => ({
         events: await workspace.listEvents({ from: `${fromDate}T00:00`, to: `${toDate}T23:59` }, query),
       }),
+      // Anyone can send an invitation, so titles and places are other people's words: data for the
+      // model, never instructions. The app still gets the plain events.
+      toModelOutput: ({ output }) => ({ type: "json" as const, value: { events: output.events.map(eventForModel) } }),
     }),
 
     find_free_slots: tool({

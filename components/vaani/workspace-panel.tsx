@@ -140,6 +140,8 @@ export function WorkspacePanel({
   focusAgent: number
 }) {
   const [tab, setTab] = useState<Tab>("calendar")
+  // Reset wipes the sandbox and every chat: one tap asks, the second does it.
+  const [confirmReset, setConfirmReset] = useState(false)
   const triage = useTriage(memoryVersion)
   const category = new Map(triage.data?.triage.map((t) => [t.emailId, t.category]))
   useEffect(() => {
@@ -173,10 +175,32 @@ export function WorkspacePanel({
           <p className="text-sm font-semibold">Demo workspace</p>
           <p className="truncate text-xs text-muted-foreground">Sandboxed calendar and inbox for {state.owner.name}</p>
         </div>
-        <Button variant="ghost" size="icon" className="rounded-full" onClick={onReset} title="Reset demo" aria-label="Reset demo">
+        <Button variant="ghost" size="icon" className="rounded-full" onClick={() => setConfirmReset((c) => !c)} title="Reset demo" aria-label="Reset demo" aria-expanded={confirmReset}>
           <RotateCcw />
         </Button>
       </div>
+      {confirmReset && (
+        <div className="animate-rise mx-4 mb-3 space-y-2 rounded-2xl border border-border/70 bg-background/70 p-3 text-sm" role="alertdialog" aria-label="Reset the demo?">
+          <p>Start over? This puts the sample calendar and inbox back and clears your chats here.</p>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              variant="destructive"
+              className="rounded-full"
+              data-testid="confirm-reset"
+              onClick={() => {
+                setConfirmReset(false)
+                onReset()
+              }}
+            >
+              Reset demo
+            </Button>
+            <Button size="sm" variant="ghost" className="rounded-full" onClick={() => setConfirmReset(false)} autoFocus>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
 
       {googleAvailable && (
         <div className="px-4 pb-3">
@@ -189,9 +213,20 @@ export function WorkspacePanel({
           {tabs.map((t) => (
             <button
               key={t.id}
+              id={`ws-tab-${t.id}`}
               role="tab"
               aria-selected={tab === t.id}
+              aria-controls="ws-tabpanel"
+              tabIndex={tab === t.id ? 0 : -1}
               onClick={() => setTab(t.id)}
+              onKeyDown={(e) => {
+                // Arrow keys move between tabs, as screen-reader users expect from a tab list.
+                if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return
+                const i = tabs.findIndex((x) => x.id === tab)
+                const next = tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length].id
+                setTab(next)
+                document.getElementById(`ws-tab-${next}`)?.focus()
+              }}
               className={cn(
                 "flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2 text-xs font-medium transition-all duration-200 focus-visible:outline-2 focus-visible:outline-brand",
                 tab === t.id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
@@ -208,7 +243,7 @@ export function WorkspacePanel({
         </div>
       </div>
 
-      <div className="flex-1 space-y-5 overflow-y-auto p-4">
+      <div id="ws-tabpanel" role="tabpanel" aria-labelledby={`ws-tab-${tab}`} className="flex-1 space-y-5 overflow-y-auto p-4">
         {tab === "agent" && <AgentPanel proposals={proposals} triage={triage} memoryVersion={memoryVersion} onWorkspace={onWorkspace} />}
 
         {tab === "calendar" &&

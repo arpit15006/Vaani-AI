@@ -58,13 +58,16 @@ export async function prepSession(db: Db, session: SessionDoc, timeZone: string,
 export async function runBackgroundAgent(db: Db, opts: { send?: Sender; now?: Date; model?: LanguageModel; maxSessions?: number; deadline?: number } = {}) {
   const now = opts.now ?? new Date()
   const stats = { sessions: 0, triaged: 0, drafts: 0, briefs: 0, errors: 0 }
+  // The sessions that waited longest first: a pass cut short by the deadline never starves the same ones.
   const subs = await collections(db).pushSubs.aggregate<{ _id: string; timeZone: string }>([
     { $match: { expiresAt: { $gt: now } } },
-    { $group: { _id: "$sessionId", timeZone: { $first: "$timeZone" } } },
+    { $group: { _id: "$sessionId", timeZone: { $first: "$timeZone" }, last: { $min: { $ifNull: ["$backgroundAt", new Date(0)] } } } },
+    { $sort: { last: 1 } },
     { $limit: opts.maxSessions ?? 50 },
   ]).toArray()
   for (const { _id: sessionId, timeZone } of subs) {
     if (opts.deadline && Date.now() > opts.deadline) break // the rest waits for the next tick
+    await collections(db).pushSubs.updateMany({ sessionId }, { $set: { backgroundAt: now } })
     const session = await collections(db).sessions.findOne({ _id: sessionId, expiresAt: { $gt: now } })
     if (!session) continue
     stats.sessions++

@@ -14,6 +14,8 @@ interface Routine {
   lastResult: { text: string; ok: boolean; proposals: number; at: string } | null
 }
 
+const iconButton = "grid size-8 cursor-pointer place-items-center rounded-full transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-default disabled:opacity-50"
+
 const ago = (iso: string) => {
   const mins = Math.round((Date.now() - Date.parse(iso)) / 60_000)
   return mins < 1 ? "just now" : mins < 60 ? `${mins} min ago` : mins < 1440 ? `${Math.round(mins / 60)} h ago` : `${Math.round(mins / 1440)} d ago`
@@ -103,14 +105,14 @@ export function RoutinesPanel({ version, onRan }: { version: number; onRan?: () 
               <Repeat className="size-3.5 text-muted-foreground" />
               {r.title}
             </p>
-            <div className="flex items-center gap-1 text-muted-foreground">
-              <button aria-label="Run now" title="Run now" disabled={running !== null} onClick={() => void runNow(r.id)} className="hover:text-foreground disabled:opacity-50">
+            <div className="-my-1.5 -mr-1.5 flex shrink-0 items-center text-muted-foreground">
+              <button type="button" aria-label="Run now" title="Run now" disabled={running !== null} onClick={() => void runNow(r.id)} className={iconButton}>
                 {running === r.id ? <Loader2 className="size-3.5 animate-spin" /> : <Zap className="size-3.5" />}
               </button>
-              <button aria-label={r.enabled ? "Pause" : "Resume"} title={r.enabled ? "Pause" : "Resume"} onClick={() => void toggle(r)} className="hover:text-foreground">
+              <button type="button" aria-label={r.enabled ? "Pause" : "Resume"} title={r.enabled ? "Pause" : "Resume"} onClick={() => void toggle(r)} className={iconButton}>
                 {r.enabled ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
               </button>
-              <button aria-label="Delete routine" title="Delete" onClick={() => void remove(r.id)} className="hover:text-destructive">
+              <button type="button" aria-label="Delete routine" title="Delete" onClick={() => void remove(r.id)} className={cn(iconButton, "hover:text-destructive")}>
                 <Trash2 className="size-3.5" />
               </button>
             </div>

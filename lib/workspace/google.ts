@@ -173,13 +173,28 @@ export class GoogleWorkspace implements Workspace {
     return this.account
   }
 
-  private async call<T>(url: string, init: RequestInit = {}): Promise<T> {
-    const res = await this.fetchImpl(url, {
-      ...init,
-      headers: { authorization: `Bearer ${await this.accessToken()}`, "content-type": "application/json", ...init.headers },
-      signal: AbortSignal.timeout(10_000),
-    })
+  private async call<T>(url: string, init: RequestInit = {}, attempt = 0): Promise<T> {
+    const read = (init.method ?? "GET") === "GET"
+    let res: Response
+    try {
+      res = await this.fetchImpl(url, {
+        ...init,
+        headers: { authorization: `Bearer ${await this.accessToken()}`, "content-type": "application/json", ...init.headers },
+        signal: AbortSignal.timeout(10_000),
+      })
+    } catch (err) {
+      if (err instanceof WorkspaceError) throw err // the token refresh's own (e.g. expired)
+      // A read is tried once more; a write might have gone through, so it never is.
+      if (read && attempt === 0) return this.call<T>(url, init, 1)
+      throw new WorkspaceError(`Vaani couldn't reach Google just now (${err instanceof Error && err.name === "TimeoutError" ? "it didn't answer in time" : "network error"}). Try again in a moment.`)
+    }
     if (res.ok) return (res.status === 204 ? undefined : await res.json()) as T
+    // Google's own hiccups (rate limit, a 5xx): one more try for a read, after a short pause.
+    if (read && attempt === 0 && (res.status === 429 || res.status >= 500)) {
+      await res.body?.cancel().catch(() => {})
+      await new Promise((r) => setTimeout(r, 300))
+      return this.call<T>(url, init, 1)
+    }
     const body = await res.text().catch(() => "")
     if (res.status === 401) throw new GoogleAuthExpiredError("The Google connection has expired. Reconnect Google from the workspace panel.")
     if (res.status === 403 && /insufficient|scope|permission/i.test(body)) {
@@ -273,13 +288,20 @@ export class GoogleWorkspace implements Workspace {
     const q = [opts.query, opts.unreadOnly ? "is:unread" : "", "in:inbox", opts.primaryOnly ? "category:primary" : ""].filter(Boolean).join(" ")
     const list = await this.call<{ messages?: { id: string }[] }>(`${GMAIL}?${new URLSearchParams({ maxResults: String(opts.limit), q })}`)
     const headers = ["From", "To", "Subject"].map((h) => `metadataHeaders=${h}`).join("&")
-    const messages = await Promise.all(
+    const fetched = await Promise.allSettled(
       (list.messages ?? []).map((m) =>
         this.call<{ id: string; snippet?: string; internalDate: string; labelIds?: string[]; payload: GmailPart }>(
           `${GMAIL}/${m.id}?format=metadata&${headers}`,
         ),
       ),
     )
+    // One message deleted between the search and the fetch is left out, not the whole inbox. An expired
+    // connection (or nothing at all coming back) is still an error.
+    const failures = fetched.flatMap((r) => (r.status === "rejected" ? [r.reason] : []))
+    const expired = failures.find((e) => e instanceof GoogleAuthExpiredError)
+    if (expired) throw expired
+    const messages = fetched.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []))
+    if (failures.length && !messages.length) throw failures[0]
     // Moved to the bin or spam between the search and the fetch: never read out.
     return messages.filter((m) => !m.labelIds?.some((l) => l === "TRASH" || l === "SPAM")).map((m) => this.toEmail(m, m.snippet ?? ""))
   }

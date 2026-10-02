@@ -5,6 +5,7 @@ import { touchSession } from "@/lib/db/sessions"
 import { clientIp, isCrossSite, jsonError, readSessionId } from "@/lib/server/http"
 import { groqWhisper, transcribeSpeech } from "@/lib/voice/stt"
 import { wavRms } from "@/lib/voice/transcript"
+import { sharedQuota } from "@/lib/server/quotas"
 import { isLangCode, LANGS } from "@/lib/voice/languages"
 
 export const maxDuration = 30
@@ -16,7 +17,6 @@ const MIN_RMS = 0.005 // roughly -46 dBFS; quieter than this is room noise
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
 // Groq's free Whisper tier allows 2,000 requests a day for the whole app.
-const DAILY_STT_LIMIT = Number(process.env.DAILY_STT_LIMIT) || 1500
 
 
 export async function POST(req: Request) {
@@ -43,12 +43,13 @@ export async function POST(req: Request) {
   } catch {
     return jsonError(503, "Vaani's database is unavailable. Please try again shortly.")
   }
-  if (!(await touchSession(db, sessionId))) return jsonError(401, "Your demo session expired. Reload the page.")
+  const session = await touchSession(db, sessionId)
+  if (!session) return jsonError(401, "Your demo session expired. Reload the page.")
 
   const [perIp, perSession, global] = await Promise.all([
     hitLimit(db, "stt-ip", clientIp(req), 20, MINUTE),
     hitLimit(db, "stt-session", sessionId, 150, DAY),
-    hitLimit(db, "stt-global", "all", DAILY_STT_LIMIT, DAY),
+    sharedQuota(db, "stt", session),
   ])
   if (!perIp.ok) return jsonError(429, "Too many voice messages. Take a breath and try again.", { "Retry-After": String(perIp.retryAfterS) })
   if (!perSession.ok || !global.ok) return jsonError(429, "Voice has hit today's free limit. You can still type!")

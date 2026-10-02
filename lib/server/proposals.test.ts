@@ -165,3 +165,15 @@ describe("proposingTools", () => {
     expect(tools.create_event).toBeDefined()
   })
 })
+
+describe("an approval cut off half way", () => {
+  it("isn't shown as 'running' forever: it's settled with a plain sentence after a few minutes", async () => {
+    const { listProposals, INTERRUPTED } = await import("@/lib/db/proposals")
+    const s = await createSession(db, "Asia/Kolkata", NOW)
+    const p = await propose(db, s, { source: "mcp", sourceLabel: "Cursor (MCP)", tool: "create_event", input: { title: "Deep work", date: tomorrow(s), startTime: "06:00" } })
+    await collections(db).proposals.updateOne({ _id: p._id }, { $set: { status: "running", updatedAt: NOW } })
+    expect((await listProposals(db, s._id, { now: new Date(NOW.getTime() + 60_000) }))[0].status).toBe("running")
+    const later = await listProposals(db, s._id, { now: new Date(NOW.getTime() + 10 * 60_000) })
+    expect(later[0]).toMatchObject({ status: "failed", error: INTERRUPTED })
+  })
+})

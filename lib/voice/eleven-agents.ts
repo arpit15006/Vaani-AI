@@ -46,10 +46,29 @@ export const getAgent = (id: string) => call<{ agent_id: string; name?: string }
 export const listPhoneNumbers = () => call<{ phone_number_id: string; phone_number: string; label?: string; provider?: string; supports_inbound?: boolean; supports_outbound?: boolean; assigned_agent?: { agent_id: string } | null }[]>("/v1/convai/phone-numbers")
 export const importTwilioNumber = (p: { phone_number: string; label: string; sid: string; token: string; agent_id?: string }) =>
   call<{ phone_number_id: string }>("/v1/convai/phone-numbers", { method: "POST", json: { provider: "twilio", ...p } })
+/**
+ * Who may send calls into the hand-over trunk: Twilio's SIP signalling ranges (all regions), never the
+ * whole internet. SIP_ALLOWED_ADDRESSES (comma-separated CIDRs) overrides them.
+ */
+export const TWILIO_SIP_SIGNALLING = [
+  "54.172.60.0/23", "34.203.250.0/23", // US East
+  "54.244.51.0/24", // US West
+  "54.171.127.192/26", "52.215.127.0/24", // Ireland
+  "35.156.191.128/25", "3.122.181.0/24", // Frankfurt
+  "54.65.63.192/26", "3.112.80.0/24", // Tokyo
+  "54.169.127.128/26", "3.1.77.0/24", // Singapore
+  "54.252.254.64/26", "3.104.90.0/24", // Sydney
+  "177.71.206.192/26", "18.228.249.0/24", // São Paulo
+]
+export function sipAllowedAddresses(env: Record<string, string | undefined> = process.env): string[] {
+  const own = (env.SIP_ALLOWED_ADDRESSES ?? "").split(",").map((s) => s.trim()).filter((s) => /^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/.test(s))
+  return own.length ? own : TWILIO_SIP_SIGNALLING
+}
+
 export const createSipTrunkNumber = (p: { phone_number: string; label: string; agent_id: string; allowed_numbers?: string[] }) =>
   call<{ phone_number_id: string }>("/v1/convai/phone-numbers", {
     method: "POST",
-    json: { provider: "sip_trunk", phone_number: p.phone_number, label: p.label, agent_id: p.agent_id, inbound_trunk_config: { allowed_addresses: ["0.0.0.0/0"], ...(p.allowed_numbers && { allowed_numbers: p.allowed_numbers }), media_encryption: "allowed" } },
+    json: { provider: "sip_trunk", phone_number: p.phone_number, label: p.label, agent_id: p.agent_id, inbound_trunk_config: { allowed_addresses: sipAllowedAddresses(), ...(p.allowed_numbers && { allowed_numbers: p.allowed_numbers }), media_encryption: "allowed" } },
   })
 
 /** The trunk the agent dials out on: into our Twilio SIP domain, with the call id as a header. */
@@ -139,6 +158,8 @@ export const signedUrl = (agentId: string) => call<{ signed_url: string }>(`/v1/
 
 export interface Conversation {
   conversation_id: string
+  /** The agent it was with (only conversations with ours are followed). */
+  agent_id?: string
   status: "initiated" | "in-progress" | "processing" | "done" | "failed"
   transcript?: { role: "agent" | "user"; message?: string | null; time_in_call_secs?: number; tool_calls?: { tool_name?: string }[] }[]
   metadata?: { call_duration_secs?: number; cost?: number; termination_reason?: string; phone_call?: { call_sid?: string } }

@@ -219,6 +219,9 @@ describe("the agent definition", () => {
     expect(def.conversation_config.tts.model_id).toBe("eleven_flash_v2")
     expect(def.conversation_config.agent.prompt.llm).toBe("custom-llm")
     expect(def.platform_settings.privacy.record_voice).toBe(false)
+    // Only signed URLs start a browser conversation, and a browser can't lift the length limit.
+    expect(def.platform_settings.auth).toEqual({ enable_auth: true })
+    expect(def.platform_settings.overrides.conversation_config_override).toEqual({ tts: { voice_id: true }, agent: { first_message: true } })
     const eleven = agentDefinition({ toolIds: ["t1"], voiceId: "v", llm: { kind: "eleven", model: "gemini-2.0-flash" } })
     expect(eleven.conversation_config.agent.prompt.llm).toBe("gemini-2.0-flash")
     expect(eleven.conversation_config.agent.prompt).not.toHaveProperty("custom_llm")

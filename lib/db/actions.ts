@@ -9,6 +9,10 @@ export const SEND_DELAY_MS = 10_000
 /** A scheduled email this overdue (nothing came back to send it) is dropped, not sent out of the blue. */
 export const MAX_SEND_LATE_MS = 10 * 60_000
 export const TOO_LATE = "it was more than 10 minutes overdue, so Vaani didn't send it"
+/** A send that started but never reported back (the worker was cut off): it may or may not have gone. */
+export const UNCONFIRMED = "sending was cut off, so it may not have gone out; check Sent before sending it again"
+/** How long a send may take before it's treated as cut off. */
+export const STUCK_SENDING_MS = 5 * 60_000
 
 const expiry = (now: Date) => new Date(now.getTime() + SESSION_TTL_MS)
 
@@ -69,9 +73,15 @@ export async function claimDueEmail(db: Db, sessionId: string, now = new Date())
 
 /** Marks scheduled emails that are too late to send as failed (one session, or all with no sessionId). */
 export async function expireOverdueEmails(db: Db, sessionId: string | undefined, now = new Date()): Promise<number> {
-  const res = await collections(db).actions.updateMany(
+  const c = collections(db).actions
+  const res = await c.updateMany(
     { ...(sessionId && { sessionId }), status: "scheduled", sendAt: { $lt: new Date(now.getTime() - MAX_SEND_LATE_MS) } },
     { $set: { status: "failed", error: TOO_LATE, updatedAt: now } },
+  )
+  // Never left "sending" forever: the user and the model hear it may not have gone (never that it did, or didn't).
+  await c.updateMany(
+    { ...(sessionId && { sessionId }), status: "sending", updatedAt: { $lt: new Date(now.getTime() - STUCK_SENDING_MS) } },
+    { $set: { status: "failed", error: UNCONFIRMED, updatedAt: now } },
   )
   return res.modifiedCount
 }

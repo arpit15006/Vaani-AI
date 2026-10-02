@@ -35,6 +35,8 @@ export function createWebPushSender(opts: { agent?: Agent } = {}): Sender {
       await webpush.sendNotification(subscription, JSON.stringify(payload), {
         TTL: 60 * 60,
         urgency: "high",
+        // A push service that hangs must not hold up everyone else's ring.
+        timeout: 10_000,
         agent: opts.agent,
         vapidDetails: {
           subject: process.env.VAPID_SUBJECT || "https://vaani-ai-pi.vercel.app",
@@ -96,11 +98,14 @@ const BRIEFING_UNTIL = "08:45"
  * One pass of the proactive worker (called by cron): upcoming-event reminders
  * and the 8 am briefing for every subscribed browser.
  */
-export async function runProactivePass(db: Db, send: Sender, now = new Date()) {
+export async function runProactivePass(db: Db, send: Sender, now = new Date(), opts: { deadline?: number } = {}) {
   const stats = { subscriptions: 0, reminders: 0, briefings: 0, removed: 0, errors: 0 }
   const c = collections(db)
-  for (const sub of await c.pushSubs.find({ expiresAt: { $gt: now } }).limit(500).toArray()) {
+  // The longest-waiting first, so when the deadline cuts a pass short, the next pass starts with the rest.
+  for (const sub of await c.pushSubs.find({ expiresAt: { $gt: now } }).sort({ processedAt: 1 }).limit(500).toArray()) {
+    if (opts.deadline && Date.now() > opts.deadline) break
     stats.subscriptions++
+    await c.pushSubs.updateOne({ _id: sub._id }, { $set: { processedAt: now } })
     const session = await c.sessions.findOne({ _id: sub.sessionId, expiresAt: { $gt: now } })
     if (!session) {
       await c.pushSubs.deleteOne({ _id: sub._id })
@@ -157,13 +162,24 @@ export function parseSubscription(v: unknown): PushSubDoc["subscription"] | null
   return { endpoint: s.endpoint, keys: { p256dh, auth } }
 }
 
+/**
+ * Sends to every browser of the session. One browser's push service failing never stops the
+ * others; it throws only when nothing was delivered and something failed, so a caller can retry.
+ */
 export async function sendToSession(db: Db, sessionId: string, payload: PushPayload, send: Sender = webPushSender) {
   const subs = collections(db).pushSubs
   let sent = 0
-  for (const sub of await subs.find({ sessionId }).toArray()) {
-    if ((await send(sub.subscription, payload)) === "gone") await subs.deleteOne({ _id: sub._id })
-    else sent++
+  let failure: unknown = null
+  for (const sub of await subs.find({ sessionId }).limit(MAX_SUBS_PER_SESSION * 2).toArray()) {
+    try {
+      if ((await send(sub.subscription, payload)) === "gone") await subs.deleteOne({ _id: sub._id })
+      else sent++
+    } catch (err) {
+      failure = err
+      console.warn("[vaani] push to one browser failed:", err instanceof Error ? err.message : err)
+    }
   }
+  if (sent === 0 && failure) throw failure
   return sent
 }
 

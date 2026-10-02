@@ -46,30 +46,96 @@ final class LiveListener {
         guard !running, Listener.isAuthorized else { return running }
         let locale = Locale.current.language.languageCode == .english ? Locale.current : Locale(identifier: "en-US")
         guard let recognizer = SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US")), recognizer.isAvailable else { return false }
+        guard let engine = makeEngine() else { return false }
+        self.engine = engine
+        self.recognizer = recognizer
+        running = true
+        newRequest()
+        watcher = Task { [weak self] in await self?.watch() }
+        observeAudioChanges()
+        return true
+    }
+
+    /// The microphone with the phone's echo cancellation, feeding whichever recognition is current.
+    private func makeEngine() -> AVAudioEngine? {
         let engine = AVAudioEngine()
         let input = engine.inputNode
         // Echo cancellation, so her voice from the speaker isn't heard as yours; and don't turn her down while listening.
         try? input.setVoiceProcessingEnabled(true)
         input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
         let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else { return false }
+        guard format.sampleRate > 0, format.channelCount > 0 else { return nil }
         input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.tap(box))
         engine.prepare()
         do { try engine.start() } catch {
             input.removeTap(onBus: 0)
-            return false
+            return nil
         }
-        self.engine = engine
-        self.recognizer = recognizer
-        running = true
-        newRequest()
-        watcher = Task { [weak self] in await self?.watch() }
-        return true
+        return engine
+    }
+
+    // MARK: The microphone changing under it
+
+    private var observers: [any NSObjectProtocol] = []
+    private var restarting: Task<Void, Never>?
+
+    /// AirPods connecting or leaving, the car, a phone call or Siri: iOS stops the engine (and changes the
+    /// microphone's format). Without a restart the conversation would go deaf, so it starts again.
+    private func observeAudioChanges() {
+        guard observers.isEmpty else { return }
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] note in
+                let from = (note.object as AnyObject?).map(ObjectIdentifier.init)
+                MainActor.assumeIsolated {
+                    // Only when it actually stopped (iOS stops the engine on a real change).
+                    guard let self, let engine = self.engine, from == ObjectIdentifier(engine), !engine.isRunning else { return }
+                    self.restart()
+                }
+            },
+            center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+                let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+                MainActor.assumeIsolated {
+                    guard let self, type == .ended, self.engine?.isRunning != true else { return }
+                    self.restart()
+                }
+            },
+            center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.restart() }
+            },
+        ]
+    }
+
+    /// A new engine on the current route, a moment after the change settles.
+    private func restart() {
+        guard running else { return }
+        restarting?.cancel()
+        restarting = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let self, !Task.isCancelled, self.running, self.engine?.isRunning != true else { return }
+            self.engine?.inputNode.removeTap(onBus: 0)
+            self.engine?.stop()
+            self.engine = nil
+            // Try a few times: right after a route change the input can briefly have no format.
+            for attempt in 0..<4 {
+                if let engine = self.makeEngine() {
+                    self.engine = engine
+                    self.newRequest()
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(300 * (attempt + 1)))
+                guard !Task.isCancelled, self.running else { return }
+            }
+        }
     }
 
     func stop() {
         guard running else { return }
         running = false
+        restarting?.cancel()
+        restarting = nil
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        observers = []
         watcher?.cancel()
         watcher = nil
         task?.cancel()
@@ -126,7 +192,8 @@ final class LiveListener {
                 let said = yours
                 newRequest()
                 if !said.isEmpty { onEvent(.utterance(said)) }
-            } else if now.failed || (!announced && Date().timeIntervalSince(requestStarted) > 45) {
+            } else if (now.failed && Date().timeIntervalSince(requestStarted) > 1) || (!announced && Date().timeIntervalSince(requestStarted) > 45) {
+                // (A recognizer that fails straight away, in the background say, isn't restarted in a tight loop.)
                 // The recognizer gave up, or a long quiet stretch: start a fresh one.
                 newRequest()
             }

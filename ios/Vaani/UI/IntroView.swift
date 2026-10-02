@@ -63,6 +63,8 @@ struct IntroView: View {
             .opacity(appeared ? 1 : 0)
         }
         .sensoryFeedback(.selection, trigger: current)
+        // Fixed pages with a hero above the words: the largest text sizes would run under the buttons.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .onAppear { withAnimation(.smooth(duration: 1).delay(0.15)) { appeared = true } }
     }
 
@@ -117,8 +119,9 @@ private struct IntroPage<Hero: View>: View {
     var body: some View {
         GeometryReader { geo in
             VStack(spacing: 0) {
+                // The hero gives up room when the words need it (larger text, a smaller iPhone).
                 hero
-                    .frame(height: geo.size.height * 0.58)
+                    .frame(minHeight: geo.size.height * 0.32, maxHeight: geo.size.height * 0.58)
                     .frame(maxWidth: .infinity)
                     .scrollTransition(.interactive) { view, phase in
                         view.offset(x: phase.value * -90).scaleEffect(1 - abs(phase.value) * 0.08)
@@ -129,7 +132,8 @@ private struct IntroPage<Hero: View>: View {
                         .font(Theme.sans(38, .semibold))
                         .tracking(-1.2)
                         .foregroundStyle(Theme.text)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .minimumScaleFactor(0.7)
+                        .lineLimit(2)
                     Text(detail)
                         .font(Theme.sans(17))
                         .foregroundStyle(Theme.secondary)
@@ -138,10 +142,12 @@ private struct IntroPage<Hero: View>: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 26)
+                .layoutPriority(1)
                 .scrollTransition(.interactive) { view, phase in
                     view.offset(x: phase.value * 40).opacity(1 - abs(phase.value) * 1.4)
                 }
-                Spacer(minLength: 0)
+                // Clear of the page dots and the Next button over the bottom.
+                Spacer(minLength: 150)
             }
         }
     }

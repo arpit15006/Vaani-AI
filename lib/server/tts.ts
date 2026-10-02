@@ -18,6 +18,10 @@ export type TtsPurpose = "call" | "chat"
 const DAY = 24 * 60 * 60_000
 const AUDIO_TTL_MS = 14 * DAY
 export const MAX_TTS_CHARS = 500
+/** A call's line can be longer (a call-back's news and its question): made sentence by sentence, each cached. */
+export const MAX_CALL_TTS_CHARS = 1500
+/** Characters made per day for everyone together, whatever the per-session limits allow. */
+export const GLOBAL_DAILY_CHARS = Number(process.env.TTS_DAILY_CHARS) || 20_000
 /** Chat keeps this share of the month's credits in reserve for calls. */
 const CHAT_RESERVE = 0.2
 const OWNER_DAILY = 800
@@ -81,7 +85,10 @@ export async function speakRealistic(db: Db, session: SessionDoc, opts: { text: 
   const now = opts.now ?? new Date()
   const text = opts.text.replace(/\s+/g, " ").trim()
   if (!text) throw new TtsUnavailable("Nothing to say.")
-  if (text.length > MAX_TTS_CHARS) throw new TtsUnavailable("That's too long for one request.")
+  if (text.length > MAX_TTS_CHARS) {
+    if (opts.purpose === "call" && text.length <= MAX_CALL_TTS_CHARS) return speakInParts(db, session, { ...opts, text })
+    throw new TtsUnavailable("That's too long for one request.")
+  }
   const list = await allowedVoices(db).catch(() => [] as VoiceInfo[])
   const voice = opts.voice && list.some((v) => v.id === opts.voice) ? opts.voice : DEFAULT_VOICE
   const _id = createHash("sha256").update(`${voice}|${ELEVEN_MODEL}|${text}`).digest("base64url")
@@ -95,6 +102,7 @@ export async function speakRealistic(db: Db, session: SessionDoc, opts: { text: 
   const why = await refusal(db, session, opts.purpose, cost)
   if (why) throw new TtsUnavailable(why)
   if (!(await hitLimit(db, "tts", session._id, OWNER_DAILY, DAY, now.getTime())).ok) throw new TtsUnavailable("That's a lot of speech today.")
+  if (!(await spendChars(db, text.length, now))) throw new TtsUnavailable("The realistic voice has said enough for today.")
 
   let clip
   try {
@@ -113,3 +121,44 @@ export async function speakRealistic(db: Db, session: SessionDoc, opts: { text: 
     .catch(() => {})
   return { audio: clip.mp3.toString("base64"), words: clip.words, duration: clip.duration, voice, cached: false }
 }
+
+/** Counts characters against today's shared cap; false (and nothing counted) when it would go over. */
+async function spendChars(db: Db, chars: number, now: Date): Promise<boolean> {
+  const _id = `tts-chars:all:${Math.floor(now.getTime() / DAY)}`
+  const c = collections(db).rateLimits
+  const doc = await c.findOneAndUpdate({ _id }, { $inc: { count: chars }, $setOnInsert: { expiresAt: new Date(now.getTime() + DAY + 60_000) } }, { upsert: true, returnDocument: "after" }).catch(async (err) => {
+    // Two first writes racing on a new day: the loser retries as an update.
+    if ((err as { code?: number }).code !== 11000) throw err
+    return c.findOneAndUpdate({ _id }, { $inc: { count: chars } }, { returnDocument: "after" })
+  })
+  if ((doc?.count ?? 0) <= GLOBAL_DAILY_CHARS) return true
+  await c.updateOne({ _id }, { $inc: { count: -chars } })
+  return false
+}
+
+/**
+ * A long line for a call, made the way the call's own sentences are (so the cache warmed before the call
+ * serves it), then joined: MP3 frames play back to back, and word timings move to their place.
+ */
+async function speakInParts(db: Db, session: SessionDoc, opts: { text: string; purpose: TtsPurpose; voice?: string; now?: Date }) {
+  const { splitForSynthesis, takeSentences } = await import("@/lib/voice/speech")
+  const parts = takeSentences(opts.text, true).sentences.flatMap((s) => splitForSynthesis(s))
+  const audio: Buffer[] = []
+  const words: WordTiming[] = []
+  let duration = 0
+  let cursor = 0
+  let allCached = true
+  let voice = opts.voice ?? DEFAULT_VOICE
+  for (const part of parts) {
+    const at = Math.max(cursor, opts.text.indexOf(part, cursor))
+    const clip = await speakRealistic(db, session, { ...opts, text: part })
+    audio.push(Buffer.from(clip.audio, "base64"))
+    for (const w of clip.words) words.push({ t: Math.round((w.t + duration) * 1000) / 1000, i: w.i + at, n: w.n })
+    duration += clip.duration
+    cursor = at + part.length
+    allCached &&= clip.cached
+    voice = clip.voice
+  }
+  return { audio: Buffer.concat(audio).toString("base64"), words, duration, voice, cached: allCached }
+}
+

@@ -166,3 +166,43 @@ describe("Google account switches", () => {
     await expect(undoAction(db, { ...s, google: google("sub-b") }, id)).rejects.toMatchObject({ status: 409 })
   })
 })
+
+describe("an email cut off while sending", () => {
+  const email = { to: "rahul@mentors.example", subject: "Resume", body: "Here it is" }
+
+  it("is never left 'sending' forever: past a few minutes it's settled as unconfirmed, and the model is told so honestly", async () => {
+    const s = await createSession(db, "UTC")
+    const t0 = new Date()
+    const { actionId } = await scheduleEmail(db, { sessionId: s._id, mode: "demo", email, delayMs: 0 }, t0)
+    // A worker claimed it, then died before it could say how it went.
+    await collections(db).actions.updateOne({ _id: actionId }, { $set: { status: "sending", updatedAt: t0 } })
+    await sendAllDueEmails(db, { now: new Date(t0.getTime() + 60_000) })
+    expect((await collections(db).actions.findOne({ _id: actionId }))?.status).toBe("sending") // still may be going
+    await sendAllDueEmails(db, { now: new Date(t0.getTime() + 10 * 60_000) })
+    const after = await collections(db).actions.findOne({ _id: actionId })
+    expect(after?.status).toBe("failed")
+    expect(after?.error).toMatch(/may not have gone out/)
+    const { annotateReversals } = await import("./agent-context")
+    const [m] = await annotateReversals(db, s._id, [{ id: "a", role: "assistant", parts: [{ type: "tool-send_email", toolCallId: "c", state: "output-available", input: email, output: { scheduled: { actionId } } }] } as never])
+    expect(JSON.stringify(m)).toMatch(/may not have been sent/)
+  })
+
+  it("an email that went out is never marked failed because the bookkeeping after it failed", async () => {
+    const s = await createSession(db, "UTC")
+    const { actionId } = await scheduleEmail(db, { sessionId: s._id, mode: "demo", email, delayMs: 0 })
+    const proto = Object.getPrototypeOf(collections(db).sessions) as { updateOne: (...a: unknown[]) => Promise<unknown> }
+    const original = proto.updateOne
+    let broke = false
+    const spy = (await import("vitest")).vi.spyOn(proto, "updateOne").mockImplementation(function (this: { collectionName: string }, ...args: unknown[]) {
+      // appendSentEmail: the sandbox's "sent" folder can't be written.
+      if (!broke && this.collectionName === "sessions" && JSON.stringify(args[1]).includes("workspace.sent")) {
+        broke = true
+        return Promise.reject(new Error("connection reset"))
+      }
+      return original.apply(this, args)
+    })
+    await sendDueEmails(db, s._id)
+    spy.mockRestore()
+    expect((await collections(db).actions.findOne({ _id: actionId }))?.status).toBe("sent")
+  })
+})

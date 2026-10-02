@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { answeredApprovals, HistoryError, mergeIncoming } from "./history"
+import { answeredApprovals, HistoryError, mergeIncoming, MOVED_ON } from "./history"
 import type { VaaniUIMessage } from "./types"
 
 const user = (id: string, text: string): VaaniUIMessage => ({ id, role: "user", parts: [{ type: "text", text }] })
@@ -40,7 +40,20 @@ describe("mergeIncoming", () => {
   })
 
   it("rejects a user message that reuses an existing id", () => {
-    expect(() => mergeIncoming([user("u1", "hello")], user("u1", "edited history"))).toThrow(HistoryError)
+    expect(() => mergeIncoming([user("u1", "hello"), assistant], user("u1", "edited history"))).toThrow(HistoryError)
+  })
+
+  it("takes the last question sent again (no reply yet) as a retry, not a duplicate", () => {
+    const stored = [user("u1", "hello"), { ...assistant, parts: [{ type: "text", text: "Hi" }] } as VaaniUIMessage, user("u2", "what's on today?")]
+    expect(mergeIncoming(stored, user("u2", "what's on today?"))).toEqual(stored)
+  })
+
+  it("a new message while a card waits closes the card as declined, so the new message is what gets answered", () => {
+    const merged = mergeIncoming([user("u1", "delete gym"), assistant], user("u2", "what's the weather Sunday?"))
+    const card = merged[1].parts[1] as { state: string; approval: { approved: boolean; reason: string } }
+    expect(card.state).toBe("output-denied")
+    expect(card.approval).toMatchObject({ approved: false, reason: MOVED_ON })
+    expect(merged.at(-1)?.id).toBe("u2")
   })
 
   it("applies an approval decision to the stored assistant message", () => {

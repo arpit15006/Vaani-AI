@@ -89,9 +89,11 @@ export function useReminders(timeZone: string, language: string, sessionReady: b
     try {
       const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription()
       if (sub) {
-        await fetch("/api/push", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) })
+        await fetch("/api/push", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => {})
         await sub.unsubscribe()
       }
+    } catch {
+      setError("Couldn't turn reminders off on this browser. Try again.")
     } finally {
       setState("off")
       announce()

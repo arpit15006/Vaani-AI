@@ -66,6 +66,13 @@ struct ChatView: View {
             guard dictating else { return }
             draft = dictationBase.isEmpty ? heard : dictationBase + " " + heard
         }
+        // The keyboard's Send key: a multi-line field types a new line instead of submitting, so a
+        // newline typed at the end sends (a pasted message with line breaks inside stays as it is).
+        .onChange(of: draft) { old, new in
+            guard !dictating, new.count == old.count + 1, new.hasSuffix("\n"), new.hasPrefix(old) else { return }
+            draft.removeLast()
+            send()
+        }
         .onDisappear { stopDictation() }
     }
 
@@ -152,8 +159,8 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     let list = shown
-                    ForEach(list.indices, id: \.self) { i in
-                        let message = list[i]
+                    // By message, not position: removing one (a failed note on Retry) doesn't shift the rest.
+                    ForEach(Array(list.enumerated()), id: \.element.id) { i, message in
                         let previous = i > 0 ? list[i - 1] : nil
                         VStack(alignment: .leading, spacing: 0) {
                             if let stamp = Self.stamp(for: message, after: previous) {
@@ -258,28 +265,16 @@ struct ChatView: View {
             }
             .padding(.trailing, 8)
         case .note:
-            HStack(spacing: 10) {
-                Image(systemName: "exclamationmark.circle.fill")
-                    .font(.system(size: 15))
-                    .foregroundStyle(Theme.attention)
-                    .accessibilityHidden(true)
-                Text(message.text)
-                    .font(Theme.sans(14))
-                    .foregroundStyle(Theme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                if message.retry != nil {
-                    Button {
-                        sent += 1
-                        chat.retry(message)
-                    } label: {
-                        Label("Retry", systemImage: "arrow.clockwise")
-                            .font(Theme.sans(14, .semibold))
-                            .foregroundStyle(Theme.text)
-                    }
-                    .buttonStyle(.glass)
-                    .frame(minHeight: 44)
-                    .disabled(chat.busy)
+            // Side by side, or the button under the words when the text is large.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    noteText(message)
+                    Spacer(minLength: 0)
+                    retryButton(message)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    noteText(message)
+                    retryButton(message)
                 }
             }
             .padding(.leading, 14)
@@ -288,6 +283,37 @@ struct ChatView: View {
             .frame(minHeight: 52)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.attention.opacity(0.07)))
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.attention.opacity(0.18), lineWidth: 0.5))
+        }
+    }
+
+    private func noteText(_ message: ChatSession.Message) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: 15))
+                .foregroundStyle(Theme.attention)
+                .accessibilityHidden(true)
+            Text(message.text)
+                .font(Theme.sans(14))
+                .foregroundStyle(Theme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private func retryButton(_ message: ChatSession.Message) -> some View {
+        if message.retry != nil {
+            Button {
+                sent += 1
+                chat.retry(message)
+            } label: {
+                Label("Retry", systemImage: "arrow.clockwise")
+                    .font(Theme.sans(14, .semibold))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .buttonStyle(.glass)
+            .frame(minHeight: 44)
+            .disabled(chat.busy)
         }
     }
 
@@ -401,6 +427,11 @@ struct ChatView: View {
     private func toggleDictation() {
         if dictating {
             stopDictation()
+            return
+        }
+        // A system call has the microphone (and the audio session) right now.
+        guard CallManager.shared.activeCall == nil else {
+            micNote = "Dictation is off during a call."
             return
         }
         Task {

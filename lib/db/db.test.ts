@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { MongoMemoryServer } from "mongodb-memory-server"
 import { MongoClient, type Db } from "mongodb"
-import { ChatOwnershipError, claimApprovals, getChat, getLatestChat, saveChat } from "./chats"
+import { ChatOwnershipError, claimApprovals, claimTurn, getChat, getLatestChat, releaseTurn, saveChat, saveTurn } from "./chats"
 import { createRoutine } from "./routines"
 import { CLIENT_OPTIONS, collections, ensureIndexes } from "./mongo"
 import { hitLimit } from "./rate-limit"
@@ -9,7 +9,7 @@ import { getMetrics } from "./metrics"
 import { cached, cacheKey } from "./tool-cache"
 import { addMemory, deleteMemory, listMemories, MAX_MEMORIES, memoryNote, memoryOwner, MemoryLimitError, updateMemory } from "./memories"
 import { recordRun } from "./runs"
-import { createSession, linkGoogle, resetSession, saveWorkspace, SESSION_TTL_MS, touchSession, unlinkGoogle } from "./sessions"
+import { createSession, forgetGoogleData, linkGoogle, resetSession, saveWorkspace, SESSION_TTL_MS, touchSession, unlinkGoogle } from "./sessions"
 import { validateUIMessages } from "ai"
 import { createTools } from "@/lib/agent/tools"
 import type { VaaniUIMessage } from "@/lib/agent/types"
@@ -89,6 +89,48 @@ describe("what lives as long as the session", () => {
     // No time zone given: the subscription keeps its own.
     await touchSession(db, s._id, undefined, new Date(t6.getTime() + 1000))
     expect((await c.pushSubs.findOne({ _id: "sub1" }))?.timeZone).toBe("Europe/London")
+  })
+})
+
+describe("what lives with a connected account", () => {
+  it("phone contacts and the account's memories slide with the session; a touch within a minute writes nothing", async () => {
+    const t0 = new Date("2026-09-01T00:00:00Z")
+    const s = await createSession(db, "Asia/Kolkata", t0)
+    const google = { sub: "g1", email: "a@b.co", name: "A", refreshToken: "r", scopes: [], connectedAt: t0 }
+    await linkGoogle(db, s._id, google)
+    const c = collections(db)
+    await c.phoneContacts.insertOne({ _id: "pc_1", sessionId: s._id, name: "Priya", phone: "+919876543210", source: "manual", createdAt: t0, expiresAt: new Date(t0.getTime() + SESSION_TTL_MS) })
+    await addMemory(db, memoryOwner({ ...s, google }), "Prefers mornings", t0)
+    expect((await c.memories.findOne({ owner: "google:g1" }))?.expiresAt).toBeInstanceOf(Date)
+    const t6 = new Date(t0.getTime() + 6 * 24 * 3600_000)
+    const touched = (await touchSession(db, s._id, undefined, t6))!
+    expect((await c.phoneContacts.findOne({ _id: "pc_1" }))?.expiresAt).toEqual(touched.expiresAt)
+    expect((await c.memories.findOne({ owner: "google:g1" }))?.expiresAt).toEqual(touched.expiresAt)
+    // Seconds later: the same session back, nothing written.
+    const again = await touchSession(db, s._id, undefined, new Date(t6.getTime() + 20_000))
+    expect(again?.lastSeenAt).toEqual(t6)
+  })
+
+  it("disconnecting Google takes the account's data with it, and leaves the demo's", async () => {
+    const t0 = new Date("2026-09-01T00:00:00Z")
+    const s = await createSession(db, "UTC", t0)
+    const c = collections(db)
+    const exp = new Date(t0.getTime() + SESSION_TTL_MS)
+    await c.triage.insertOne({ _id: `${s._id}:m1`, sessionId: s._id, emailId: "m1", from: "x", subject: "y", category: "fyi", summary: "", by: "code", createdAt: t0, expiresAt: exp })
+    await c.chats.insertMany([
+      { _id: "chat_google", sessionId: s._id, mode: "google", title: "t", messages: [], createdAt: t0, updatedAt: t0, expiresAt: exp },
+      { _id: "chat_demo", sessionId: s._id, mode: "demo", title: "t", messages: [], createdAt: t0, updatedAt: t0, expiresAt: exp },
+    ])
+    await c.memories.insertMany([
+      { _id: "mem_g", owner: "google:g1", text: "a", createdAt: t0, updatedAt: t0 },
+      { _id: "mem_d", owner: `session:${s._id}`, text: "b", createdAt: t0, updatedAt: t0 },
+    ])
+    await c.phoneContacts.insertOne({ _id: "pc_1", sessionId: s._id, name: "Priya", phone: "+919876543210", source: "manual", createdAt: t0, expiresAt: exp })
+    await forgetGoogleData(db, s._id, "g1")
+    expect(await c.triage.countDocuments({ sessionId: s._id })).toBe(0)
+    expect((await c.chats.find({ sessionId: s._id }).toArray()).map((x) => x._id)).toEqual(["chat_demo"])
+    expect((await c.memories.find({}).toArray()).map((m) => m._id)).toEqual(["mem_d"])
+    expect(await c.phoneContacts.countDocuments({ sessionId: s._id })).toBe(0)
   })
 })
 
@@ -296,5 +338,61 @@ describe("indexes", () => {
       const ttl = (await col.indexes()).find((i) => i.key.expiresAt === 1)
       expect(ttl?.expireAfterSeconds, col.collectionName).toBe(0)
     }
+  })
+})
+
+describe("connecting to the database", () => {
+  it("doesn't keep a failed connection attempt: the next request tries again", async () => {
+    const { getDb } = await import("./mongo")
+    const before = process.env.MONGODB_URI
+    process.env.MONGODB_URI = "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=200&connectTimeoutMS=200"
+    const g = globalThis as unknown as { __vaaniMongo?: Promise<unknown>; __vaaniIndexes?: Promise<unknown> }
+    const saved = { client: g.__vaaniMongo, indexes: g.__vaaniIndexes }
+    g.__vaaniMongo = undefined
+    g.__vaaniIndexes = undefined
+    try {
+      await expect(getDb()).rejects.toThrow()
+      expect(g.__vaaniMongo).toBeUndefined()
+    } finally {
+      process.env.MONGODB_URI = before
+      g.__vaaniMongo = saved.client
+      g.__vaaniIndexes = saved.indexes
+    }
+  }, 20_000)
+})
+
+
+describe("one turn at a time per chat", () => {
+  const u = (id: string, text: string) => ({ id, role: "user" as const, parts: [{ type: "text" as const, text }] })
+
+  it("a new message waits for the turn before it, then reads what it saved", async () => {
+    const s = await createSession(db, "UTC")
+    expect(await claimTurn(db, { sessionId: s._id, chatId: "chat_lease1", turnId: "t1", mode: "demo", title: "hi" })).toBe("claimed")
+    await saveTurn(db, { sessionId: s._id, chatId: "chat_lease1", turnId: "t1", messages: [u("u1", "hi")], done: false })
+    // The first turn finishes 300 ms later; the second waits for it.
+    setTimeout(() => void saveTurn(db, { sessionId: s._id, chatId: "chat_lease1", turnId: "t1", messages: [u("u1", "hi"), { id: "a1", role: "assistant", parts: [{ type: "text", text: "Hello" }] }], done: true }), 300)
+    expect(await claimTurn(db, { sessionId: s._id, chatId: "chat_lease1", turnId: "t2", mode: "demo", title: "x" }, { waitMs: 5000, pollMs: 50 })).toBe("claimed")
+    expect((await getChat(db, s._id, "chat_lease1"))?.messages.map((m) => m.id)).toEqual(["u1", "a1"])
+  })
+
+  it("a turn still holding on is overtaken, and its late save is dropped", async () => {
+    const s = await createSession(db, "UTC")
+    await claimTurn(db, { sessionId: s._id, chatId: "chat_lease2", turnId: "old", mode: "demo", title: "hi" })
+    expect(await claimTurn(db, { sessionId: s._id, chatId: "chat_lease2", turnId: "new", mode: "demo", title: "x" }, { waitMs: 100, pollMs: 20 })).toBe("overtook")
+    expect(await saveTurn(db, { sessionId: s._id, chatId: "chat_lease2", turnId: "new", messages: [u("u2", "newer")], done: true })).toBe(true)
+    expect(await saveTurn(db, { sessionId: s._id, chatId: "chat_lease2", turnId: "old", messages: [u("u1", "stale")], done: true })).toBe(false)
+    expect((await getChat(db, s._id, "chat_lease2"))?.messages.map((m) => m.id)).toEqual(["u2"])
+    // Released: the next claim is immediate.
+    await releaseTurn(db, s._id, "chat_lease2", "new")
+    expect(await claimTurn(db, { sessionId: s._id, chatId: "chat_lease2", turnId: "next", mode: "demo", title: "x" }, { waitMs: 0 })).toBe("claimed")
+  })
+
+  it("never takes another session's chat", async () => {
+    const a = await createSession(db, "UTC")
+    const b = await createSession(db, "UTC")
+    await claimTurn(db, { sessionId: a._id, chatId: "chat_lease3", turnId: "t1", mode: "demo", title: "hi" })
+    await releaseTurn(db, a._id, "chat_lease3", "t1")
+    await expect(claimTurn(db, { sessionId: b._id, chatId: "chat_lease3", turnId: "t2", mode: "demo", title: "x" }, { waitMs: 50, pollMs: 10 })).rejects.toThrow(ChatOwnershipError)
+    void saveChat
   })
 })

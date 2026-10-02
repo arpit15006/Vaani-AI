@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Check, Copy, Square, Volume2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { VaaniMetadata } from "@/lib/agent/types"
@@ -15,7 +15,7 @@ export function MessageActions({
   latest,
   traceOpen,
   onTrace,
-  speaking,
+  reading,
   onSpeak,
   onStopSpeaking,
 }: {
@@ -24,20 +24,25 @@ export function MessageActions({
   latest: boolean
   traceOpen: boolean
   onTrace?: () => void
-  speaking: boolean
+  /** This reply is being read aloud right now. */
+  reading: boolean
   onSpeak: (text: string) => void
   onStopSpeaking: () => void
 }) {
   const [copied, setCopied] = useState(false)
-  const [reading, setReading] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), [])
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text)
       setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {}
+      if (timer.current) clearTimeout(timer.current)
+      timer.current = setTimeout(() => setCopied(false), 1500)
+    } catch {
+      // Clipboard blocked (permissions, insecure page): nothing was copied, so don't say it was.
+    }
   }
-  const isReading = reading && speaking
+  const isReading = reading
   const iconButton = "flex size-8 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
   return (
     <div
@@ -56,7 +61,6 @@ export function MessageActions({
             className={iconButton}
             onClick={() => {
               if (isReading) return onStopSpeaking()
-              setReading(true)
               onSpeak(text)
             }}
             aria-label={isReading ? "Stop reading" : "Read aloud"}

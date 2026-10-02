@@ -176,8 +176,8 @@ export function ProposalsPanel({ state, onWorkspace }: { state: ReturnType<typeo
           {p.draft && p.status === "pending" && (
             editing?.id === p.id ? (
               <div className="space-y-1.5">
-                <input aria-label="Subject" value={editing.subject} onChange={(e) => setEditing({ ...editing, subject: e.target.value })} className="w-full rounded border bg-background px-2 py-1 text-xs" />
-                <textarea aria-label="Body" rows={5} value={editing.body} onChange={(e) => setEditing({ ...editing, body: e.target.value })} className="w-full rounded border bg-background px-2 py-1 text-xs" />
+                <input aria-label="Subject" value={editing.subject} onChange={(e) => setEditing({ ...editing, subject: e.target.value })} className="w-full rounded border bg-background px-2 py-1 text-base sm:text-xs" />
+                <textarea aria-label="Body" rows={5} value={editing.body} onChange={(e) => setEditing({ ...editing, body: e.target.value })} className="w-full rounded border bg-background px-2 py-1 text-base sm:text-xs" />
               </div>
             ) : (
               <p className="line-clamp-4 whitespace-pre-wrap rounded border bg-background/60 px-2 py-1.5 text-xs text-muted-foreground">{p.draft.body}</p>

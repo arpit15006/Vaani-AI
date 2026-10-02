@@ -49,7 +49,8 @@ export function withContext(messages: ModelMessage[], note: string): ModelMessag
 }
 
 // find_contact too: a sender chooses their own display name, and it lands in "Other contacts".
-const UNTRUSTED_TOOLS = new Set(["read_email", "list_emails", "web_search", "meeting_prep", "find_contact"])
+// And the calendar: an invitation's title and place are written by whoever sent it.
+const UNTRUSTED_TOOLS = new Set(["read_email", "list_emails", "web_search", "meeting_prep", "find_contact", "list_events", "find_free_slots"])
 
 /**
  * True if, since the user's latest message, a tool returned third-party
@@ -170,6 +171,47 @@ export function claimsUnperformedAction(message: { parts: { type: string; text?:
   return !wrote
 }
 
+/** A question about the user's own calendar or mail: answered from a look-up, never from memory. */
+const ABOUT_WORKSPACE = /\b(calendar|schedule|agenda|meetings?|appointments?|events?|busy|free (time|slots?)|am i free|inbox|e-?mails?|mails?|unread)\b/i
+/** The tools that read the calendar or mail. */
+const READ_TOOLS = new Set(["list_events", "find_free_slots", "list_emails", "read_email", "meeting_prep"])
+const TIME_SAID = /\b(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)(?![a-z])|\b([01]?\d|2[0-3]):([0-5]\d)\b/gi
+
+/** Every clock time in a text, as "HH:mm". */
+export function timesIn(text: string): string[] {
+  const out: string[] = []
+  for (const m of text.matchAll(TIME_SAID)) {
+    if (m[3]) {
+      let h = Number(m[1]) % 12
+      if (/p/i.test(m[3])) h += 12
+      out.push(`${String(h).padStart(2, "0")}:${m[2] ?? "00"}`)
+    } else out.push(`${m[4].padStart(2, "0")}:${m[5]}`)
+  }
+  return out
+}
+
+/**
+ * True when a reply states times (a meeting "at 3 PM") that nothing this chat looked up or the user
+ * said: no calendar or mail read ran this turn, and the times appear in no tool result or message.
+ * That's a model making up the user's day.
+ */
+export function ungroundedTimes(reply: string, readThisTurn: boolean, known: string): boolean {
+  if (readThisTurn) return false
+  const said = timesIn(reply)
+  if (!said.length) return false
+  const seen = new Set(timesIn(known))
+  // Look-ups store times as "2026-10-01T15:00"; those count too.
+  for (const m of known.matchAll(/T(\d{2}:\d{2})/g)) seen.add(m[1])
+  return said.some((t) => !seen.has(t))
+}
+
+const UNGROUNDED_EN = "Correction: I didn't actually check your calendar or inbox for that, so please don't rely on those details. Ask me again and I'll look it up."
+const UNGROUNDED_HI = "Ek correction: maine aapka calendar ya inbox check nahi kiya, isliye un details par bharosa mat kijiye. Dobara poochiye, main dekh kar bataungi."
+const STILL_SENDING_EN = "It's sending now: you can still cancel it for a few seconds."
+const STILL_SENDING_HI = "Email abhi ja raha hai: kuch second tak aap ise cancel kar sakte hain."
+/** "Sent" said about an email that is still in its undo window. */
+const SAYS_SENT = /\b(i'?ve|i have|has been|was|is|email|message|it'?s)\s+(already\s+)?sent\b|\bsent (it|the email|your email|the message)\b|\bbhej (diya|di|dia)\b/i
+
 /**
  * A tool call the model garbled is saved with its raw text as the input, and
  * replaying that string makes providers reject the whole request ("Failed to
@@ -245,7 +287,8 @@ function publicError(error: unknown): string {
   }
   console.error("[vaani] agent error:", message)
   if (/request too large|413/i.test(message)) return TOO_LARGE
-  return /rate.?limit|429|quota|tokens per minute|high demand|overloaded|503/i.test(message) ? RATE_LIMITED : GENERIC
+  // Every model busy, down or too slow to answer: the same "try again in a minute" (and the offline answers).
+  return /rate.?limit|429|quota|tokens per minute|high demand|overloaded|503|didn't answer within|cannot connect to api/i.test(message) ? RATE_LIMITED : GENERIC
 }
 
 /**
@@ -271,6 +314,8 @@ export async function runVaani(opts: {
   route?: VaaniTrace["route"]
   /** Names the user's people go by, and learned mishearings, for spoken messages. */
   people?: { names: string[]; aliases: Record<string, string> }
+  /** A deliberate stop (the user pressed Stop, or left): the model run ends there and the turn is saved as it stands. */
+  abortSignal?: AbortSignal
   /** When every model is rate limited, answer simple read-only questions offline instead of failing. */
   quickAnswers?: boolean
   /** An offline answer to give without calling any model (the day's model budget is spent). */
@@ -302,6 +347,8 @@ export async function runVaani(opts: {
 
   const startedAt = Date.now()
   let metadata: VaaniMetadata = { model: opts.modelId, startedAt }
+  const lastUserText = lastUserMessage?.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ") ?? ""
+  const mustLookUp = opts.messages.at(-1)?.role === "user" && ABOUT_WORKSPACE.test(lastUserText)
 
   // Trace for the "Why?" panel. An approval continuation extends the paused turn's trace.
   const last = opts.messages.at(-1)
@@ -474,8 +521,11 @@ export async function runVaani(opts: {
         experimental_toolApprovalSecret: opts.approvalSecret,
         prepareStep: ({ steps }) => ({
           activeTools: (plannedChanges(steps) >= 2 ? offered.filter((n) => !SINGLE_WRITES.has(n)) : offered) as (keyof typeof tools)[],
+          // A question about their calendar or mail starts with a look-up: the first step must call a tool.
+          ...(steps.length === 0 && mustLookUp && { toolChoice: "required" as const }),
         }),
         stopWhen: isStepCount(MAX_STEPS),
+        abortSignal: opts.abortSignal,
         providerOptions: opts.providerOptions,
         // The fallback chain already routes around 429s; one retry of the whole chain is plenty.
         maxRetries: 1,
@@ -512,7 +562,7 @@ export async function runVaani(opts: {
         },
       })
 
-      // Run to completion even if the browser disconnects, so the turn is still saved.
+      // Run to the end (or to a deliberate stop) even if nobody reads the stream, so the turn is still saved.
       void result.consumeStream()
 
       // Pipe the model's stream ourselves (instead of writer.merge) so we know
@@ -569,14 +619,27 @@ export async function runVaani(opts: {
           pending?.role === "assistant" &&
           pending.parts.some((p) => isToolUIPart(p) && WRITE_TOOLS.has(getToolName(p)) && "approval" in p && p.approval?.approved === true)
         const wrote = approvedWrite || steps.some((st) => st.toolCalls.some((c) => WRITE_TOOLS.has(c.toolName)))
-        if (!wrote && claimsUnperformedAction({ parts: [{ type: "text", text: lastText }] })) {
-          const lastUser = [...opts.messages].reverse().find((m) => m.role === "user")
-          const hinglish = isHinglish((lastUser?.parts ?? []).map((p) => (p.type === "text" ? p.text : "")).join(" "))
-          const id = "vaani-correction"
+        const hinglish = isHinglish(lastUserText)
+        const correction = (text: string) => {
+          const id = `vaani-correction-${Math.random().toString(36).slice(2, 8)}`
           writer.write({ type: "text-start", id })
-          writer.write({ type: "text-delta", id, delta: hinglish ? CORRECTION_HI : CORRECTION_EN })
+          writer.write({ type: "text-delta", id, delta: text })
           writer.write({ type: "text-end", id })
         }
+        const replyText = steps.map((st) => st.text).join(" ")
+        if (!wrote && claimsUnperformedAction({ parts: [{ type: "text", text: lastText }] })) {
+          correction(hinglish ? CORRECTION_HI : CORRECTION_EN)
+        } else {
+          // Times of meetings nobody looked up: a model making up the user's day.
+          const read = steps.some((st) => st.toolCalls.some((c) => READ_TOOLS.has(c.toolName)))
+          const known = JSON.stringify(modelMessages) + JSON.stringify(steps.map((st) => st.toolResults))
+          if (ungroundedTimes(replyText, read, known)) correction(hinglish ? UNGROUNDED_HI : UNGROUNDED_EN)
+        }
+        // An email in its undo window isn't "sent" yet.
+        const scheduledNow =
+          steps.some((st) => st.toolResults.some((r) => (r.output as { scheduled?: unknown; results?: { result?: { scheduled?: unknown } }[] } | undefined)?.scheduled || (r.output as { results?: { result?: { scheduled?: unknown } }[] } | undefined)?.results?.some((x) => x.result?.scheduled))) ||
+          (pending?.role === "assistant" && pending.parts.some((p) => isToolUIPart(p) && getToolName(p) === "send_email" && "approval" in p && p.approval?.approved === true))
+        if (scheduledNow && SAYS_SENT.test(replyText.replace(/[\u2018\u2019\u02BC]/g, "'")) && !/cancel|undo/i.test(replyText)) correction(hinglish ? STILL_SENDING_HI : STILL_SENDING_EN)
         metadata = {
           ...metadata,
           trace: { ...trace, fallbacks: [...trace.fallbacks, ...(opts.hops?.() ?? [])] },

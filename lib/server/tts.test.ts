@@ -107,3 +107,29 @@ describe("the realistic voice", () => {
     expect(st.voices[0].name).toBe("Sarah")
   })
 })
+
+describe("long lines and the shared daily cap", () => {
+  it("a call's long line is made sentence by sentence and joined, with words in their place", async () => {
+    const me = await owner()
+    const sentence = "Priya opened my link and suggested moving the design review to tomorrow at four in the afternoon."
+    const text = Array.from({ length: 7 }, () => sentence).join(" ") + " Shall I move it and let her know?"
+    expect(text.length).toBeGreaterThan(500)
+    const out = await speakRealistic(db, me, { text, purpose: "call" })
+    expect(out.duration).toBeGreaterThan(1.2)
+    const firstWords = out.words.map((w) => text.slice(w.i, w.i + w.n))
+    expect(firstWords.every((w) => w.length > 0 && text.includes(w))).toBe(true)
+    // The same sentence is made once, then served from the cache.
+    expect(new Set(synth.mock.calls.map((c) => c[0])).size).toBe(synth.mock.calls.length)
+    // Chat still refuses a long line.
+    await expect(speakRealistic(db, me, { text, purpose: "chat" })).rejects.toThrow("too long")
+  })
+
+  it("stops for everyone once today's characters are spent", async () => {
+    const { GLOBAL_DAILY_CHARS } = await import("./tts")
+    const me = await owner()
+    const now = new Date("2026-10-01T10:00:00Z")
+    await db.collection("rate_limits").insertOne({ _id: `tts-chars:all:${Math.floor(now.getTime() / 86_400_000)}` as never, count: GLOBAL_DAILY_CHARS - 5, expiresAt: new Date(now.getTime() + 86_400_000) })
+    await expect(speakRealistic(db, me, { text: "A sentence that is long enough.", purpose: "call", now })).rejects.toThrow("enough for today")
+    expect(synth).not.toHaveBeenCalled()
+  })
+})

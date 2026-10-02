@@ -74,6 +74,8 @@ final class CallSession {
 
     /// Hangs up the system call when the conversation ends.
     var onEnd: (() -> Void)?
+    /// Tells the system call when the mute button changes.
+    var onMute: ((Bool) -> Void)?
 
     private var run: Task<Void, Never>?
     private var pending: CheckedContinuation<String?, Never>?
@@ -148,6 +150,9 @@ final class CallSession {
     }
 
     /// A talk-mode conversation with Vaani in the app: no briefing, straight to "What can I do for you?".
+    /// A Talk conversation is on right now (nothing should ring on screen over it).
+    private(set) static var talking = false
+
     static func talk(api: VaaniAPI?, demo: Bool, ownerName: String) -> CallSession {
         CallSession(test: false, callID: nil, callKit: false, api: api, demo: demo, talk: true, ownerName: ownerName)
     }
@@ -163,6 +168,14 @@ final class CallSession {
     /// Chapters and skipping: only while the briefing is being read.
     var canSkip: Bool { reading && !interrupting && stage == .talking && !ended }
     var isSnoozeCallback: Bool { callID?.contains("~") == true }
+
+    /// What the call is, under "Vaani": the ring message, "Calling back", or who a call-back is about.
+    var label: String {
+        if test { return "Test call · \(RingPreferences.message)" }
+        if briefing?.callback != nil { return briefing?.sections.first?.title ?? "Calling back" }
+        if isSnoozeCallback { return "Calling back" }
+        return RingPreferences.message
+    }
 
     private var firstName: String {
         (briefing?.owner.name ?? ownerName).split(separator: " ").first.map(String.init) ?? ""
@@ -250,11 +263,17 @@ final class CallSession {
         // The microphone opens before she speaks: turning it on later re-routes the audio.
         if CallPreferences.talkBack, canListen, api != nil || demo {
             await listener.idle()
+            // In the app, the call-style session first: the microphone can't open in the default (playback) one.
+            // A system call has its own, set up by CallKit.
+            if !callKit {
+                AppAudio.use(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP, .duckOthers])
+                AppAudio.activateNow()
+            }
             startLive()
         }
         player.prepare(inCall: callKit, speaker: onSpeaker)
         followRoute()
-        activity.start(message: test ? "Test call" : RingPreferences.message)
+        activity.start(message: label)
         if !demo, replay == nil, let api { Task { await api.markAnswered(b.id) } }
 
         // After a call she made for you: what happened, and the one question if a change is waiting.
@@ -354,6 +373,7 @@ final class CallSession {
     /// Talk mode: the live conversation on its own, from the first "What can I do for you?".
     private func talkConversation() async {
         guard !ended else { return }
+        Self.talking = true
         startedAt = .now
         setStage(.talking)
         if let voice = VoiceCatalog.realisticID, let api, !demo {
@@ -372,6 +392,7 @@ final class CallSession {
         }
         player.prepare(inCall: false, speaker: onSpeaker)
         followRoute()
+        endOnInterruption()
         await speak(firstName.isEmpty ? "Hi. What can I do for you?" : "Hi \(firstName). What can I do for you?")
         await openConversation()
         if !ended { await speak(signOff) }
@@ -382,7 +403,14 @@ final class CallSession {
     /// (and lets Priya know); anything else is handled like any request; silence leaves it waiting.
     private func callbackConversation(_ cb: Briefing.Callback) async {
         let hi = firstName.isEmpty ? "Hi, it's Vaani." : "Hi \(firstName), it's Vaani."
+        sectionsHeard.append("hello")
         await player.say("\(hi) \(cb.say)")
+        // Played again from the history: what she said, but the question was answered (or not) back then.
+        if replay != nil {
+            if !ended { await player.say(signOff) }
+            end()
+            return
+        }
         if let question = cb.question, !cb.proposalIds.isEmpty, !ended {
             let change = PendingConfirm(ids: cb.proposalIds, summary: question, warning: nil)
             pendingConfirm = change
@@ -442,7 +470,8 @@ final class CallSession {
                 live.hints = hints
                 Task {
                     guard token == self.question, self.pending != nil else { return }
-                    let heard = await self.nextUtterance(timeout: timeout)
+                    // The question (and its answer buttons) stays on screen while she listens.
+                    let heard = await self.nextUtterance(timeout: timeout, for: question)
                     self.resolve(heard, token: token)
                 }
             } else if canListen {
@@ -580,6 +609,7 @@ final class CallSession {
         guard !ended, let live else { return }
         muted.toggle()
         live.muted = muted
+        onMute?(muted)
         if muted, readingHeld, !handlingInterruption { resumeReading() }
     }
 
@@ -612,6 +642,21 @@ final class CallSession {
     private func updateProximity() {
         // Talk mode is in the app, looking at the screen: never the proximity sensor.
         UIDevice.current.isProximityMonitoringEnabled = !talk && !ended && !onSpeaker && !onHeadset
+    }
+
+    /// Talk mode: a phone call, FaceTime or Siri taking the audio ends the conversation (like any voice
+    /// chat), rather than leaving it half-paused with the microphone waiting behind the call.
+    private var interruptionWatch: (any NSObjectProtocol)?
+
+    private func endOnInterruption() {
+        guard talk, interruptionWatch == nil else { return }
+        interruptionWatch = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            MainActor.assumeIsolated {
+                guard let self, type == .began, !self.ended else { return }
+                self.end()
+            }
+        }
     }
 
     // MARK: The live conversation
@@ -761,13 +806,13 @@ final class CallSession {
     }
 
     /// Waits for the next thing you say (or a tap). Nil after `timeout` of silence (longer while you're mid-sentence).
-    private func nextUtterance(timeout: Double) async -> String? {
+    private func nextUtterance(timeout: Double, for question: Question = .anything) async -> String? {
         if let queued = queuedUtterance {
             queuedUtterance = nil
             return queued
         }
         guard !ended else { return nil }
-        setStage(.listening(.anything))
+        setStage(.listening(question))
         updateActivity()
         waiterToken += 1
         let token = waiterToken
@@ -978,6 +1023,8 @@ final class CallSession {
         UIDevice.current.isProximityMonitoringEnabled = false
         if let routeWatch { NotificationCenter.default.removeObserver(routeWatch) }
         routeWatch = nil
+        if let interruptionWatch { NotificationCenter.default.removeObserver(interruptionWatch) }
+        interruptionWatch = nil
         speechQueue.removeAll()
         turn += 1
         if let waiter = utteranceWaiter {
@@ -985,6 +1032,7 @@ final class CallSession {
             waiter.resume(returning: nil)
         }
         ended = true
+        if talk { Self.talking = false }
         reading = false
         endedAfter = startedAt.map { Date().timeIntervalSince($0) } ?? 0
         // The audio goes once the microphone is off, so other apps don't stay quiet.

@@ -197,3 +197,48 @@ describe("GoogleWorkspace contacts", () => {
     expect(await ws(f).listContacts()).toEqual([{ name: "Utkarsh", email: "u@x.example", source: "other" }])
   })
 })
+
+describe("GoogleWorkspace when Google misbehaves", () => {
+  it("a message deleted between the list and the fetch is skipped, not the whole inbox", async () => {
+    const { f } = fakeGoogle({
+      "GET /gmail/v1/users/me/messages/gone": () => new Response("not found", { status: 404 }),
+      "GET /gmail/v1/users/me/messages/m1": () => ({ id: "m1", internalDate: "1790000000000", labelIds: ["UNREAD"], payload: { headers: [{ name: "Subject", value: "Hi" }] } }),
+      "GET /gmail/v1/users/me/messages": () => ({ messages: [{ id: "gone" }, { id: "m1" }] }),
+    })
+    const emails = await ws(f).listEmails({ limit: 5 })
+    expect(emails.map((e) => e.id)).toEqual(["m1"])
+  })
+
+  it("an expired connection still says so, even inside the inbox fetch", async () => {
+    const { f } = fakeGoogle({
+      "GET /gmail/v1/users/me/messages/m1": () => new Response("expired", { status: 401 }),
+      "GET /gmail/v1/users/me/messages": () => ({ messages: [{ id: "m1" }] }),
+    })
+    await expect(ws(f).listEmails({ limit: 5 })).rejects.toBeInstanceOf(GoogleAuthExpiredError)
+  })
+
+  it("retries a read once after a hiccup (429 or 5xx), and never retries a write", async () => {
+    let reads = 0
+    let writes = 0
+    const { f } = fakeGoogle({
+      "GET /calendar/v3/calendars/primary/events": () => (++reads === 1 ? new Response("busy", { status: 503 }) : { items: [] }),
+      "POST /calendar/v3/calendars/primary/events": () => {
+        writes++
+        return new Response("busy", { status: 503 })
+      },
+    })
+    expect(await ws(f).listEvents({ from: "2026-09-27T00:00", to: "2026-09-27T23:59" })).toEqual([])
+    expect(reads).toBe(2)
+    await expect(ws(f).createEvent({ title: "X", start: "2026-09-27T10:00", end: "2026-09-27T11:00" })).rejects.toThrow(/Google returned an error \(503\)/)
+    expect(writes).toBe(1)
+  })
+
+  it("a timeout or a network failure becomes a plain sentence the model can relay", async () => {
+    const f = (async () => {
+      throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" })
+    }) as unknown as typeof fetch
+    const err = await ws(f).listEvents({ from: "2026-09-27T00:00", to: "2026-09-27T23:59" }).catch((e) => e)
+    expect(err).toBeInstanceOf((await import("./types")).WorkspaceError)
+    expect(err.message).toMatch(/couldn't reach Google/i)
+  })
+})

@@ -7,6 +7,12 @@ export interface LimitResult {
   retryAfterS: number
 }
 
+/** How many hits this window has had so far, without counting one. */
+export async function peekLimit(db: Db, bucket: string, key: string, windowMs: number, now = Date.now()): Promise<number> {
+  const doc = await collections(db).rateLimits.findOne({ _id: `${bucket}:${key}:${Math.floor(now / windowMs)}` })
+  return doc?.count ?? 0
+}
+
 /**
  * Fixed-window counter with a single atomic upsert, so the limit holds across
  * every serverless instance. Old windows are removed by a TTL index.

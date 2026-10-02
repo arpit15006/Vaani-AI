@@ -35,9 +35,12 @@ export function scriptedGenerateModel(turns: ScriptedTurn[]) {
 export function scriptedStreamModel(turns: ScriptedTurn[]) {
   let call = 0
   const prompts: unknown[] = []
+  /** The tool names each call offered the model. */
+  const toolNames: string[][] = []
   const model = new MockLanguageModelV4({
     doStream: async (options) => {
       prompts.push(options.prompt)
+      toolNames.push((options.tools ?? []).map((t) => t.name))
       const turn = turns[call++]
       if (!turn) throw new Error(`Model called more times than scripted (${call})`)
       const chunks: LanguageModelV4StreamPart[] =
@@ -56,5 +59,5 @@ export function scriptedStreamModel(turns: ScriptedTurn[]) {
       return { stream: simulateReadableStream({ chunks }) }
     },
   })
-  return { model, calls: () => call, prompts }
+  return { model, calls: () => call, prompts, toolNames }
 }

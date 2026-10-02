@@ -2,29 +2,27 @@ import type { Db } from "mongodb"
 import { isToolUIPart } from "ai"
 import type { ToolDeps } from "@/lib/agent/tools"
 import type { VaaniUIMessage } from "@/lib/agent/types"
-import { actionOutcomes, recordAction, scheduleEmail } from "@/lib/db/actions"
+import { actionOutcomes, recordAction, scheduleEmail, UNCONFIRMED } from "@/lib/db/actions"
 import { addMemory, deleteMemory, listMemories, memoryNote, memoryOwner } from "@/lib/db/memories"
 import { cachedContacts, listAliases } from "@/lib/db/people"
 import { buildDirectory, findPeople, type Person } from "@/lib/people/directory"
 import { createRoutine, deleteRoutine, listRoutines } from "@/lib/db/routines"
-import { hitLimit } from "@/lib/db/rate-limit"
 import type { SessionDoc } from "@/lib/db/schema"
 import { saveWorkspace } from "@/lib/db/sessions"
 import { cached, cacheKey } from "@/lib/db/tool-cache"
 import { webSearch } from "@/lib/search"
-import { LANGS, type LangCode } from "@/lib/voice/languages"
+import { detectLang, LANGS, type LangCode } from "@/lib/voice/languages"
+import { isHinglish } from "@/lib/voice/speech"
 import { getWeather } from "@/lib/weather"
 import { DemoWorkspace } from "@/lib/workspace/demo"
 import type { Contact } from "@/lib/workspace/types"
 import { defaultCountryCode } from "@/lib/voice/phone"
 import { checkReach, listContacts as listPhoneContacts, matchPhones, publicCall, startCall } from "./outbound"
+import { sharedQuota } from "./quotas"
 import { modeOf } from "./session-payload"
 import { buildWorkspace } from "./workspace"
 
 const MINUTE = 60_000
-const DAY = 24 * 60 * MINUTE
-// Tavily's free plan is 1,000 searches a month; past this, search falls back to Wikipedia.
-const DAILY_TAVILY_LIMIT = Number(process.env.DAILY_TAVILY_LIMIT) || 30
 
 /**
  * Everything the agent's tools need for one session, wherever the agent runs:
@@ -57,7 +55,8 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
       cached(db, cacheKey("search", { query, ...opts }), 60 * MINUTE, () =>
         webSearch(query, opts, {
           tavilyKey: process.env.TAVILY_API_KEY,
-          allowTavily: async () => (await hitLimit(db, "tavily", "all", DAILY_TAVILY_LIMIT, DAY)).ok,
+          // Tavily's free plan is 1,000 searches a month; past the day's share, search falls back to Wikipedia.
+          allowTavily: async () => (await sharedQuota(db, "tavily", session)).ok,
         }),
       ),
     weather: (city, days) => cached(db, cacheKey("weather", { city, days }), 30 * MINUTE, () => getWeather(city, days)),
@@ -119,16 +118,30 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
 
 export type AgentContext = ReturnType<typeof agentContext>
 
-/** Per-request facts for the model: memories and the preferred language. */
-export async function contextNotes(db: Db, session: SessionDoc, language?: LangCode): Promise<string[]> {
+/** Per-request facts for the model: memories and the language to reply in. */
+export async function contextNotes(db: Db, session: SessionDoc, language?: LangCode, lastUserText?: string): Promise<string[]> {
   const memories = await listMemories(db, memoryOwner(session).owner)
   const lang = language && language !== "auto" ? LANGS[language] : null
   return [
     memoryNote(memories),
     lang
       ? `Preferred language: ${lang.label}. Reply in ${lang.label}${lang.code === "hi" ? " (Roman-script Hinglish if they write in Roman script)" : lang.code === "en" ? "" : ` using its own script`} unless the user writes in another language.`
-      : "",
+      : lastUserText
+        ? autoLanguageNote(lastUserText)
+        : "",
   ].filter(Boolean)
+}
+
+/**
+ * With the language on "auto", the reply follows the latest message, said explicitly every turn:
+ * left to itself a model drifts into the language of a tool result or an Indian locale (Hindi
+ * answers to English questions).
+ */
+export function autoLanguageNote(text: string): string {
+  const script = detectLang(text, "auto")
+  if (script !== "en") return `The user wrote in ${LANGS[script].label}: reply in ${LANGS[script].label}, in its own script.`
+  if (isHinglish(text)) return "The user wrote in Roman-script Hinglish: reply in Roman-script Hinglish (never Devanagari)."
+  return "The user wrote in English: reply in English only, whatever language the tool results are in."
 }
 
 type Outcome = { actionId?: string; scheduled?: { actionId: string }; userReversed?: string; deliveryFailed?: string }
@@ -157,7 +170,7 @@ export async function annotateReversals(db: Db, sessionId: string, messages: Vaa
     if (status === "cancelled") notes.set(id, { userReversed: "The user cancelled this email before it was sent." })
     else if (status === "undone") notes.set(id, { userReversed: "The user undid this change; it is reversed." })
     // Sending happens after the turn, so without this the model believes a failed email went out.
-    else if (status === "failed") notes.set(id, { deliveryFailed: `This email was NOT sent: ${error ?? "sending failed"}.` })
+    else if (status === "failed") notes.set(id, { deliveryFailed: error === UNCONFIRMED ? `This email may not have been sent: ${error}.` : `This email was NOT sent: ${error ?? "sending failed"}.` })
   }
   if (notes.size === 0) return messages
   return messages.map((m) => ({

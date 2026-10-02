@@ -15,6 +15,10 @@ const nextConfig: NextConfig = {
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "Permissions-Policy", value: "microphone=(self), camera=(), geolocation=()" },
+          // No other site may frame Vaani (clickjacking an Approve button). 'self' keeps the
+          // in-app email preview (a srcdoc frame) working; no plugins; no <base> hijacking.
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self'; object-src 'none'; base-uri 'self'" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
         ],
       },
       {

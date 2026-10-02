@@ -99,7 +99,7 @@ struct BriefingCard: View {
                     if (askSnooze || askLength || talkBack) && !canListen {
                         HStack(spacing: 12) {
                             Image(systemName: "mic.fill").foregroundStyle(Theme.answer)
-                            Text(denied ? "To answer by voice, allow the microphone and speech recognition for Vaani in Settings. Buttons work either way." : "Answer by voice: allow the microphone. She only listens right after she asks, on your iPhone.")
+                            Text(denied ? "To answer by voice, allow the microphone and speech recognition for Vaani in Settings. Buttons work either way." : "Answer by voice: allow the microphone. She listens only while you talk with her, on your iPhone.")
                                 .font(Theme.sans(13))
                                 .foregroundStyle(Theme.secondary)
                             Spacer(minLength: 0)

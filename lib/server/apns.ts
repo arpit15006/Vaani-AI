@@ -40,8 +40,19 @@ export function createVoipSender(c: ApnsConfig): VoipSender {
   return (device, payload) =>
     new Promise((resolve) => {
       const host = device.env === "production" ? "https://api.push.apple.com" : "https://api.sandbox.push.apple.com"
+      // A bad key fails here, before any connection: an error result, never an exception that loses the ring.
+      let token: string
+      try {
+        token = providerToken(c)
+      } catch (err) {
+        console.error("[vaani] APNs key unusable:", err instanceof Error ? err.message : err)
+        return resolve("error")
+      }
       const client = connect(host)
+      let settled = false
       const done = (r: VoipResult) => {
+        if (settled) return
+        settled = true
         client.close()
         resolve(r)
       }
@@ -49,7 +60,7 @@ export function createVoipSender(c: ApnsConfig): VoipSender {
       const req = client.request({
         ":method": "POST",
         ":path": `/3/device/${device.token}`,
-        authorization: `bearer ${providerToken(c)}`,
+        authorization: `bearer ${token}`,
         "apns-push-type": "voip",
         "apns-topic": `${c.bundleId}.voip`,
         "apns-priority": "10",
@@ -63,11 +74,14 @@ export function createVoipSender(c: ApnsConfig): VoipSender {
         req.close()
         done("error")
       })
+      req.on("error", () => done("error"))
       req.on("response", (h) => (status = Number(h[":status"])))
       req.on("data", (d) => (body += d))
       req.on("end", () => {
         if (status === 200) return done("ok")
-        if (status === 410 || /BadDeviceToken|Unregistered|DeviceTokenNotForTopic/.test(body)) return done("gone")
+        // Only a token Apple says is gone is dropped. BadDeviceToken is also what a development build's token
+        // gets from the production service (and the other way round): a setup problem, not a dead phone.
+        if (status === 410 || /Unregistered/.test(body)) return done("gone")
         console.error("[vaani] APNs rejected a VoIP push:", status, body.slice(0, 200))
         done("error")
       })

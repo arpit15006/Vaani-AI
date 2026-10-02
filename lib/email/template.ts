@@ -184,6 +184,7 @@ export function renderEmail(opts: {
     .v-pad{padding-left:24px!important;padding-right:24px!important}
     .v-card{border-radius:18px!important}
     .v-outer{padding:12px 8px 28px!important}
+    .v-sig{width:100%!important}
   }
 </style>
 </head>
@@ -198,19 +199,19 @@ ${preheader(plainButtons(opts.body))}
       <p style="margin:4px 0 0;font:500 16px/1.4 ${FONT};color:#ffffff;letter-spacing:0.01em">${escapeHtml(name)}</p>
     </td></tr>
     <tr><td style="height:3px;line-height:3px;font-size:0;background-color:${ACCENT};background-image:linear-gradient(90deg,#171717,#737373 30%,#f5f5f5 50%,#737373 70%,#171717)">&nbsp;</td></tr>
-    <tr><td class="v-pad" style="padding:40px 48px 12px">
+    <tr><td class="v-pad" style="padding:40px 48px 12px;overflow-wrap:anywhere;word-break:break-word">
       <h1 style="margin:0 0 24px;font:600 22px/1.35 ${FONT};color:${INK};letter-spacing:-0.015em">${escapeHtml(opts.subject)}</h1>
       ${bodyToHtml(opts.body)}
     </td></tr>
     <tr><td class="v-pad" style="padding:8px 48px 40px">
-      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#fafafa;border:1px solid #ededed;border-radius:16px">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="v-sig" style="width:100%;max-width:100%;table-layout:fixed;background:#fafafa;border:1px solid #ededed;border-radius:16px">
         <tr>
-          <td width="44" style="padding:16px 0 16px 16px">
+          <td width="60" style="width:60px;padding:16px 0 16px 16px">
             <div style="width:44px;height:44px;border-radius:22px;background-color:#262626;color:#ffffff;font:600 15px/44px ${FONT};text-align:center;letter-spacing:0.02em">${escapeHtml(initials(name))}</div>
           </td>
-          <td style="padding:16px 16px 16px 14px">
-            <p style="margin:0;font:600 15px/1.35 ${FONT};color:${INK}">${escapeHtml(name)}</p>
-            <p style="margin:2px 0 0;font:13px/1.4 ${FONT};color:${MUTED}"><a href="mailto:${escapeHtml(opts.sender.email)}" style="color:${MUTED};text-decoration:none">${escapeHtml(opts.sender.email)}</a></p>
+          <td style="padding:16px 16px 16px 14px;overflow-wrap:anywhere;word-break:break-word">
+            <p style="margin:0;font:600 15px/1.35 ${FONT};color:${INK};overflow-wrap:anywhere;word-break:break-word">${escapeHtml(name)}</p>
+            <p style="margin:2px 0 0;font:13px/1.4 ${FONT};color:${MUTED};overflow-wrap:anywhere;word-break:break-all"><a href="mailto:${escapeHtml(opts.sender.email)}" style="color:${MUTED};text-decoration:none">${escapeHtml(opts.sender.email)}</a></p>
           </td>
         </tr>
       </table>

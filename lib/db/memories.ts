@@ -9,11 +9,13 @@ export const MAX_MEMORY_CHARS = 200
 
 export class MemoryLimitError extends Error {}
 
-/** Google users keep memories across sessions; demo memories die with the sandbox. */
+/**
+ * Google users keep memories across their sessions; demo memories die with the sandbox. Either way
+ * they expire with the last session that uses them (each visit slides them, see touchSession).
+ */
 export function memoryOwner(session: SessionDoc): { owner: string; expiresAt?: Date } {
-  return session.google
-    ? { owner: `google:${session.google.sub}` }
-    : { owner: `session:${session._id}`, expiresAt: session.expiresAt ?? new Date(Date.now() + SESSION_TTL_MS) }
+  const expiresAt = session.expiresAt ?? new Date(Date.now() + SESSION_TTL_MS)
+  return session.google ? { owner: `google:${session.google.sub}`, expiresAt } : { owner: `session:${session._id}`, expiresAt }
 }
 
 const clean = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, MAX_MEMORY_CHARS)

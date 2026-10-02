@@ -128,8 +128,13 @@ export function useSpeaker(language: LangCode = "auto") {
         }
       }
     }
-    playing.current = false
-    if (gen === generation.current) setSpeaking(false)
+    // A stop() (barge-in) during this run already reset the flag, and a newer run may be
+    // playing now: only the current run may clear it, or the next speak() starts a second,
+    // overlapping run.
+    if (gen === generation.current) {
+      playing.current = false
+      setSpeaking(false)
+    }
   }, [])
 
   const speak = useCallback(
@@ -203,9 +208,17 @@ export function useSpeaker(language: LangCode = "auto") {
    * Browsers only let audio start from a user gesture. Call this from a click
    * (turning voice on) so HD playback later isn't silently blocked.
    */
+  const speechUnlocked = useRef(false)
   const unlockAudio = useCallback(() => {
     audioCtx.current ??= new AudioContext()
-    void audioCtx.current.resume()
+    void audioCtx.current.resume().catch(() => {})
+    // iOS Safari only lets speechSynthesis talk after it was first used inside a tap.
+    if (!speechUnlocked.current && typeof window !== "undefined" && "speechSynthesis" in window) {
+      speechUnlocked.current = true
+      try {
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(""))
+      } catch {}
+    }
   }, [])
 
   /** What Vaani said in the last few seconds, for echo filtering. */
@@ -227,14 +240,29 @@ export function useSpeaker(language: LangCode = "auto") {
     } catch {}
     if (wantsHd) void setHd(true) // model is cached after the first time
     // The realistic voice, if this account may use it for chat and it was left on.
+    let live = true
     void realisticStatus().then((status) => {
+      if (!live) return
       const saved = realisticPref()
       const voice = status?.forChat && saved && status.voices.some((v) => v.id === saved) ? saved : null
       realVoice.current = voice
       setRealistic({ status, voice, note: null })
     })
-    return stop
+    return () => {
+      live = false
+      stop()
+    }
   }, [setHd, stop])
+
+  // Leaving the chat (new chat, reset, another page) releases the audio device.
+  useEffect(
+    () => () => {
+      const ctx = audioCtx.current
+      audioCtx.current = null
+      void ctx?.close().catch(() => {})
+    },
+    [],
+  )
 
   return {
     speaking,

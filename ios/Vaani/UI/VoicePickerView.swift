@@ -11,6 +11,8 @@ struct VoicePickerView: View {
     @State private var player = BriefingPlayer()
     @State private var realistic: RealisticStatus?
     @State private var loadingRealistic = true
+    /// Why the realistic voices couldn't be checked (offline), instead of an empty section.
+    @State private var realisticProblem: String?
     @State private var sample: AVPlayer?
     @State private var sampling: String?
     private let voices = VoiceCatalog.english
@@ -42,7 +44,12 @@ struct VoicePickerView: View {
         }
         .sensoryFeedback(.selection, trigger: chosen)
         .task { await loadRealistic() }
-        .onDisappear { sample?.pause() }
+        .onDisappear {
+            sample?.pause()
+            player.stopPreview()
+            // Other apps' audio (music, a podcast) comes back up.
+            AppAudio.release()
+        }
     }
 
     // MARK: Realistic (ElevenLabs)
@@ -59,7 +66,8 @@ struct VoicePickerView: View {
         } else if let realistic, !realistic.voices.isEmpty {
             Section {
                 ForEach(realistic.voices) { v in
-                    realisticRow(v, usable: realistic.available)
+                    // Calls and Talk use it, so it must be available for calls (not only for chat).
+                    realisticRow(v, usable: realistic.available && realistic.forCalls != false)
                 }
             } header: {
                 Text("Realistic · ElevenLabs")
@@ -67,7 +75,7 @@ struct VoicePickerView: View {
                 Text(realisticFooter(realistic))
                     .font(Theme.sans(12))
             }
-        } else if let reason = realistic?.reason {
+        } else if let reason = realistic?.reason ?? realisticProblem {
             Section("Realistic · ElevenLabs") {
                 Text(reason).font(Theme.sans(14)).foregroundStyle(Theme.secondary)
                     .listRowBackground(Color.white.opacity(0.04))
@@ -132,7 +140,8 @@ struct VoicePickerView: View {
 
     /// ElevenLabs' own sample of the voice: no credits used.
     private func playSample(_ v: RealisticStatus.Voice) {
-        guard let url = v.preview.flatMap(URL.init(string:)) else { return }
+        guard let url = v.preview.flatMap(URL.init(string:)), CallManager.shared.activeCall == nil else { return }
+        player.stopPreview()
         AppAudio.activateSoon(.playback)
         sample?.pause()
         let p = AVPlayer(url: url)
@@ -148,7 +157,11 @@ struct VoicePickerView: View {
     private func loadRealistic() async {
         defer { loadingRealistic = false }
         guard app.isPaired, !app.demo else { return }
-        realistic = try? await app.api.ttsStatus()
+        do {
+            realistic = try await app.api.ttsStatus()
+        } catch {
+            realisticProblem = "Couldn't check the realistic voices right now. \(error.localizedDescription)"
+        }
     }
 
     // MARK: On this iPhone
@@ -159,7 +172,9 @@ struct VoicePickerView: View {
             chosenID = v.id
             app.voiceChanged()
             sample?.pause()
-            player.preview(v)
+            sampling = nil
+            // Not over a system call's audio.
+            if CallManager.shared.activeCall == nil { player.preview(v) }
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {

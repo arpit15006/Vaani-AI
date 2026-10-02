@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 import Link from "next/link"
 import { connection } from "next/server"
 import { ThemeToggle } from "@/components/ui/theme-toggle"
+import { VaaniMark } from "@/components/vaani/brand"
 import { PRIMARY_MODEL } from "@/lib/agent/model"
 import { TOOL_LABELS } from "@/lib/agent/tool-labels"
 import { getEvalRuns, getMetrics, getRouterComparison, type Metrics } from "@/lib/db/metrics"
@@ -289,8 +290,8 @@ export default async function MetricsPage() {
     <div className="min-h-dvh bg-background">
       <header className="mx-auto flex max-w-5xl items-center justify-between px-5 py-4">
         <Link href="/" className="flex items-center gap-2">
-          <span className="flex size-7 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">V</span>
-          <span className="font-semibold">Vaani</span>
+          <VaaniMark className="size-7" />
+          <span className="font-[family-name:var(--font-orbitron)] text-lg font-extrabold tracking-tight">Vaani</span>
         </Link>
         <nav className="flex items-center gap-4 text-sm">
           <Link href="/chat" className="text-muted-foreground hover:text-foreground">

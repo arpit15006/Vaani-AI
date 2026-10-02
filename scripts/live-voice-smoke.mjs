@@ -92,7 +92,7 @@ const phase = () => page.getByTestId("live-phase").innerText()
 try {
   await page.goto(BASE + "/chat")
   await page.getByRole("heading", { name: /namaste/i }).waitFor({ timeout: 30_000 })
-  await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/session/reset")), page.getByTitle("Reset demo").click()])
+  await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/session/reset")), page.getByTitle("Reset demo").click().then(() => page.getByTestId("confirm-reset").click())])
   await page.getByTitle("Talk to Vaani").click()
   const overlay = page.getByRole("dialog", { name: "Live conversation" })
   await overlay.waitFor({ timeout: 10_000 })

@@ -21,10 +21,14 @@ struct CallPresentation: Identifiable, Equatable {
 
 @Observable
 final class AppState {
-    private(set) var token: String? = Keychain.read("token")
-    var server: URL = UserDefaults.standard.url(forKey: "vaani.server") ?? VaaniAPI.defaultServer {
-        didSet { UserDefaults.standard.set(server, forKey: "vaani.server") }
-    }
+    private(set) var token: String? = AppState.storedToken
+    /// The server this iPhone is paired with. Changed only by a pairing that succeeded, and kept in the
+    /// Keychain beside the key, so the key is only ever sent to the server that issued it.
+    private(set) var server: URL = AppState.storedServer
+    /// Development builds only: a different server for the next pairing (the hidden server field).
+    var pairingServer: URL?
+    /// Development builds only: a pairing link naming another server, waiting for the user's OK.
+    var pendingPair: (code: String, server: URL)?
     private(set) var ownerName: String = UserDefaults.standard.string(forKey: "vaani.owner") ?? ""
     private(set) var mode: String = UserDefaults.standard.string(forKey: "vaani.mode") ?? "demo"
     private(set) var settings: CallSettings = AppState.cachedSettings ?? .default
@@ -36,6 +40,8 @@ final class AppState {
     var voice: VoiceStatus?
     /// The people she may reach.
     var contacts: [PhoneContact] = []
+    /// Why the People page couldn't load (offline, the server); nil once it has.
+    private(set) var voiceProblem: String?
     /// Calls on the line right now, each polled until it ends.
     private var watching: [String: Task<Void, Never>] = [:]
     let scheduler = AlarmScheduler()
@@ -62,6 +68,14 @@ final class AppState {
         }
         CallManager.shared.start()
         if !demo {
+            // Any request turned away (401) with this key: back to pairing, wherever it happened (chat, Talk, People).
+            NotificationCenter.default.addObserver(forName: .vaaniUnpaired, object: nil, queue: .main) { [weak self] note in
+                let revoked = note.userInfo?["token"] as? String
+                MainActor.assumeIsolated {
+                    guard let self, let revoked, revoked == self.token else { return }
+                    self.unpair()
+                }
+            }
             CallActivityController.endStale()
             // Travelling: the server and the alarms follow the new time zone.
             NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in
@@ -84,12 +98,17 @@ final class AppState {
     // MARK: Pairing
 
     func pair(code: String, server: URL? = nil) async throws {
-        if let server { self.server = server }
-        let result = try await VaaniAPI(server: self.server, token: nil).pair(code: code)
+        // The server is only switched (and remembered) once it has paired: a link can't point the key elsewhere.
+        let target = Self.allowed(server ?? pairingServer) ?? VaaniAPI.defaultServer
+        let result = try await VaaniAPI(server: target, token: nil).pair(code: code)
         Keychain.write(result.token, for: "token")
+        Keychain.write(target.absoluteString, for: "server")
+        UserDefaults.standard.set(target, forKey: "vaani.server")
+        self.server = target
+        pairingServer = nil
         token = result.token
         ownerName = result.owner.name
-        mode = result.mode
+        mode = result.mode ?? "demo"
         UserDefaults.standard.set(ownerName, forKey: "vaani.owner")
         UserDefaults.standard.set(mode, forKey: "vaani.mode")
         await refresh()
@@ -105,7 +124,20 @@ final class AppState {
             Task { await api.revokeSelf() }
         }
         Keychain.delete("token")
+        Keychain.delete("server")
         token = nil
+        server = VaaniAPI.defaultServer
+        UserDefaults.standard.removeObject(forKey: "vaani.server")
+        pendingPair = nil
+        call = nil
+        syncMessage = nil
+        voiceProblem = nil
+        ownerName = ""
+        mode = "demo"
+        UserDefaults.standard.removeObject(forKey: "vaani.owner")
+        UserDefaults.standard.removeObject(forKey: "vaani.mode")
+        UserDefaults.standard.removeObject(forKey: "vaani.dismissedSuggestion")
+        CallActivityController.endStale()
         CallManager.shared.hangUp()
         scheduler.cancelAll()
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.prefetchTask)
@@ -125,21 +157,68 @@ final class AppState {
     }
 
     /// vaani://pair?code=123456&server=https://... (the QR code on the web).
-    func handle(_ url: URL) async -> String? {
+    func handle(_ url: URL, confirmServer: Bool = true) async -> String? {
         // From the widget: "Play now".
-        if url.scheme == "vaani", url.host() == "play", isPaired {
-            startCall(test: false)
+        if url.scheme == "vaani", url.host() == "play" {
+            if isPaired { startCall(test: false) }
             return nil
         }
         guard url.scheme == "vaani", url.host() == "pair", let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
-        guard let code = items.first(where: { $0.name == "code" })?.value else { return nil }
-        let server = items.first(where: { $0.name == "server" })?.value.flatMap(URL.init(string:))
+        guard let code = items.first(where: { $0.name == "code" })?.value, code.count <= 12 else { return nil }
+        let named = items.first(where: { $0.name == "server" })?.value.flatMap(URL.init(string:))
+        if let named {
+            guard let server = Self.allowed(named) else { return "This pairing link is for a server Vaani doesn't use." }
+            #if DEBUG
+            // A development server: shown, and paired only after the user says yes.
+            if confirmServer, server.host() != VaaniAPI.defaultServer.host() {
+                pendingPair = (code, server)
+                return nil
+            }
+            #endif
+            return await pairing(code: code, server: server)
+        }
+        return await pairing(code: code, server: nil)
+    }
+
+    /// Pairs, and returns what went wrong (or nil).
+    func pairing(code: String, server: URL?) async -> String? {
         do {
-            try await pair(code: code, server: server.flatMap { $0.scheme == "https" || $0.host() == "localhost" ? $0 : nil })
+            try await pair(code: code, server: server)
             return nil
         } catch {
             return error.localizedDescription
         }
+    }
+
+    /// The servers this iPhone may be paired with: Vaani's own; in development builds, any https
+    /// server or one on this Mac's network (http://localhost, a LAN address).
+    static func allowed(_ url: URL?) -> URL? {
+        guard let url, let host = url.host(), !host.isEmpty else { return nil }
+        if url.scheme == "https", host == VaaniAPI.defaultServer.host() { return VaaniAPI.defaultServer }
+        #if DEBUG
+        if url.scheme == "https" { return url }
+        if url.scheme == "http", host == "localhost" || host == "127.0.0.1" || host.hasSuffix(".local") || host.hasPrefix("192.168.") || host.hasPrefix("10.") { return url }
+        #endif
+        return nil
+    }
+
+    /// The key, only if it was issued by the server it would be sent to (else it's wiped).
+    private static var storedToken: String? {
+        guard let token = Keychain.read("token") else { return nil }
+        // Paired before the server was kept with the key: the one saved in the app's settings.
+        let issuer = Keychain.read("server").flatMap(URL.init(string:)) ?? UserDefaults.standard.url(forKey: "vaani.server") ?? VaaniAPI.defaultServer
+        guard let ok = allowed(issuer), ok == storedServer else {
+            Keychain.delete("token")
+            Keychain.delete("server")
+            return nil
+        }
+        if Keychain.read("server") == nil { Keychain.write(ok.absoluteString, for: "server") }
+        return token
+    }
+
+    private static var storedServer: URL {
+        let saved = Keychain.read("server").flatMap(URL.init(string:)) ?? UserDefaults.standard.url(forKey: "vaani.server")
+        return allowed(saved) ?? VaaniAPI.defaultServer
     }
 
     // MARK: Settings: the phone rings, the server prepares
@@ -329,12 +408,18 @@ final class AppState {
         return "Calling in 8 seconds. Lock your iPhone to see it ring."
     }
 
+    /// Nothing else is using the call screen or the audio: no call on screen, and no system call.
+    var canStartCall: Bool { isPaired && call == nil && CallManager.shared.activeCall == nil }
+
     func startCall(test: Bool) {
+        // A second tap (or the widget, or Siri) while a call is on doesn't replace it.
+        guard canStartCall else { return }
         call = CallPresentation(test: test, answered: false)
     }
 
     /// A saved briefing, played again from the history.
     func replay(_ saved: SavedCall) {
+        guard canStartCall else { return }
         call = CallPresentation(test: false, answered: true, replay: saved.briefing)
     }
 
@@ -344,13 +429,20 @@ final class AppState {
     func loadVoice() async {
         guard isPaired, !demo else { return }
         let api = self.api
-        async let status = try? api.voiceStatus()
-        async let people = try? api.phoneContacts()
-        if let status = await status {
+        async let status = Self.attempt { try await api.voiceStatus() }
+        async let people = Self.attempt { try await api.phoneContacts() }
+        let (s, p) = await (status, people)
+        guard isPaired else { return }
+        switch s {
+        case .success(let status):
             voice = status
+            voiceProblem = nil
             for call in status.calls where call.isLive { watch(call: call.id) }
+        case .failure(let error):
+            // Keep what was shown; say why only when there's nothing to show.
+            voiceProblem = error.localizedDescription
         }
-        if let people = await people { contacts = people }
+        if case .success(let people) = p { contacts = people }
     }
 
     /// Follows one call every few seconds until it's over, then shows the outcome and,
@@ -360,23 +452,41 @@ final class AppState {
         watching[id] = Task { [weak self] in
             defer { self?.watching[id] = nil }
             var finished: OutboundCall?
+            let began = Date()
+            var failures = 0
             while !Task.isCancelled {
                 guard let self, self.isPaired else { return }
-                if let call = try? await self.api.outboundCall(id) {
+                do {
+                    let call = try await self.api.outboundCall(id)
+                    failures = 0
                     self.replace(call)
                     if !call.isLive {
                         finished = call
                         break
                     }
+                } catch VaaniAPI.Failure.notPaired {
+                    return
+                } catch {
+                    // Gone (deleted, expired) or the server keeps failing: stop; the next refresh picks it up again.
+                    failures += 1
+                    if failures >= 10 { return }
                 }
-                try? await Task.sleep(for: .seconds(3))
+                // A talk link can stay open for a day: after half an hour, check less often, and stop after a day.
+                let age = Date().timeIntervalSince(began)
+                if age > 24 * 3600 { return }
+                // Only while the app is open: in the background the next refresh catches up.
+                try? await Task.sleep(for: .seconds(age > 1800 ? 30 : failures > 0 ? 6 : 3))
             }
             guard let self, let finished, !Task.isCancelled else { return }
             await self.loadVoice()
-            if let callback = finished.followUp?.callbackId, self.call == nil, UIApplication.shared.applicationState == .active {
+            if let callback = finished.followUp?.callbackId, self.canStartCall, !CallSession.talking, UIApplication.shared.applicationState == .active {
                 self.call = CallPresentation(test: false, answered: true, callKit: false, callID: callback)
             }
         }
+    }
+
+    private nonisolated static func attempt<T: Sendable>(_ work: @Sendable () async throws -> T) async -> Result<T, any Error> {
+        do { return .success(try await work()) } catch { return .failure(error) }
     }
 
     private func replace(_ call: OutboundCall) {
@@ -387,7 +497,12 @@ final class AppState {
 
     func add(contacts people: [(name: String, phone: String, email: String?)]) async throws -> [String] {
         let out = try await api.addContacts(people)
-        contacts = try await api.phoneContacts()
+        // Saved either way: if the fresh list doesn't come back, the ones just added are shown.
+        if let fresh = try? await api.phoneContacts() {
+            contacts = fresh
+        } else {
+            contacts += out.added.filter { added in !contacts.contains { $0.id == added.id } }
+        }
         return out.problems
     }
 
@@ -475,7 +590,7 @@ final class AppState {
         snapshot.upcoming = rings
         snapshot.ringStyle = s.ringStyle
         let today = CallSettings.dayKey(.now)
-        if let b = BriefingStore.shared.calls.first(where: { $0.briefing.date == today && $0.id != "test" })?.briefing {
+        if let b = BriefingStore.shared.calls.first(where: \.isTodaysBriefing)?.briefing {
             snapshot.briefingDate = today
             snapshot.attention = b.attention.map { .init(title: $0.title, detail: $0.detail, kind: $0.kind) }
             snapshot.meetings = b.stats.events

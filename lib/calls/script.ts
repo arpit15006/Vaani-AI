@@ -27,6 +27,11 @@ export const titleFor = (id: CallSectionId, f: CallFacts) => (id === "hello" ? f
 const signOff = (f: CallFacts) => (f.partOfDay === "evening" ? `Have a good evening, ${f.firstName}` : f.partOfDay === "afternoon" ? `Have a good afternoon, ${f.firstName}` : `Have a great day, ${f.firstName}`)
 const UNREACHABLE_CALENDAR = "I couldn't reach your calendar just now, so check it in Vaani"
 const UNREACHABLE_INBOX = "I couldn't reach your inbox just now, so I can't tell you about email"
+/** The connection expired: this won't fix itself, so the user hears what to do. */
+const RECONNECT_CALENDAR = "Your Google connection has expired, so I couldn't read your calendar. Reconnect Google in Vaani and I'll be back to normal"
+const RECONNECT_INBOX = "For the same reason I couldn't read your inbox"
+const unreachableCalendar = (f: CallFacts) => (f.reconnect ? RECONNECT_CALENDAR : UNREACHABLE_CALENDAR)
+const unreachableInbox = (f: CallFacts) => (f.reconnect ? (f.calendarUnavailable ? RECONNECT_INBOX : "Your Google connection has expired, so I couldn't read your inbox. Reconnect Google in Vaani") : UNREACHABLE_INBOX)
 
 /** The script with no model at all: always available, always true. */
 export function templateScript(f: CallFacts): CallSection[] {
@@ -41,7 +46,7 @@ export function templateScript(f: CallFacts): CallSection[] {
   if (f.attention.length) add("attention", [`First, what needs your attention`, ...f.attention.map((a) => a.detail)])
 
   if (f.calendarUnavailable) {
-    add("today", [UNREACHABLE_CALENDAR])
+    add("today", [unreachableCalendar(f)])
   } else if (f.events.length === 0) {
     add("today", [f.earlier > 0 ? `That's all your meetings for today, so the rest of the day is clear` : `Your calendar is clear today`, f.allDay.length > 0 && `All day: ${list(f.allDay)}`])
   } else {
@@ -58,7 +63,7 @@ export function templateScript(f: CallFacts): CallSection[] {
 
   const c = f.counts
   if (f.inboxUnavailable) {
-    add("inbox", [UNREACHABLE_INBOX])
+    add("inbox", [unreachableInbox(f)])
   } else if (c.unread === 0) {
     add("inbox", [
       `Nothing new in your inbox`,
@@ -100,7 +105,7 @@ export function addDepth(sections: CallSection[], f: CallFacts): CallSection[] {
   const n = f.events.length
   const upcoming = f.earlier > 0 ? "more meeting" : "meeting"
   quick.today = f.calendarUnavailable
-    ? say([UNREACHABLE_CALENDAR])
+    ? say([unreachableCalendar(f)])
     : n === 0
       ? f.earlier > 0 ? "No more meetings today." : "Your calendar is clear today."
       : n === 1
@@ -116,7 +121,7 @@ export function addDepth(sections: CallSection[], f: CallFacts): CallSection[] {
 
   const c = f.counts
   quick.inbox = f.inboxUnavailable
-    ? say([UNREACHABLE_INBOX])
+    ? say([unreachableInbox(f)])
     : c.unread === 0
       ? say([`Nothing new in your inbox`, f.recap[0] && `The last one was ${f.recap[0].from} about ${f.recap[0].subject}, ${f.recap[0].when}`])
       : say([`${f.unreadAtLeast ? `At least ${c.unread} unread emails` : plural(c.unread, "unread email")}${c.urgent ? `, ${c.urgent} urgent` : ""}${c.needsReply ? `, ${c.needsReply} waiting for a reply` : ""}`])

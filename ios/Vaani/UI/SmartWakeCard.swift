@@ -55,6 +55,7 @@ struct SmartWakeCard: View {
                 }
                 .buttonStyle(.glassProminent)
                 .tint(Theme.text)
+                .disabled(working)
                 Button("Keep \(spoken(String(plan.callAt.suffix(5))))") {
                     withAnimation(.smooth) { app.dismissSuggestion(plan) }
                 }

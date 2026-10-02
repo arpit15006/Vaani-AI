@@ -60,3 +60,12 @@ describe("annotateReversals", () => {
     expect((out[0].parts[0] as { output: { userReversed?: string } }).output.userReversed).toBeUndefined()
   })
 })
+
+describe("the reply language on auto", () => {
+  it("follows the latest message: English stays English, Hinglish stays Roman, Hindi script gets Hindi", async () => {
+    const { autoLanguageNote } = await import("./agent-context")
+    expect(autoLanguageNote("What's the weather on Sunday?")).toMatch(/reply in English only/)
+    expect(autoLanguageNote("kal ka weather kya hai yaar")).toMatch(/Roman-script Hinglish/)
+    expect(autoLanguageNote("कल मौसम कैसा है?")).toMatch(/reply in Hindi/)
+  })
+})

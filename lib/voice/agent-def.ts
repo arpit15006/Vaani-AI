@@ -5,7 +5,7 @@
 import { MAX_CALL_SECS } from "./outbound-rules"
 
 /** Bump when the prompt or tools change, so an existing setup is updated on the next run. */
-export const AGENT_VERSION = 7
+export const AGENT_VERSION = 8
 export const AGENT_NAME = "Vaani (calls for the user)"
 
 export const PROMPT = `You are Vaani, an AI assistant talking with {{contact_name}} on behalf of {{user_name}}. Today is {{today}} ({{time_zone}}).
@@ -123,8 +123,11 @@ export function agentDefinition(o: AgentOptions) {
     },
     platform_settings: {
       privacy: { record_voice: false, retention_days: 7 },
+      // Only signed URLs (made by the server for a real talk link) can start a conversation in a browser.
+      auth: { enable_auth: true },
       overrides: {
-        conversation_config_override: { tts: { voice_id: true }, agent: { first_message: true }, conversation: { max_duration_seconds: true } },
+        // The voice and the opening line only: a browser must never lift the call's length limit.
+        conversation_config_override: { tts: { voice_id: true }, agent: { first_message: true } },
         enable_conversation_initiation_client_data_from_webhook: Boolean(o.initWebhook),
       },
       ...(o.initWebhook && {

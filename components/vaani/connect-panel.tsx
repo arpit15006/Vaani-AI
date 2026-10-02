@@ -19,11 +19,16 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
         <span>{label}</span>
         <button
           className="flex items-center gap-1 hover:text-foreground"
-          onClick={() => {
-            void navigator.clipboard.writeText(text)
-            setCopied(true)
-            setTimeout(() => setCopied(false), 1500)
-          }}
+          type="button"
+          onClick={() =>
+            navigator.clipboard.writeText(text).then(
+              () => {
+                setCopied(true)
+                setTimeout(() => setCopied(false), 1500)
+              },
+              () => {}, // clipboard blocked: the text is still there to select by hand
+            )
+          }
         >
           {copied ? <Check className="size-3" /> : <Copy className="size-3" />} {copied ? "Copied" : "Copy"}
         </button>
@@ -98,7 +103,7 @@ export function ConnectPanel() {
           </span>
           <span className="flex items-center gap-2 text-xs text-muted-foreground">
             {t.lastUsedAt ? "used" : "unused"}
-            <button aria-label={`Revoke ${t.name}`} className="hover:text-destructive disabled:opacity-50" disabled={busy !== null} onClick={() => void revoke(t)}>
+            <button type="button" aria-label={`Revoke ${t.name}`} className="-my-1.5 grid size-8 place-items-center rounded-full hover:bg-muted hover:text-destructive disabled:opacity-50" disabled={busy !== null} onClick={() => void revoke(t)}>
               <Trash2 className="size-3.5" />
             </button>
           </span>
@@ -124,7 +129,7 @@ export function ConnectPanel() {
             void create()
           }}
         >
-          <input aria-label="App name" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} className="min-h-9 min-w-0 flex-1 rounded-full border border-border/70 bg-background px-3 text-sm" />
+          <input aria-label="App name" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} className="min-h-9 min-w-0 flex-1 rounded-full border border-border/70 bg-background px-3 text-base sm:text-sm" />
           <Button size="sm" type="submit" disabled={!name.trim() || busy !== null}>
             Connect an app
           </Button>

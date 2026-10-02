@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport, getToolName, isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses } from "ai"
-import { ArrowDown, ArrowUp, AudioLines, Bell, BellOff, BellRing, CalendarDays, CloudSun, Globe, Mail, ShieldCheck, X, LayoutPanelLeft, Loader2, MessageSquare, Mic, PanelRightClose, PanelRightOpen, Sparkles, Square } from "lucide-react"
+import { ArrowDown, ArrowUp, AudioLines, Undo2, Bell, BellOff, BellRing, CalendarDays, CloudSun, Globe, Mail, ShieldCheck, SquarePen, X, LayoutPanelLeft, Loader2, MessageSquare, Mic, PanelRightClose, PanelRightOpen, Sparkles, Square } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ThemeToggle } from "@/components/ui/theme-toggle"
 import { GoogleConnectPill } from "./google-connect"
@@ -26,7 +26,7 @@ import type { VaaniUIMessage } from "@/lib/agent/types"
 import { describeApproval, replyLang, takeSentences } from "@/lib/voice/speech"
 import { takeSpeakable, vocabularyFrom } from "@/lib/voice/streaming"
 import { describeProposal, isWriteTool } from "@/lib/agent/describe"
-import { openWhatsAppTab, wantsWhatsApp } from "@/lib/whatsapp-window"
+import { closeAllWhatsAppTabs, openWhatsAppTab, wantsWhatsApp } from "@/lib/whatsapp-window"
 import { TOOL_LABELS } from "@/lib/agent/tool-labels"
 import { isLangCode, LANG_OPTIONS, LANGS, type LangCode } from "@/lib/voice/languages"
 import { interpretApprovalReply } from "@/lib/voice/transcript"
@@ -84,16 +84,23 @@ interface SessionPayload {
   chat: { id: string; messages: VaaniUIMessage[] }
 }
 
+// What fetch throws when the network is down: Chrome, Firefox, Safari.
+const NETWORK_ERROR = /failed to fetch|networkerror|load failed|network request failed|err_internet_disconnected/i
+const OFFLINE_MESSAGE = "Couldn't reach Vaani. Check your connection and try again."
+
 function readError(error: Error): string {
+  let message = error.message
   try {
-    return JSON.parse(error.message).error ?? error.message
-  } catch {
-    return error.message || "Something went wrong."
-  }
+    message = JSON.parse(error.message).error ?? error.message
+  } catch {}
+  if (!message) return "Something went wrong. Please try again."
+  return NETWORK_ERROR.test(message) ? OFFLINE_MESSAGE : message
 }
 
 async function postJson<T>(url: string, body: unknown): Promise<T> {
-  const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+  const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => {
+    throw new Error(OFFLINE_MESSAGE)
+  })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`)
   return data as T
@@ -155,6 +162,13 @@ export function VaaniChat() {
     } catch {}
   }
 
+  const loaded = useRef(false)
+  useEffect(() => {
+    loaded.current = session !== null
+  }, [session])
+  // Bumped on every load from the server, so the chat remounts with the server's copy
+  // even when the chat id is the same (e.g. "Reload chat" after an error).
+  const [epoch, setEpoch] = useState(0)
   const start = useCallback(
     (url: string) =>
       postJson<SessionPayload>(url, { timezone: timeZone })
@@ -162,10 +176,21 @@ export function VaaniChat() {
           setSession(s)
           setWorkspace(s.workspace)
           setLoadError(null)
+          setEpoch((n) => n + 1)
         })
-        .catch((err: Error) => setLoadError(err.message)),
+        .catch((err: Error) => {
+          setLoadError(err.message)
+          // A failed reset or reload keeps the chat on screen and says why; only a first load shows the full-page error.
+          if (loaded.current) setNotice(err.message)
+        }),
     [timeZone],
   )
+
+  /** A fresh conversation; the server starts storing it with its first message. */
+  const newChat = () => {
+    setSession((s) => (s ? { ...s, chat: { id: crypto.randomUUID(), messages: [] } } : s))
+    setView("chat")
+  }
 
   useEffect(() => {
     start("/api/session")
@@ -201,12 +226,13 @@ export function VaaniChat() {
   }
 
   return (
-    <div className="app-backdrop relative flex h-dvh flex-col">
+    <div className="app-backdrop relative flex h-dvh flex-col pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
       <div aria-hidden className="app-grid pointer-events-none absolute inset-x-0 top-0 h-80" />
-      <header className="relative z-10 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background/70 px-3 backdrop-blur-xl sm:px-5">
-        <Link href="/" className="flex shrink-0 items-center gap-2.5 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4">
+      <header className="relative z-10 flex min-h-14 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background/70 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-xl sm:px-5">
+        <Link href="/" aria-label="Vaani home" className="flex shrink-0 items-center gap-2.5 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4">
           <VaaniMark className="size-7" />
-          <span className="font-[family-name:var(--font-orbitron)] text-lg font-extrabold tracking-tight">Vaani</span>
+          {/* The wordmark gives way on the narrowest phones, so the header controls keep their size. */}
+          <span className="hidden font-[family-name:var(--font-orbitron)] text-lg font-extrabold tracking-tight min-[400px]:inline">Vaani</span>
           <span className="hidden items-center gap-1.5 rounded-full border border-border/70 bg-background/60 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground min-[420px]:inline-flex">
             <span className={cn("size-1.5 rounded-full", session?.google ? "bg-emerald-500" : "bg-amber-500")} />
             {session?.google ? "Google" : "Demo"}
@@ -219,7 +245,7 @@ export function VaaniChat() {
             onChange={(e) => isLangCode(e.target.value) && chooseLanguage(e.target.value)}
             aria-label="Language"
             title="Language for listening and speaking"
-            className="h-9 min-w-0 max-w-28 cursor-pointer rounded-full border border-border/70 bg-background/60 px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-brand sm:max-w-none"
+            className="h-9 min-w-0 max-w-28 cursor-pointer rounded-full border border-border/70 bg-background/60 px-3 text-base font-medium sm:text-xs text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-brand sm:max-w-none"
           >
             {LANG_OPTIONS.map((l) => (
               <option key={l} value={l}>
@@ -228,6 +254,11 @@ export function VaaniChat() {
             ))}
           </select>
           <div className="flex items-center rounded-full border border-border/70 bg-background/60 p-0.5">
+            {session && (
+              <Button variant="ghost" size="icon" className="rounded-full" onClick={newChat} aria-label="New chat" title="New chat">
+                <SquarePen />
+              </Button>
+            )}
             {!["checking", "unsupported", "unavailable"].includes(reminders.state) && (
               <Button
                 variant="ghost"
@@ -303,7 +334,7 @@ export function VaaniChat() {
           )}
           {session && workspace ? (
             <ChatPane
-              key={session.chat.id}
+              key={`${session.chat.id}:${epoch}`}
               chatId={session.chat.id}
               initialMessages={session.chat.messages}
               timeZone={timeZone}
@@ -312,6 +343,8 @@ export function VaaniChat() {
               onWorkspace={setWorkspace}
               onTurnEnd={() => setMemoryVersion((v) => v + 1)}
               language={language}
+              onNewChat={newChat}
+              onReload={() => start("/api/session")}
             />
           ) : (
             <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
@@ -367,6 +400,17 @@ const textOf = (m: VaaniUIMessage | undefined) =>
     .map((p) => p.text)
     .join(" ")
 
+/** The reply above was written before an Undo or Cancel: say so, so it doesn't read as still true. */
+function reversalNote(statuses: (ActionStatus | undefined)[]) {
+  const undone = statuses.includes("undone")
+  const cancelled = statuses.includes("cancelled")
+  if (undone && cancelled) return "You undid part of this afterwards, and cancelled the email before it went out."
+  if (undone) return statuses.every((x) => x === "undone") ? "You undid this afterwards, so it's back the way it was." : "You undid part of this afterwards."
+  if (cancelled) return "You cancelled this email before it went out, so it wasn't sent."
+  if (statuses.includes("failed")) return "The email didn't go out: sending failed."
+  return null
+}
+
 function pendingApprovals(m: VaaniUIMessage | undefined) {
   if (m?.role !== "assistant") return []
   return m.parts.filter(isToolUIPart).filter((p) => p.state === "approval-requested" && p.approval && !p.approval.isAutomatic)
@@ -413,6 +457,8 @@ function ChatPane({
   onWorkspace,
   onTurnEnd,
   language,
+  onNewChat,
+  onReload,
 }: {
   chatId: string
   initialMessages: VaaniUIMessage[]
@@ -423,12 +469,25 @@ function ChatPane({
   /** Called when a reply finishes, e.g. to refresh the memory panel. */
   onTurnEnd: () => void
   language: LangCode
+  onNewChat: () => void
+  /** Loads this chat again from the server (the source of truth). */
+  onReload: () => void
 }) {
   const [input, setInput] = useState("")
   /** What was last typed and sent, until the reply comes back. */
   const lastTyped = useRef<string | null>(null)
   const [openTrace, setOpenTrace] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  // The box grows with what's typed (up to its max height), and shrinks back once it's sent.
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = "auto"
+    el.style.height = `${el.scrollHeight}px`
+  }, [input])
+  /** Which reply "Read aloud" is reading, so only that one shows Stop. */
+  const [readingId, setReadingId] = useState<string | null>(null)
 
   const languageRef = useRef(language)
   useEffect(() => {
@@ -446,7 +505,7 @@ function ChatPane({
   )
   /* eslint-enable react-hooks/refs */
 
-  const { messages, sendMessage, status, stop, error, clearError, addToolApprovalResponse } = useChat<VaaniUIMessage>({
+  const { messages, setMessages, sendMessage, status, stop, error, clearError, addToolApprovalResponse } = useChat<VaaniUIMessage>({
     id: chatId,
     messages: initialMessages,
     transport,
@@ -458,11 +517,18 @@ function ChatPane({
       if (!isError) lastTyped.current = null
       onTurnEnd()
     },
-    // The request failed (e.g. rate limited): give the typed text back so it isn't lost.
+    // The request failed (offline, rate limited, ...): give the typed text back so it isn't lost,
+    // and take its bubble away, since the server never got it (no duplicate when it's sent again).
     onError: () => {
       const text = lastTyped.current
       lastTyped.current = null
-      if (text) setInput((current) => (current.trim() ? current : text))
+      closeAllWhatsAppTabs()
+      if (!text) return
+      setInput((current) => (current.trim() ? current : text))
+      setMessages((list) => {
+        const last = list.at(-1)
+        return last?.role === "user" && textOf(last).trim() === text.trim() ? list.slice(0, -1) : list
+      })
     },
   })
 
@@ -479,9 +545,31 @@ function ChatPane({
     atBottom.current = true
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" })
   }
+  // The first paint of a restored chat jumps straight to the end; later updates glide. An empty chat stays at the top.
+  const painted = useRef(false)
+  const hasMessages = useRef(false)
   useEffect(() => {
-    if (atBottom.current) scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" })
+    hasMessages.current = messages.length > 0
+    if (messages.length === 0) return
+    if (atBottom.current) scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: painted.current ? "smooth" : "auto" })
+    painted.current = true
   }, [messages])
+  // Content can also grow without a new message (the briefing loading, Undo notes, an email
+  // preview opening): stay pinned to the end while the reader is there.
+  const contentRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const content = contentRef.current
+    const scroller = scrollRef.current
+    if (!content || !scroller || typeof ResizeObserver === "undefined") return
+    let last = content.offsetHeight
+    const observer = new ResizeObserver(() => {
+      const grew = content.offsetHeight > last
+      last = content.offsetHeight
+      if (grew && atBottom.current && hasMessages.current) scroller.scrollTop = scroller.scrollHeight
+    })
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [])
 
   const busy = status === "submitted" || status === "streaming"
   const titles = eventTitles(messages, google ? null : workspace)
@@ -507,12 +595,14 @@ function ChatPane({
     async (op: ActionOp, id: string) => {
       setActionError(null)
       const before = actionsRef.current[id]
-      if (op === "cancel") setActions((prev) => ({ ...prev, [id]: "cancelled" })) // optimistic; the server has the last word
+      // Optimistic, so a tap shows at once (and can't be repeated); the server has the last word.
+      const optimistic: ActionStatus | null = op === "cancel" ? "cancelled" : op === "undo" ? "undone" : null
+      if (optimistic) setActions((prev) => ({ ...prev, [id]: optimistic }))
       // A failed cancel must not leave "cancelled, not sent" showing while the email still goes out.
       const restore = () =>
-        op === "cancel" &&
+        optimistic &&
         setActions((prev) => {
-          if (prev[id] !== "cancelled") return prev
+          if (prev[id] !== optimistic) return prev
           const next = { ...prev }
           if (before === undefined) delete next[id]
           else next[id] = before
@@ -546,7 +636,12 @@ function ChatPane({
     setInput("")
   }
 
+  // Each approval is answered once: a double tap (or a tap plus a spoken "haan") mustn't send it twice.
+  const answered = useRef(new Set<string>())
   function respond(approvalId: string, approved: boolean) {
+    if (answered.current.has(approvalId)) return
+    answered.current.add(approvalId)
+    atBottom.current = true
     // A talk link going out on WhatsApp: open the tab now, while this is still a click.
     if (approved) {
       for (const m of messages)
@@ -554,6 +649,24 @@ function ChatPane({
           if (part.type === "tool-call_contact" && "approval" in part && part.approval?.id === approvalId && wantsWhatsApp(part.input)) openWhatsAppTab(part.toolCallId)
     }
     addToolApprovalResponse({ id: approvalId, approved, reason: approved ? undefined : REJECT_REASON })
+  }
+
+  // ---- Recovering from a failed turn ----
+  const lastMessage = messages.at(-1)
+  // Approve/Reject was tapped but the request carrying it failed: the decision can be sent again.
+  const unsentDecision = status === "error" && lastMessage?.role === "assistant" && lastMessage.parts.some((p) => isToolUIPart(p) && p.state === "approval-responded")
+  const retryDecision = () => {
+    clearError()
+    atBottom.current = true
+    void sendMessage()
+  }
+  // Restored from the server with no reply after the question (the page closed mid-turn, or the turn failed).
+  const unanswered = status === "ready" && lastMessage?.role === "user" && lastMessage.id === initialMessages.at(-1)?.id
+  const askAgain = () => {
+    const text = textOf(lastMessage).trim()
+    if (!text || busy) return
+    setMessages((list) => list.slice(0, -1))
+    send(text)
   }
 
   // ---- Voice mode: hands-free input, spoken replies, barge-in ----
@@ -629,6 +742,25 @@ function ChatPane({
     },
   })
   const listener = engine === "stream" ? streamer : whisper
+
+  // The mic went away on its own (blocked mid-session, unplugged, the recogniser gave up):
+  // leave voice mode rather than showing "Listening" with nothing listening. The error stays on screen.
+  const micWasLive = useRef(false)
+  const stopSpeaking = speaker.stop
+  useEffect(() => {
+    if (!voiceOn) {
+      micWasLive.current = false
+      return
+    }
+    if (listener.state !== "off") {
+      micWasLive.current = true
+      return
+    }
+    if (!micWasLive.current) return
+    micWasLive.current = false
+    setVoiceOn(false)
+    stopSpeaking()
+  }, [voiceOn, listener.state, stopSpeaking])
 
   const { setBargeInMode: streamBargeIn } = streamer
   const { setBargeInMode: whisperBargeIn } = whisper
@@ -753,12 +885,22 @@ function ChatPane({
             },
           }}
           realistic={<RealisticVoicePicker status={speaker.realistic.status} voice={speaker.realistic.voice} note={speaker.realistic.note} onChange={speaker.realistic.set} onGesture={speaker.unlockAudio} className="text-xs" />}
-          note={voiceError ?? voiceNote ?? (speaker.missingVoice ? `No ${speaker.missingVoice} voice on this device, so those replies are shown but not spoken.` : null)}
+          note={
+            voiceError ??
+            voiceNote ??
+            (listener.state === "loading"
+              ? engine === "whisper"
+                ? "Loading voice (the first time downloads about 16 MB)…"
+                : "Waiting for the microphone…"
+              : speaker.missingVoice
+                ? `No ${speaker.missingVoice} voice on this device, so those replies are shown but not spoken.`
+                : null)
+          }
         />
       )}
       <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={scrollRef} onScroll={onScroll} className="relative flex-1 overflow-y-auto">
-        <div className={cn("mx-auto flex max-w-3xl flex-col gap-7 px-4 py-8 sm:px-6", messages.length === 0 && "min-h-full")}>
+        <div ref={contentRef} className={cn("mx-auto flex max-w-3xl flex-col gap-7 px-4 py-8 sm:px-6", messages.length === 0 && "min-h-full")}>
           <BriefingCard timeZone={timeZone} lang={language === "hi" ? "hi" : "en"} onListen={listenTo} />
           {messages.length === 0 && (
             // An empty chat: the orb in the middle of the screen, the greeting and suggestions under it.
@@ -837,7 +979,17 @@ function ChatPane({
                 if (isToolUIPart(part) && getToolName(part) === "propose_changes" && ((part.state === "output-denied" && part.approval?.isAutomatic) || (part.state === "output-error" && !part.approval))) return null
                 if (isToolUIPart(part) && getToolName(part) === "propose_changes") {
                   const live = message.id === messages.at(-1)?.id && part.state === "approval-requested" && !part.approval?.isAutomatic
-                  return <ChangesCard key={i} part={part} titleOf={(id) => titles.get(id)} onRespond={live ? respond : undefined} actionStatus={(id) => actions[id]} onAction={onAction} />
+                  return (
+                    <ChangesCard
+                      key={i}
+                      part={part}
+                      titleOf={(id) => titles.get(id)}
+                      onRespond={live ? respond : undefined}
+                      actionStatus={(id) => actions[id]}
+                      onAction={onAction}
+                      stalled={message.id === messages.at(-1)?.id && status === "error"}
+                    />
+                  )
                 }
                 if (isToolUIPart(part) && batched && part.state === "approval-requested") return null
                 if (isToolUIPart(part)) {
@@ -847,6 +999,7 @@ function ChatPane({
                       part={part}
                       titleOf={(id) => titles.get(id)}
                       actionable={message.id === messages.at(-1)?.id}
+                      stalled={message.id !== messages.at(-1)?.id ? "stopped" : status === "error" ? "failed" : busy ? undefined : "stopped"}
                       actionStatus={(id) => actions[id]}
                       onAction={onAction}
                       onRespond={respond}
@@ -856,6 +1009,11 @@ function ChatPane({
                 }
                 return null
               })}
+              {message.role === "assistant" &&
+                !(busy && message.id === messages.at(-1)?.id) &&
+                !message.parts.some((p) => isToolUIPart(p) || (p.type === "text" && p.text.trim())) && (
+                  <p className="pt-1 text-sm text-muted-foreground">Stopped before replying.</p>
+                )}
               {batched && (
                 <BatchApproval
                   key={batch.map((p) => p.toolCallId).join()}
@@ -879,13 +1037,21 @@ function ChatPane({
                   latest={message.id === messages.at(-1)?.id}
                   traceOpen={openTrace === message.id}
                   onTrace={message.metadata.trace ? () => setOpenTrace(openTrace === message.id ? null : message.id) : undefined}
-                  speaking={speaker.speaking}
+                  reading={speaker.speaking && readingId === message.id}
                   onSpeak={(text) => {
                     speaker.unlockAudio()
+                    speaker.stop()
+                    setReadingId(message.id)
                     speak(text)
                   }}
                   onStopSpeaking={speaker.stop}
                 />
+              )}
+              {message.role === "assistant" && reversalNote(actionIds([message]).map((id) => actions[id])) && (
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="reversal-note">
+                  <Undo2 className="size-3.5 shrink-0" aria-hidden />
+                  {reversalNote(actionIds([message]).map((id) => actions[id]))}
+                </p>
               )}
               {openTrace === message.id && <TraceViewer message={message} />}
               </div>
@@ -900,9 +1066,49 @@ function ChatPane({
             </div>
           )}
 
+          {unanswered && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-border/70 bg-background/60 px-4 py-2.5 text-sm text-muted-foreground" role="status">
+              <span>Vaani didn&apos;t get to reply to this.</span>
+              <button type="button" onClick={askAgain} className="cursor-pointer rounded-full border border-border/70 px-3 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted">
+                Ask again
+              </button>
+            </div>
+          )}
+
           {(error || voiceError || actionError) && (
-            <div className="rounded-2xl border border-destructive/30 bg-destructive/5 px-4 py-2.5 text-sm text-destructive">
-              {error ? readError(error) : (voiceError ?? actionError)}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-destructive/30 bg-destructive/5 px-4 py-2.5 text-sm text-destructive" role="alert">
+              <span className="min-w-0 flex-1">{error ? readError(error) : (voiceError ?? actionError)}</span>
+              {error && (
+                <span className="flex flex-wrap gap-2">
+                  {unsentDecision && (
+                    <button type="button" onClick={retryDecision} className="cursor-pointer rounded-full border border-destructive/30 px-3 py-1 text-xs font-medium transition-colors hover:bg-destructive/10">
+                      Send my answer again
+                    </button>
+                  )}
+                  {/full|new chat|start a new one/i.test(readError(error)) ? (
+                    <button type="button" onClick={onNewChat} className="cursor-pointer rounded-full border border-destructive/30 px-3 py-1 text-xs font-medium transition-colors hover:bg-destructive/10">
+                      New chat
+                    </button>
+                  ) : (
+                    <button type="button" onClick={onReload} className="cursor-pointer rounded-full border border-destructive/30 px-3 py-1 text-xs font-medium transition-colors hover:bg-destructive/10">
+                      Reload chat
+                    </button>
+                  )}
+                </span>
+              )}
+              {!error && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVoiceError(null)
+                    setActionError(null)
+                  }}
+                  className="-m-1 cursor-pointer rounded-full p-1 transition-colors hover:bg-destructive/10"
+                  aria-label="Dismiss"
+                >
+                  <X className="size-4" />
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -920,7 +1126,7 @@ function ChatPane({
       </div>
 
       <form
-        className="relative mx-auto w-full max-w-3xl px-4 pb-3 sm:px-6 sm:pb-4"
+        className="relative mx-auto w-full max-w-3xl px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-4"
         onSubmit={(e) => {
           e.preventDefault()
           send(input)
@@ -966,6 +1172,7 @@ function ChatPane({
             variant={voiceOn ? "destructive" : "ghost"}
             onClick={toggleVoice}
             title={voiceOn ? "Turn off voice" : "Talk to Vaani"}
+            aria-label={voiceOn ? "Turn off voice" : "Talk to Vaani"}
             aria-pressed={voiceOn}
             className={cn(
               "size-10 rounded-full",
@@ -982,6 +1189,8 @@ function ChatPane({
             )}
           </Button>
           <textarea
+            ref={inputRef}
+            aria-label="Message Vaani"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
@@ -995,14 +1204,15 @@ function ChatPane({
             rows={1}
             maxLength={2000}
             placeholder="Ask Vaani anything..."
-            className="max-h-40 min-h-10 flex-1 resize-none bg-transparent px-2 py-2 text-[15px] outline-none placeholder:text-muted-foreground/70"
+            // 16px on phones: iOS Safari zooms the page into any smaller text field.
+            className="max-h-40 min-h-10 flex-1 resize-none bg-transparent px-2 py-2 text-base outline-none placeholder:text-muted-foreground/70 sm:text-[15px]"
           />
           {busy ? (
-            <Button type="button" size="icon" variant="secondary" className="size-10 rounded-full" onClick={() => stop()} title="Stop">
+            <Button type="button" size="icon" variant="secondary" className="size-10 rounded-full" onClick={() => stop()} title="Stop" aria-label="Stop">
               <Square className="fill-current" />
             </Button>
           ) : (
-            <Button type="submit" size="icon" className="size-10 rounded-full transition-transform active:scale-95" disabled={!input.trim()} title="Send">
+            <Button type="submit" size="icon" className="size-10 rounded-full transition-transform active:scale-95" disabled={!input.trim()} title="Send" aria-label="Send">
               <ArrowUp />
             </Button>
           )}

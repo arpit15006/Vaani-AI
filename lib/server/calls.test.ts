@@ -354,3 +354,161 @@ describe("edge cases", () => {
     expect(s.pushes.filter((p) => p.payload.title === "Vaani is calling").map((p) => p.payload.url)).toEqual(["/call?id=2026-09-25", "/call?id=2026-09-26"])
   })
 })
+
+describe("when the ring can't be delivered", () => {
+  it("a push service error doesn't lose the ring: it's tried again next minute, and no 'missed call' for a call that never rang", async () => {
+    await setup()
+    let failUntil = ist("06:01")
+    const pushes: { at: Date; title: string }[] = []
+    let clock = ist("05:50")
+    const send: Sender = async (_sub, payload) => {
+      if (clock < failUntil) throw Object.assign(new Error("push service unavailable"), { statusCode: 503 })
+      pushes.push({ at: clock, title: payload.title })
+      return "ok"
+    }
+    for (let t = ist("05:50").getTime(); t <= ist("06:08").getTime(); t += 60_000) {
+      clock = new Date(t)
+      await runCallPass(db, { send, now: clock, model: null })
+    }
+    const at = (p: { at: Date; title: string }) => `${p.at.toLocaleTimeString("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit" })} ${p.title}`
+    expect(pushes.map(at)).toEqual(["06:01 Vaani is calling", "06:04 Missed call from Vaani"])
+    failUntil = new Date(0)
+  })
+
+  it("one browser failing doesn't stop the others ringing", async () => {
+    const s = await setup()
+    // The first browser (fcm.googleapis.com/x) is broken; this second one works.
+    await collections(db).pushSubs.insertOne({ _id: "sub2", sessionId: s.session._id, subscription: { endpoint: "https://fcm.googleapis.com/works", keys: { p256dh: "k", auth: "a" } }, timeZone: TZ, lang: "en", createdAt: ist("04:00"), expiresAt: ist("05:00", "2026-10-30") })
+    const delivered: string[] = []
+    const send: Sender = async (sub, payload) => {
+      if (sub.endpoint.endsWith("/x")) throw new Error("socket hang up")
+      delivered.push(payload.title)
+      return "ok"
+    }
+    await runCallPass(db, { send, now: ist("05:50"), model: null })
+    await runCallPass(db, { send, now: ist("06:00"), model: null })
+    expect(delivered).toEqual(["Vaani is calling"])
+  })
+
+  it("an APNs failure (a bad key) never blocks the ring for good, nor the browser's", async () => {
+    const s = await setup()
+    await saveCallSettings(db, s.session, { enabled: true, time: "06:00", days: EVERY_DAY, timeZone: TZ, webPush: true, ring: "call" }, ist("05:00"))
+    const { code } = await createPairCode(db, s.session, ist("05:00"))
+    const paired = await redeemPairCode(db, code, "iPhone", ist("05:00"))
+    const { saveVoipToken } = await import("./calls")
+    const id = (await import("node:crypto")).createHash("sha256").update(paired!.token).digest("base64url")
+    await saveVoipToken(db, id, "a".repeat(64), "production")
+    let broken = true
+    const voipCalls: Date[] = []
+    let clock = ist("05:50")
+    const voip = async () => {
+      if (broken) throw new Error("error:1E08010C:DECODER routines::unsupported")
+      voipCalls.push(clock)
+      return "ok" as const
+    }
+    await runCallPass(db, { voip, send: s.send, now: clock, model: null })
+    clock = ist("06:00")
+    s.setClock(clock)
+    const stats = await runCallPass(db, { voip, send: s.send, now: clock, model: null })
+    expect(stats.rung).toBe(1) // the browser still rang
+    broken = false
+    clock = ist("06:01")
+    await runCallPass(db, { voip, send: s.send, now: clock, model: null })
+    expect(voipCalls).toEqual([ist("06:01")])
+  })
+})
+
+describe("pairing can't be brute-forced from many addresses", () => {
+  it("pauses all pairing for the window once too many wrong codes were tried, then recovers", async () => {
+    const { pairingPaused, PAIR_FAILURES_GLOBAL, PAIR_WINDOW_MS } = await import("./calls")
+    const session = await createSession(db, TZ, ist("05:00"))
+    const now = ist("05:00")
+    for (let i = 0; i < PAIR_FAILURES_GLOBAL; i++) expect(await redeemPairCode(db, String(i).padStart(6, "9"), "x", now)).toBeNull()
+    expect(await pairingPaused(db, now)).toBe(true)
+    // A malformed code counts too.
+    expect(await pairingPaused(db, new Date(now.getTime() + PAIR_WINDOW_MS))).toBe(false)
+    const { code } = await createPairCode(db, session, new Date(now.getTime() + PAIR_WINDOW_MS))
+    expect(await redeemPairCode(db, code, "iPhone", new Date(now.getTime() + PAIR_WINDOW_MS))).not.toBeNull()
+  })
+})
+
+describe("demo calls share the background budget", () => {
+  it("once today's background budget is spent, a demo call is prepared from the template, without a model", async () => {
+    const s = await setup()
+    const { BACKGROUND_DAILY_LIMIT } = await import("./routines")
+    const now = ist("05:50")
+    await collections(db).rateLimits.insertOne({ _id: `bg-global:all:${Math.floor(now.getTime() / 86_400_000)}`, count: BACKGROUND_DAILY_LIMIT, expiresAt: ist("05:00", "2026-09-27") })
+    let calls = 0
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        calls++
+        throw new Error("should not be asked")
+      },
+    })
+    await runCallPass(db, { send: s.send, now, model })
+    const b = await collections(db).callBriefings.findOne({ _id: `${s.session._id}:2026-09-25` })
+    expect(b?.status).toBe("ready")
+    expect(b?.by).toBe("template")
+    expect(calls).toBe(0)
+  })
+})
+
+describe("daylight saving", () => {
+  it("a call at a time the clocks skip still rings, once, just after the jump; a repeated hour rings once", async () => {
+    const NY = "America/New_York"
+    const session = await createSession(db, NY, new Date("2026-03-07T12:00:00Z"))
+    await saveCallSettings(db, session, { enabled: true, time: "02:30", days: EVERY_DAY, timeZone: NY, webPush: true }, new Date("2026-03-07T12:00:00Z"))
+    await collections(db).pushSubs.insertOne({ _id: "subny", sessionId: session._id, subscription: { endpoint: "https://fcm.googleapis.com/ny", keys: { p256dh: "k", auth: "a" } }, timeZone: NY, lang: "en", createdAt: new Date("2026-03-07T12:00:00Z"), expiresAt: new Date("2026-04-30T00:00:00Z") })
+    const rings: string[] = []
+    let clock = new Date(0)
+    const send: Sender = async (_s, p) => {
+      if (p.title === "Vaani is calling") rings.push(clock.toISOString())
+      return "ok"
+    }
+    // 01:00 EST (06:00Z) to 04:00 EDT (08:00Z) on the morning the clocks go forward.
+    for (let t = Date.parse("2026-03-08T06:00:00Z"); t <= Date.parse("2026-03-08T08:00:00Z"); t += 60_000) {
+      clock = new Date(t)
+      await runCallPass(db, { send, now: clock, model: null })
+    }
+    expect(rings).toEqual(["2026-03-08T07:30:00.000Z"]) // 03:30 EDT
+    // The night the clocks go back, 01:30 happens twice: one ring.
+    const { touchSession } = await import("@/lib/db/sessions")
+    await collections(db).sessions.updateOne({ _id: session._id }, { $set: { expiresAt: new Date("2026-11-30T00:00:00Z") } })
+    await touchSession(db, session._id, undefined, new Date("2026-10-31T12:00:00Z"))
+    await saveCallSettings(db, session, { enabled: true, time: "01:30", days: EVERY_DAY, timeZone: NY, webPush: true }, new Date("2026-10-31T12:00:00Z"))
+    rings.length = 0
+    for (let t = Date.parse("2026-11-01T05:00:00Z"); t <= Date.parse("2026-11-01T07:15:00Z"); t += 60_000) {
+      clock = new Date(t)
+      await runCallPass(db, { send, now: clock, model: null })
+    }
+    expect(rings).toEqual(["2026-11-01T05:30:00.000Z"]) // 01:30 EDT, the first time
+  }, 60_000)
+})
+
+describe("an expired Google connection", () => {
+  it("the call says to reconnect (not 'try later'), from the template", async () => {
+    const { GoogleWorkspace, GoogleAuthExpiredError } = await import("@/lib/workspace/google")
+    const expired = () => Promise.reject(new GoogleAuthExpiredError("The Google connection has expired."))
+    const a = vi.spyOn(GoogleWorkspace.prototype, "listEvents").mockImplementation(expired)
+    const b = vi.spyOn(GoogleWorkspace.prototype, "listEmails").mockImplementation(expired)
+    try {
+      const s = await createSession(db, TZ, ist("05:00"))
+      const google = { sub: "g", email: "a@b.co", name: "Arpit Patel", refreshToken: "x", scopes: [], connectedAt: ist("05:00") }
+      let asked = 0
+      const model = new MockLanguageModelV4({
+        doGenerate: async () => {
+          asked++
+          throw new Error("not needed")
+        },
+      })
+      const b1 = await prepareCall(db, { ...s, google }, { timeZone: TZ, city: null }, { date: "2026-09-25", callAt: "2026-09-25T06:00" }, { now: ist("05:50"), model })
+      const said = b1!.sections.map((x) => x.text).join(" ")
+      expect(said).toMatch(/Google connection has expired.*Reconnect Google in Vaani/)
+      expect(said).not.toMatch(/just now/)
+      expect(asked).toBe(0)
+    } finally {
+      a.mockRestore()
+      b.mockRestore()
+    }
+  })
+})
