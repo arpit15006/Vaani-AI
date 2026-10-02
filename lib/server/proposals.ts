@@ -129,7 +129,7 @@ const EDITABLE: Partial<Record<ActionTool, string[]>> = { send_email: ["subject"
  * time that has passed fails, and a clash the card didn't show sends the
  * proposal back to pending with the new warning.
  */
-export async function approveProposal(db: Db, session: SessionDoc, id: string, edits?: Record<string, unknown>) {
+export async function approveProposal(db: Db, session: SessionDoc, id: string, edits?: Record<string, unknown>, now = new Date()) {
   const claimed = await transitionProposal(db, session._id, id, "pending", "running")
   if (!claimed) {
     const current = await collections(db).proposals.findOne({ _id: id, sessionId: session._id })
@@ -137,6 +137,8 @@ export async function approveProposal(db: Db, session: SessionDoc, id: string, e
     return current
   }
   const ctx = agentContext(db, session)
+  // One clock for the whole approval: the passed-time check and the tool that makes the change.
+  ctx.deps.now = () => now
   try {
     if (otherAccount(claimed, session)) throw new ProposalError("That request was made for a different workspace.", 409)
     const allowed = EDITABLE[claimed.tool] ?? []
@@ -146,7 +148,7 @@ export async function approveProposal(db: Db, session: SessionDoc, id: string, e
     if (claimed.tool === "update_event" && !existing) throw new ProposalError("That event isn't in your calendar any more, so nothing was changed.", 404)
     const slot = slotFor(claimed.tool, input, existing)
     if (slot) {
-      if (slot.moves && startsInPast(slot.start, nowLocal(session.timeZone))) throw new ProposalError(PASSED, 409)
+      if (slot.moves && startsInPast(slot.start, nowLocal(session.timeZone, now))) throw new ProposalError(PASSED, 409)
       const clash = await clashWarning(ctx.workspace, slot)
       if (clash?.startsWith("Clashes with") && !(claimed.warning ?? "").includes(clash)) {
         const warning = [...(claimed.warning ?? "").split(". ").filter((w) => w && !w.startsWith("Clashes with") && !w.startsWith(PASSED)), clash].join(". ")
@@ -158,7 +160,7 @@ export async function approveProposal(db: Db, session: SessionDoc, id: string, e
     const t: Tool = tools[claimed.tool]
     const result = await t.execute!(input, { toolCallId: claimed._id, messages: [], context: {} })
     await transitionProposal(db, session._id, id, "running", "approved", { result, input })
-    await afterDecision(db, session, claimed, true)
+    await afterDecision(db, session, claimed, true, now)
   } catch (err) {
     await transitionProposal(db, session._id, id, "running", "failed", { error: err instanceof Error ? err.message : String(err) })
     if (err instanceof ProposalError) throw err
@@ -176,11 +178,11 @@ export async function rejectProposal(db: Db, session: SessionDoc, id: string) {
 }
 
 /** A reschedule that came from a phone call: the contact is told once the user decides. The sentence is kept for Vaani to say. */
-async function afterDecision(db: Db, session: SessionDoc, p: ProposalDoc, approved: boolean) {
+async function afterDecision(db: Db, session: SessionDoc, p: ProposalDoc, approved: boolean, now = new Date()) {
   if (p.source !== "call" || p.tool !== "update_event") return
   try {
     const { afterProposalDecided } = await import("./outbound")
-    const said = await afterProposalDecided(db, session, p, approved)
+    const said = await afterProposalDecided(db, session, p, approved, now)
     if (said) await collections(db).proposals.updateOne({ _id: p._id }, { $set: { followUp: said } })
   } catch (err) {
     console.error("[vaani] after-call follow-up failed:", err instanceof Error ? err.message : err)

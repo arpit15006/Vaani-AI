@@ -648,13 +648,13 @@ const MAX_TIME_CHECKS = 8
 const CHECK_AHEAD_DAYS = 14
 
 /** check_time: is the suggested time free for the user? Says so, with the times she may offer instead. */
-export async function toolCheckTime(db: Db, body: { call_id?: unknown; date?: unknown; time?: unknown }): Promise<{ free: boolean; say: string }> {
+export async function toolCheckTime(db: Db, body: { call_id?: unknown; date?: unknown; time?: unknown }, now = new Date()): Promise<{ free: boolean; say: string }> {
   const call = await liveCall(db, body.call_id)
   const start = parseProposedTime(`${String(body.date ?? "").trim()} ${String(body.time ?? "").trim()}`)
   if (!start) return { free: false, say: "That isn't a time I can check. Ask for the day and the time." }
   const session = await collections(db).sessions.findOne({ _id: call.sessionId })
   if (!session) throw new OutboundError("Unknown call.", 404)
-  const local = nowLocal(call.timeZone)
+  const local = nowLocal(call.timeZone, now)
   if (start < local) return { free: false, say: "That time has already passed. Ask for a time later than now." }
   if (start > addMinutes(local, CHECK_AHEAD_DAYS * 24 * 60)) return { free: false, say: "That's too far ahead for me to check. Ask for a time in the next two weeks." }
   // Each check reads the calendar: a few per call is plenty for a real conversation.
