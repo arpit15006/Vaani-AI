@@ -7,6 +7,7 @@ import { createSession, saveWorkspace } from "@/lib/db/sessions"
 import type { SessionDoc } from "@/lib/db/schema"
 import { briefingForCaller, CallError, changesSince, createPairCode, getCallSettings, markAnswered, markDeclined, nextCallPlan, prepareCall, redeemDeviceToken, redeemPairCode, runCallPass, saveCallSettings, snoozeCall } from "./calls"
 import type { PushPayload, Sender } from "./push"
+import { triageSession } from "./triage"
 
 // Offline: no weather, and triage (a model call per email) is tested elsewhere.
 vi.mock("@/lib/weather", async (importOriginal) => ({
@@ -511,4 +512,27 @@ describe("an expired Google connection", () => {
       b.mockRestore()
     }
   })
+})
+
+describe("new mail is sorted before every briefing", () => {
+  it("even a briefing that must start now gets a few seconds of triage, with a deadline", async () => {
+    const mocked = vi.mocked(triageSession)
+    mocked.mockClear()
+    const s = await setup()
+    await prepareCall(db, s.session, { timeZone: TZ }, { date: "2026-09-25", callAt: "2026-09-25T06:00" }, { now: ist("05:58"), model: null })
+    expect(mocked).toHaveBeenCalledTimes(1)
+    const opts = mocked.mock.calls[0][2] as { deadline: number; max: number }
+    expect(opts.max).toBe(4)
+    expect(opts.deadline - Date.now()).toBeLessThanOrEqual(4_000)
+  })
+
+  it("a triage that hangs never holds the briefing past its deadline", async () => {
+    const mocked = vi.mocked(triageSession)
+    mocked.mockImplementationOnce(() => new Promise(() => {}))
+    const s = await setup()
+    const started = Date.now()
+    const b = await prepareCall(db, s.session, { timeZone: TZ }, { date: "2026-09-25", callAt: "2026-09-25T06:00" }, { now: ist("05:58"), model: null })
+    expect(b).toMatchObject({ status: "ready" })
+    expect(Date.now() - started).toBeLessThan(9_000)
+  }, 15_000)
 })

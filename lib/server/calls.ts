@@ -114,9 +114,18 @@ export async function buildBriefing(
   const now = opts.now ?? new Date()
   const ws = buildWorkspace(session, opts.timeZone)
   const day = opts.callAt.slice(0, 10)
-  // Mail and calendar are always read fresh. Triage (a model call per new email) runs unless the call
-  // must start this instant (model === null); the facts and template never depend on it.
-  if (opts.triage !== false && opts.model !== null) await triageSession(db, session, { now }).catch((err) => console.warn("[vaani] call triage skipped:", err instanceof Error ? err.message : err))
+  // Mail and calendar are always read fresh, and new mail is sorted first (urgent, needs a reply, phishing,
+  // newsletters). A call that must start now gets a few seconds of it; whatever isn't sorted in time
+  // falls back to the code's own rules in the facts, so phishing and bulk mail are never read as news.
+  if (opts.triage !== false) {
+    const quick = opts.model === null
+    const deadline = Date.now() + (quick ? 4_000 : 25_000)
+    const triage = triageSession(db, session, { now, deadline, max: quick ? 4 : 10 }).catch((err) => {
+      console.warn("[vaani] call triage skipped:", err instanceof Error ? err.message : err)
+    })
+    // Never wait past the deadline for the email being sorted when time ran out.
+    await Promise.race([triage, new Promise((resolve) => setTimeout(resolve, deadline - Date.now() + 2_000))])
+  }
 
   const city = session.google ? opts.city : DEMO_CITY
   const [events, unread, weather, waiting, recent] = await Promise.allSettled([

@@ -20,7 +20,7 @@ export const MAX_TRIAGE_FAILURES = 3
  * tool-less model call per email. Replies are drafted into Requests, addressed
  * by code to the original sender; nothing is sent without approval.
  */
-export async function triageSession(db: Db, session: SessionDoc, opts: { model?: LanguageModel; now?: Date } = {}) {
+export async function triageSession(db: Db, session: SessionDoc, opts: { model?: LanguageModel; now?: Date; deadline?: number; max?: number } = {}) {
   const now = opts.now ?? new Date()
   const { workspace } = agentContext(db, session)
   // Only the Primary tab is worth a model's time; promotions and social never need a reply.
@@ -28,12 +28,17 @@ export async function triageSession(db: Db, session: SessionDoc, opts: { model?:
   const done = new Set(
     (await collections(db).triage.find({ sessionId: session._id, emailId: { $in: unread.map((m) => m.id) }, retry: { $ne: true } }, { projection: { emailId: 1 } }).toArray()).map((t) => t.emailId),
   )
-  const todo = unread.filter((m) => !done.has(m.id)).slice(0, MAX_PER_RUN)
+  const todo = unread.filter((m) => !done.has(m.id)).slice(0, opts.max ?? MAX_PER_RUN)
   const model = opts.model ?? getModel({ privateData: Boolean(session.google), route: "light" })
   const owner = workspace.owner()
   const stats = { triaged: 0, drafts: 0, urgent: 0, phishing: 0, skipped: 0, failed: 0 }
 
   for (const summary of todo) {
+    // Out of time (a briefing waiting on this): the rest are sorted by the code's rules for now, and by the model next run.
+    if (opts.deadline && Date.now() > opts.deadline) {
+      stats.skipped = todo.length - stats.triaged
+      break
+    }
     if (!(await backgroundBudget(db, session._id))) {
       stats.skipped = todo.length - stats.triaged
       break

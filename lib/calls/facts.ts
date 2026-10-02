@@ -9,6 +9,7 @@ import { minutesBetween } from "@/lib/time"
 import type { WeatherReport } from "@/lib/weather"
 import type { CalendarEvent, Email } from "@/lib/workspace/types"
 import { spokenTime } from "./schedule"
+import { looksLikePhishing } from "@/lib/briefing"
 
 export type Category = "urgent" | "needs_reply" | "fyi" | "newsletter" | "phishing"
 
@@ -128,6 +129,17 @@ export function spokenPlace(location?: string): string | undefined {
 
 const STOP = new Set(["with", "from", "about", "your", "this", "that", "have", "will", "just", "meeting", "call", "sync", "today", "tomorrow", "update", "updated", "please", "re", "fwd"])
 const words = (s: string) => new Set((s.toLowerCase().match(/[a-z][a-z0-9]{3,}/g) ?? []).filter((w) => !STOP.has(w)))
+/** Bulk mail that slipped into the Primary tab: a list sender and the usual footer. */
+const BULK_SENDER = /(?:^|[<\s"])(?:no-?reply|newsletters?|news|digest|marketing|promo(?:tions)?|offers|deals|hello|info|updates|team)@/i
+const BULK_TEXT = /unsubscribe|view (?:it |this )?in (?:your |a )?browser|manage (?:your )?(?:email )?preferences|you(?:'re| are) receiving this/i
+
+/** A category from the code's own rules, for mail the model hasn't sorted: phishing first, then bulk mail. */
+export function ruleCategory(m: Pick<Email, "from" | "subject" | "body">): Category {
+  if (looksLikePhishing(m)) return "phishing"
+  if (BULK_SENDER.test(m.from) && BULK_TEXT.test(`${m.subject} ${m.body}`)) return "newsletter"
+  return "fyi"
+}
+
 /** Sender "first names" that are really words (newsletters, teams, bots). */
 const NOT_NAMES = new Set(["the", "team", "info", "noreply", "support", "hello", "admin", "news", "mail", "service", "notifications", "google", "linkedin", "github", "your", "customer", "billing", "account"])
 
@@ -173,7 +185,8 @@ export function buildCallFacts(i: FactsInput): CallFacts {
   const emails: FactEmail[] = i.unread
     .map((m) => {
       const t = i.triage.get(m.id)
-      const category: Category = t?.category ?? "fyi"
+      // Not sorted by the model yet (it arrived just now, or a busy morning): the code's own rules, never "plain news".
+      const category: Category = t?.category ?? ruleCategory(m)
       // The meeting it's most clearly about (the earliest, on a tie).
       let related: CalendarEvent | undefined
       let best = 0

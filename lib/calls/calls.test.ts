@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { MockLanguageModelV4 } from "ai/test"
 import { seedDemoState } from "@/lib/workspace/demo"
 import type { CalendarEvent } from "@/lib/workspace/types"
-import { buildCallFacts, relatedTo, type FactsInput } from "./facts"
+import { buildCallFacts, relatedTo, ruleCategory, type FactsInput } from "./facts"
 import { callNear, nextCall, spokenTime, timeOn, validOverrides, validPerDay } from "./schedule"
 import { addDepth, checkScript, templateScript, writeScript } from "./script"
 
@@ -209,6 +209,25 @@ describe("facts from messy real data", () => {
   const base = (over: Partial<FactsInput>) => buildCallFacts({ ownerName: "Arpit Patel", callAt: "2026-09-25T06:00", events: [], unread: [], triage: new Map(), waiting: 0, ...over })
   const ev = (id: string, title: string, start: string, end: string, extra: Partial<CalendarEvent> = {}): CalendarEvent => ({ id, title, start, end, ...extra })
   const mail = (id: string, from: string, subject: string) => ({ id, from, to: "me@x.com", subject, body: "", receivedAt: "2026-09-25T05:00", unread: true })
+
+  it("mail the model hasn't sorted yet is sorted by the code's rules, never read out as plain news", () => {
+    const withBody = (id: string, from: string, subject: string, body: string) => ({ ...mail(id, from, subject), body })
+    const phish = withBody("p", "Security <alerts@secure-bank-verify.co>", "Action required: verify your account", "Your password expires today. Verify your account here.")
+    const promo = withBody("n", "Myntra <newsletter@myntra.com>", "Big Fashion Days are here", "Up to 70% off. Unsubscribe from these emails.")
+    const real = withBody("r", "Priya Sharma <priya@acme.example>", "Notes from today", "Here are the notes. Let me know what you think.")
+    const reset = withBody("a", "Apple <no_reply@email.apple.com>", "Reset your Apple ID password", "Action required: reset your password.")
+    expect(ruleCategory(phish)).toBe("phishing")
+    expect(ruleCategory(promo)).toBe("newsletter")
+    expect(ruleCategory(real)).toBe("fyi")
+    expect(ruleCategory(reset)).toBe("fyi")
+    // A person who happens to write "unsubscribe" isn't a newsletter.
+    expect(ruleCategory(withBody("x", "Rahul <rahul@acme.example>", "Mailing list", "How do I unsubscribe from the team list?"))).toBe("fyi")
+    const f = base({ unread: [phish, promo, real] })
+    expect(f.emails.map((e) => [e.id, e.category])).toEqual([["r", "fyi"], ["p", "phishing"]])
+    // The model's own sorting still wins when it exists.
+    const sorted = base({ unread: [promo], triage: new Map([["n", { category: "needs_reply" as const, summary: "Asks for a size.", hasDraft: false }]]) })
+    expect(sorted.emails.map((e) => e.category)).toEqual(["needs_reply"])
+  })
 
   it("never calls the day clear when the calendar or inbox couldn't be read", () => {
     const f = base({ calendarOk: false, inboxOk: false })

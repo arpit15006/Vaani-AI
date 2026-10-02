@@ -67,6 +67,17 @@ describe("inbox triage", () => {
     expect((await collections(db).triage.findOne({ emailId: "eml_injection" }))?.category).toBe("phishing")
   })
 
+  it("stops starting new emails once its deadline passes, and leaves them for the next run", async () => {
+    const session = await createSession(db, TZ)
+    const { model, calls } = scriptedGenerateModel([])
+    const stats = await triageSession(db, session, { model, deadline: Date.now() - 1 })
+    expect(stats.triaged).toBe(0)
+    expect(stats.skipped).toBeGreaterThan(0)
+    expect(calls()).toBe(0)
+    // Nothing was claimed, so the next run sorts them.
+    expect(await collections(db).triage.countDocuments({ sessionId: session._id })).toBe(0)
+  })
+
   it("parses sender addresses", () => {
     expect(senderAddress("Priya Sharma <Priya@Acme.example>")).toBe("priya@acme.example")
     expect(senderAddress("bot@x.io")).toBe("bot@x.io")
