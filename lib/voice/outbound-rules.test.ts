@@ -229,6 +229,7 @@ describe("the agent definition", () => {
     expect(PROMPT).toContain('never "he" or "she"')
     expect(PROMPT).toContain("{{wanted}}")
     expect(PROMPT).toMatch(/Between midnight and 5 am/)
+    expect(PROMPT).toContain("ask which time zone they mean")
   })
   it("keeps calls short and the voice cheap", () => {
     const def = agentDefinition({ toolIds: ["t1"], voiceId: "v", llm: { kind: "groq", model: "llama", secretId: "s", url: "https://v.example/api/voice/llm" } })

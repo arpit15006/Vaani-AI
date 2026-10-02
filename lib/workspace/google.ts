@@ -40,6 +40,8 @@ interface GoogleEvent {
   attendees?: { email: string; self?: boolean; responseStatus?: string }[]
   hangoutLink?: string
   htmlLink?: string
+  /** "cancelled" for a deleted event: Google still returns it by id. */
+  status?: string
 }
 
 interface GmailPart {
@@ -245,7 +247,10 @@ export class GoogleWorkspace implements Workspace {
   }
 
   async getEvent(id: string): Promise<CalendarEvent> {
-    return this.toEvent(await this.call<GoogleEvent>(`${CAL}/${encodeURIComponent(id)}`))
+    const e = await this.call<GoogleEvent>(`${CAL}/${encodeURIComponent(id)}`)
+    // A deleted event is still returned by id, marked cancelled: to everything here it's gone.
+    if (e.status === "cancelled") throw new WorkspaceError("Not found in your Google account")
+    return this.toEvent(e)
   }
 
   async createEvent(event: NewEvent): Promise<CalendarEvent> {

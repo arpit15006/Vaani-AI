@@ -24,7 +24,7 @@ interface PublicCall {
   summary: string | null
   outcome: { kind: OutcomeKind; proposedStart?: string; proposedEnd?: string; free?: boolean; notes?: string } | null
   transcript: { role: "agent" | "user"; text: string; at: number }[]
-  followUp: { proposalId?: string; callbackId?: string; status: "none" | "waiting" | "approved" | "rejected" | "told"; toldBy?: "email" | "call" | "whatsapp"; whatsappUrl?: string } | null
+  followUp: { proposalId?: string; callbackId?: string; status: "none" | "waiting" | "approved" | "rejected" | "told" | "expired" | "failed"; toldBy?: "email" | "call" | "whatsapp"; whatsappUrl?: string; note?: string } | null
   /** "link": a WhatsApp link they talk to Vaani through in the browser. */
   via?: "phone" | "link"
   openedAt?: string | null
@@ -187,6 +187,7 @@ function CallRow({ call }: { call: PublicCall }) {
       {call.followUp?.status === "waiting" && (
         <p className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-200">Waiting for your OK (see Requests)</p>
       )}
+      {call.followUp?.note && <p className="text-xs text-amber-800 dark:text-amber-200">{call.followUp.note}</p>}
       {call.followUp?.status === "told" && !call.followUp.whatsappUrl && (
         <p className="text-xs text-muted-foreground">{call.contact.name} has been told{call.followUp.toldBy === "call" ? " by phone" : call.followUp.toldBy === "email" ? " by email" : call.followUp.toldBy === "whatsapp" ? " on WhatsApp" : ""}.</p>
       )}

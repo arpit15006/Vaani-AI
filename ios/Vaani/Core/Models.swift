@@ -360,11 +360,13 @@ nonisolated struct OutboundCall: Codable, Equatable, Identifiable, Sendable {
     struct FollowUp: Codable, Equatable, Sendable {
         var proposalId: String? = nil
         var callbackId: String? = nil
-        /// "none", "waiting", "approved", "rejected" or "told".
+        /// "none", "waiting", "approved", "rejected", "told", "expired" or "failed".
         let status: String
         var toldBy: String? = nil
         /// The confirmation as a WhatsApp message, ready for you to send.
         var whatsappUrl: String? = nil
+        /// Why nothing moved ("That time has passed, so nothing was moved."), when it couldn't be done.
+        var note: String? = nil
     }
 
     let id: String

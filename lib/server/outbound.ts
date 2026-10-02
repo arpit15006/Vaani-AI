@@ -16,12 +16,12 @@ import { confirmationMessage, isTalkToken, talkEmail, talkMessage, talkToken, wa
 import { afterDialTwiml, callStatus, conferenceTwiml, dial, scriptToken, sipHandoverTwiml, sorryTwiml, twilioConfig, type TwilioCallStatus } from "@/lib/voice/twilio"
 import { variablesFor } from "@/lib/voice/agent-def"
 import { soundsAlike } from "@/lib/voice/names"
-import { callbackFor, CONFIRM_CALL_SECS, plainError, tidySummary, confirmMessage, endFor, firstName, MAX_CALL_SECS, MINUTES_PER_MONTH, purposeLine, scriptFor, settle, spokenWhen, startProblem, asOutcome, parseProposedTime } from "@/lib/voice/outbound-rules"
+import { CALL_HOURS, callbackFor, CONFIRM_CALL_SECS, plainError, tidySummary, confirmMessage, endFor, firstName, MAX_CALL_SECS, MINUTES_PER_MONTH, purposeLine, scriptFor, settle, spokenWhen, startProblem, asOutcome, parseProposedTime } from "@/lib/voice/outbound-rules"
 import { defaultCountryCode, formatPhone, normalizePhone, samePhone } from "@/lib/voice/phone"
 import { cachedContacts } from "@/lib/db/people"
 import { memoryOwner } from "@/lib/db/memories"
 import { buildDirectory, findPeople } from "@/lib/people/directory"
-import type { Contact, Workspace } from "@/lib/workspace/types"
+import type { CalendarEvent, Contact, Workspace } from "@/lib/workspace/types"
 import { apnsConfig, createVoipSender } from "./apns"
 import { ringPhones } from "./calls"
 import { propose } from "./proposals"
@@ -336,13 +336,23 @@ export async function checkReach(db: Db, session: SessionDoc, input: CallInput, 
     const link = lineOf(await voiceSetup(db))?.kind === "link"
     const r = await resolveReach(db, session, input, { workspace: deps.workspace, timeZone: deps.timeZone, link })
     if (!input.message.trim()) return { problem: "I need a name and what to tell them." }
-    await meetingFor(input, deps.workspace, r.name, r.email, nowLocal(deps.timeZone, deps.now ?? new Date()))
+    const local = nowLocal(deps.timeZone, deps.now ?? new Date())
+    wantedFrom(input, local, await meetingFor(input, deps.workspace, r.name, r.email, local))
     if (!link) return { ...(r.phone && { phone: r.phone }) }
     return { ...(r.phone && r.channels.includes("whatsapp") && { phone: r.phone }), ...(r.email && r.channels.includes("email") && { email: r.email }), channels: r.channels, ...(r.note && { note: r.note }) }
   } catch (err) {
     if (err instanceof OutboundError) return { problem: err.message }
     throw err
   }
+}
+
+/** The time the user wants the meeting moved to, checked: a real time, still ahead. */
+function wantedFrom(input: CallInput, local: string, meeting?: { start: string; end: string }): { start: string; end: string } | undefined {
+  if (!input.wantedTime) return undefined
+  const start = parseProposedTime(input.wantedTime)
+  if (!start) throw new OutboundError("I need the new time as a date and a time.", 400)
+  if (start <= local) throw new OutboundError(`${spokenWhen(start)} has already passed. Which time do you want?`, 400)
+  return { start, end: endFor(start, meeting) }
 }
 
 /** Vets the request, writes the call, and asks the provider to dial. Throws OutboundError with a sentence she can say. */
@@ -381,13 +391,7 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
   if (problem) throw new OutboundError(problem, 429)
   if (!(await hitLimit(db, "outbound-start", session._id, 12, DAY_MS, now.getTime())).ok) throw new OutboundError("That's a lot of calls today. More tomorrow.", 429)
 
-  let wanted: { start: string; end: string } | undefined
-  if (input.wantedTime) {
-    const start = parseProposedTime(input.wantedTime)
-    if (!start) throw new OutboundError("I need the new time as a date and a time.", 400)
-    if (start <= local) throw new OutboundError(`${spokenWhen(start)} has already passed. Which time do you want?`, 400)
-    wanted = { start, end: endFor(start, meeting) }
-  }
+  const wanted = wantedFrom(input, local, meeting)
   const mayReschedule = Boolean(input.mayReschedule) || input.purpose === "reschedule" || Boolean(wanted)
   let options: { start: string; end: string }[] = []
   if (mayReschedule) {
@@ -546,10 +550,12 @@ export async function startTalk(db: Db, token: string, deps: { signed?: typeof s
   if (!setup?.agentId) throw new TalkError("Vaani isn't available right now.", 503)
   const { signed_url } = await (deps.signed ?? signedUrl)(setup.agentId)
   // A link is opened hours after it was sent: the meeting as the calendar has it now, and "today" as it is now.
-  const meeting = await currentMeeting(db, call)
+  const now_ = await currentMeeting(db, call)
+  const gone = now_ === "gone" || Boolean(call.meetingGone)
+  const meeting = now_ && now_ !== "gone" ? now_ : null
   const started = await col.findOneAndUpdate(
     { _id: call._id, $or: [{ "talk.starts": { $exists: false } }, { "talk.starts": { $lt: TALK_STARTS } }] },
-    { $inc: { "talk.starts": 1 }, $set: { "talk.openedAt": call.talk.openedAt ?? now, updatedAt: now, ...(meeting && { meeting }) } },
+    { $inc: { "talk.starts": 1 }, $set: { "talk.openedAt": call.talk.openedAt ?? now, updatedAt: now, ...(meeting && { meeting }), ...(gone && { meetingGone: true }) } },
     { returnDocument: "after" },
   )
   if (!started) throw new TalkError("This link has been used too many times.", 429)
@@ -559,7 +565,7 @@ export async function startTalk(db: Db, token: string, deps: { signed?: typeof s
   const callRef = talkCallRef(call._id, call.talk.token, started.talk?.starts ?? 1)
   const vars = call.initiation?.variables
   // Links sent before the agent knew the weekday or a wanted time, or used a full name, get them now.
-  const dynamicVariables: Record<string, string> = { ...(vars ? { ...vars, ...(vars.user_name && { user_name: firstName(vars.user_name) }), ...timeVariables({ ...call, ...(meeting && { meeting }) }, nowLocal(call.timeZone, now)) } : {}), call_id: callRef }
+  const dynamicVariables: Record<string, string> = { ...(vars ? { ...vars, ...(vars.user_name && { user_name: firstName(vars.user_name) }), ...timeVariables({ ...call, ...(meeting && { meeting }), ...(gone && { meetingGone: true }) }, nowLocal(call.timeZone, now)) } : {}), call_id: callRef }
   return {
     signedUrl: signed_url,
     dynamicVariables,
@@ -567,13 +573,22 @@ export async function startTalk(db: Db, token: string, deps: { signed?: typeof s
   }
 }
 
-/** The meeting as the calendar has it now, when it moved since the link went out; null when unchanged or unknown. */
-async function currentMeeting(db: Db, call: OutboundCallDoc): Promise<OutboundCallDoc["meeting"] | null> {
+/**
+ * The meeting as the calendar has it now: moved since the link went out, or deleted ("gone").
+ * Null when unchanged, or when the calendar can't be read right now (then what was sent stands).
+ */
+async function currentMeeting(db: Db, call: OutboundCallDoc): Promise<OutboundCallDoc["meeting"] | "gone" | null> {
   if (!call.meeting) return null
   const session = await collections(db).sessions.findOne({ _id: call.sessionId })
   if (!session) return null
-  const e = await buildWorkspace(session, call.timeZone).getEvent(call.meeting.id).catch(() => null)
-  if (!e || (e.start === call.meeting.start && e.end === call.meeting.end && e.title.slice(0, 120) === call.meeting.title)) return null
+  let e: CalendarEvent
+  try {
+    e = await buildWorkspace(session, call.timeZone).getEvent(call.meeting.id)
+  } catch (err) {
+    // "Not found" (Google, also for a deleted event) or "No event with id" (the demo calendar).
+    return /not found|no event with id/i.test(err instanceof Error ? err.message : "") ? "gone" : null
+  }
+  if (e.start === call.meeting.start && e.end === call.meeting.end && e.title.slice(0, 120) === call.meeting.title) return null
   return { id: e.id, title: e.title.slice(0, 120), start: e.start, end: e.end }
 }
 
@@ -585,13 +600,26 @@ const todayLine = (local: string) => `${weekdayOf(local.slice(0, 10))} ${local.s
 /** The agent's variables that depend on the clock, said relative to now ("tomorrow" sent last night is "today"). */
 function timeVariables(call: OutboundCallDoc, local: string): Record<string, string> {
   const today = local.slice(0, 10)
-  // The time the user asked for, while it's still ahead.
-  const wanted = call.wanted && call.wanted.start > local ? call.wanted : undefined
+  // Deleted from the calendar since: nothing to remind about or move; she says she'll check with the user.
+  if (call.meetingGone && call.meeting) {
+    return {
+      purpose: `pass on the message, but the ${call.meeting.title} has since been taken out of the calendar: don't remind them of it, confirm it, or move it; if they ask, say you'll check and get back`,
+      meeting: `${call.meeting.title} (no longer in the calendar)`,
+      options: "none to offer; say you'll check",
+      wanted: "none",
+      reschedule_rule: "don't offer to move it; if they ask, say you'll check and get back",
+      today: todayLine(local),
+      weekday: weekdayOf(today),
+    }
+  }
+  // The time the user asked for, while it's still ahead, and not where the meeting already is (moved by hand since).
+  const wanted = call.wanted && call.wanted.start > local && call.wanted.start !== call.meeting?.start ? call.wanted : undefined
+  const alreadyThere = Boolean(call.wanted && call.meeting && call.wanted.start === call.meeting.start)
   const v = variablesFor({
     callId: call._id,
     userName: "",
     contactName: "",
-    purpose: purposeLine(call.purpose, call.meeting, today, wanted),
+    purpose: alreadyThere && call.meeting ? `let them know the ${call.meeting.title} has already been moved to ${spokenWhen(call.meeting.start, today)}` : purposeLine(call.purpose, call.meeting, today, wanted),
     message: call.message,
     ...(call.meeting && { meeting: { title: call.meeting.title, when: `${spokenWhen(call.meeting.start, today)}${call.meeting.end <= local ? " (already over)" : ""}` } }),
     mayReschedule: call.mayReschedule,
@@ -602,7 +630,7 @@ function timeVariables(call: OutboundCallDoc, local: string): Record<string, str
     weekday: weekdayOf(today),
     timeZone: call.timeZone,
   })
-  return { purpose: v.purpose, meeting: v.meeting, options: v.options, wanted: v.wanted, today: v.today, weekday: v.weekday }
+  return { purpose: v.purpose, meeting: v.meeting, options: v.options, wanted: v.wanted, reschedule_rule: v.reschedule_rule, today: v.today, weekday: v.weekday }
 }
 
 /** "oc_<id>~<start>~<hmac>": the call id a talk-link conversation carries, signed with the tool secret. */
@@ -782,7 +810,8 @@ async function followThrough(db: Db, claimed: OutboundCallDoc, now: Date): Promi
   let proposalId: string | undefined
   const o = claimed.outcome!
   // They said yes to the time the user asked for: that's the move to approve.
-  if (o.kind === "agreed" && claimed.wanted && claimed.meeting && !o.proposedStart) {
+  // (With no meeting on the call, the one with them is looked for next, as for any reschedule.)
+  if (o.kind === "agreed" && claimed.wanted && !o.proposedStart) {
     Object.assign(o, { kind: "reschedule", proposedStart: claimed.wanted.start, proposedEnd: claimed.wanted.end })
     await col.updateOne({ _id: claimed._id }, { $set: { outcome: o } })
   }
@@ -797,13 +826,18 @@ async function followThrough(db: Db, claimed: OutboundCallDoc, now: Date): Promi
     }
   }
   const localNow = nowLocal(claimed.timeZone, now)
+  // Deleted from the calendar (before or during the talk): there's nothing to move.
+  if (o.kind === "reschedule" && claimed.meeting && !claimed.followProposalId && !claimed.meetingGone && (await currentMeeting(db, claimed)) === "gone") {
+    claimed.meetingGone = true
+    await col.updateOne({ _id: claimed._id }, { $set: { meetingGone: true } })
+  }
   // A time that's already behind us (the agent let it through, or the analysis guessed a year) can't be approved: it's reported, not proposed.
   let changeReady: boolean | undefined
   if (claimed.followProposalId) {
     // An earlier run made the change before it was cut off.
     proposalId = claimed.followProposalId
     changeReady = true
-  } else if (o.kind === "reschedule" && o.proposedStart && o.proposedStart > localNow && claimed.meeting) {
+  } else if (o.kind === "reschedule" && o.proposedStart && o.proposedStart > localNow && claimed.meeting && !claimed.meetingGone) {
     changeReady = false
     try {
       const p = await propose(db, session, {
@@ -832,9 +866,10 @@ async function followThrough(db: Db, claimed: OutboundCallDoc, now: Date): Promi
   // Done before ringing and notifying: a crash after this never makes a second call-back or change.
   await done({ followUp: { ...(proposalId && { proposalId }), callbackId, status: proposalId ? "waiting" : "none" } })
 
-  // Ring the phone only when there's something to decide; otherwise a notification is enough.
+  // Ring the phone only when there's something to decide, and never at night (a link opened at 2 am):
+  // then the notification is enough, and the change waits on Today.
   const apns = apnsConfig()
-  if (apns && lines.question) await ringPhones(db, session._id, { id: callbackId }, createVoipSender(apns)).catch(() => 0)
+  if (apns && lines.question && ringable(localNow)) await ringPhones(db, session._id, { id: callbackId }, createVoipSender(apns)).catch(() => 0)
   const who = firstName(claimed.contact.name)
   await notify(db, session, {
     title: lines.question ? `${who} suggested another time` : claimed.provider === "link" ? (claimed.status === "no_answer" ? `${who} didn't open the link` : `Talked to ${who}`) : `Called ${who}`,
@@ -842,6 +877,12 @@ async function followThrough(db: Db, claimed: OutboundCallDoc, now: Date): Promi
     url: proposalId ? "/chat?review=1" : "/chat",
   })
   return (await col.findOne({ _id: claimed._id })) ?? claimed
+}
+
+/** The user's phone may ring for a decision: their waking hours, as for calls to others. */
+export const ringable = (localNow: string) => {
+  const hour = Number(localNow.slice(11, 13))
+  return hour >= CALL_HOURS.from && hour < CALL_HOURS.to
 }
 
 async function notify(db: Db, session: SessionDoc, p: { title: string; body: string; url: string }) {
@@ -1146,13 +1187,39 @@ export async function initiationData(db: Db, body: Record<string, unknown>, now 
 
 // ---- For the clients ----
 
-export async function listCalls(db: Db, session: SessionDoc, limit = 30): Promise<OutboundCallDoc[]> {
-  return collections(db).outboundCalls.find({ sessionId: session._id }).sort({ createdAt: -1 }).limit(limit).toArray()
+export async function listCalls(db: Db, session: SessionDoc, limit = 30, now = new Date()): Promise<OutboundCallDoc[]> {
+  return settleFollowUps(db, await collections(db).outboundCalls.find({ sessionId: session._id }).sort({ createdAt: -1 }).limit(limit).toArray(), now)
 }
 
 export async function callForCaller(db: Db, session: SessionDoc, id: string, now = new Date()): Promise<OutboundCallDoc | null> {
   const call = await collections(db).outboundCalls.findOne({ _id: id, sessionId: session._id })
-  return call ? checkCall(db, call, now) : null
+  return call ? (await settleFollowUps(db, [await checkCall(db, call, now)], now))[0] : null
+}
+
+/**
+ * A change still shown as "waiting for your yes" that a yes can't make any more: the time has
+ * passed, the request expired, approving it failed (the meeting was deleted), or it was decided
+ * somewhere the call never heard about. Settled here, so no app keeps asking about it.
+ */
+export async function settleFollowUps(db: Db, calls: OutboundCallDoc[], now = new Date()): Promise<OutboundCallDoc[]> {
+  const waiting = calls.filter((c) => c.followUp?.status === "waiting" && c.followUp.proposalId)
+  if (!waiting.length) return calls
+  const found = await collections(db).proposals.find({ _id: { $in: waiting.map((c) => c.followUp!.proposalId!) } }, { projection: { status: 1, error: 1 } }).toArray()
+  const byId = new Map(found.map((p) => [p._id, p]))
+  for (const c of waiting) {
+    const p = byId.get(c.followUp!.proposalId!)
+    const passed = Boolean(c.outcome?.proposedStart && c.outcome.proposedStart <= nowLocal(c.timeZone, now))
+    let next: Pick<NonNullable<OutboundCallDoc["followUp"]>, "status" | "note"> | null = null
+    if (!p) next = { status: "expired", note: "The request expired, so nothing was moved." }
+    else if (p.status === "failed") next = { status: "failed", note: p.error && /nothing was/i.test(p.error) ? p.error : `${(p.error ?? "It couldn't be done").replace(/\.$/, "")}, so nothing was moved.` }
+    else if (p.status === "rejected") next = { status: "rejected" }
+    else if (p.status === "approved") next = { status: "approved" }
+    else if (p.status === "pending" && passed) next = { status: "expired", note: "That time has passed, so nothing was moved." }
+    if (!next) continue
+    c.followUp = { ...c.followUp!, ...next }
+    await collections(db).outboundCalls.updateOne({ _id: c._id, "followUp.status": "waiting" }, { $set: { "followUp.status": next.status, ...(next.note && { "followUp.note": next.note }), updatedAt: now } })
+  }
+  return calls
 }
 
 export function publicCall(c: OutboundCallDoc) {

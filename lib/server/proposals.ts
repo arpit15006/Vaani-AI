@@ -8,6 +8,7 @@ import type { ActionTool, ProposalDoc, ProposalSource, SessionDoc } from "@/lib/
 import { splitRecipients } from "@/lib/email/recipients"
 import { findConflicts, startsInPast } from "@/lib/scheduling"
 import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
+import { endFor, parseProposedTime } from "@/lib/voice/outbound-rules"
 import type { CalendarEvent, Workspace } from "@/lib/workspace/types"
 import { otherAccount } from "./actions"
 import { agentContext } from "./agent-context"
@@ -36,6 +37,11 @@ function slotFor(tool: ActionTool, input: Record<string, unknown>, existing: Cal
   if (tool === "create_event") {
     const start = `${input.date}T${input.startTime}`
     return { start, end: addMinutes(start, Number(input.durationMinutes ?? 60)), moves: true }
+  }
+  // Reaching someone to ask for a time: is the user free then themselves?
+  if (tool === "call_contact" && typeof input.wantedTime === "string") {
+    const start = parseProposedTime(input.wantedTime)
+    if (start) return { start, end: endFor(start, existing ?? undefined), excludeId: existing?.id, moves: true }
   }
   if (tool === "update_event" && existing && (input.newDate || input.newStartTime || input.newDurationMinutes)) {
     const start = `${input.newDate ?? existing.start.slice(0, 10)}T${input.newStartTime ?? existing.start.slice(11)}`
@@ -97,7 +103,7 @@ export async function propose(
     reachNote = r.note
   }
   const meeting = p.tool === "call_contact" && typeof input.meetingId === "string" && /^[A-Za-z0-9_@.-]{3,200}$/.test(input.meetingId) ? await workspace.getEvent(input.meetingId).catch(() => null) : null
-  const warning = [p.warning, reachNote?.replace(/\.$/, ""), await warningFor(workspace, session.timeZone, p.tool, input, existing)].filter(Boolean).join(". ") || undefined
+  const warning = [p.warning, reachNote?.replace(/\.$/, ""), await warningFor(workspace, session.timeZone, p.tool, input, existing ?? meeting)].filter(Boolean).join(". ") || undefined
   const doc = await createProposal(db, {
     sessionId: session._id,
     mode,

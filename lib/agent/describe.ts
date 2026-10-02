@@ -38,7 +38,9 @@ export function describeProposal(tool: ActionTool, input: Record<string, unknown
       // The meeting it's about, by name: a wrong one picked by the model is the user's to catch here.
       const about = eventTitle ? ` about "${eventTitle}"${when}` : ""
       // The day it resolved to, so a "tomorrow" said after midnight is the user's to catch here.
-      const wanted = s(input.wantedTime) ? `, asking for ${s(input.wantedTime).replace("T", " ")}` : ""
+      const wantedAt = s(input.wantedTime).replace("T", " ").slice(0, 16)
+      const weekday = /^\d{4}-\d{2}-\d{2}/.test(wantedAt) ? `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(`${wantedAt.slice(0, 10)}T12:00:00Z`).getUTCDay()]} ` : ""
+      const wanted = wantedAt ? `, asking for ${weekday}${wantedAt}` : ""
       return `Reach out to ${s(input.name)}${reach ? ` (${reach})` : ""}${about}${wanted} ${by ? `by ${by} ` : ""}and say: "${s(input.message).slice(0, 160)}${s(input.message).length > 160 ? "…" : ""}"`
     }
   }

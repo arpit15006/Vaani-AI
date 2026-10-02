@@ -180,7 +180,7 @@ const offHours = (local: string) => Number(local.slice(11, 13)) < 8 || Number(lo
  * `changeReady: false`: the change couldn't be set up, so there's nothing a yes could do.
  */
 export function callbackFor(
-  call: Pick<OutboundCallDoc, "contact" | "outcome" | "status" | "meeting" | "summary" | "purpose"> & { provider?: OutboundCallDoc["provider"]; error?: string },
+  call: Pick<OutboundCallDoc, "contact" | "outcome" | "status" | "meeting" | "summary" | "purpose"> & { provider?: OutboundCallDoc["provider"]; error?: string; meetingGone?: boolean },
   today: string,
   opts: { localNow?: string; changeReady?: boolean } = {},
 ): { say: string; question?: string } {
@@ -215,6 +215,7 @@ export function callbackFor(
       const when = spokenWhen(o.proposedStart, today)
       if (opts.localNow && o.proposedStart <= opts.localNow) return { say: `I spoke to ${who}. They suggested ${when} for ${meeting}, but that time has already passed, so nothing has changed.${notes} Want me to ask them for another time?` }
       const fit = offHours(o.proposedStart) ? " That's outside working hours." : o.free === false ? " That clashes with something in your calendar." : o.free ? " You're free then." : ""
+      if (call.meeting && call.meetingGone) return { say: `I spoke to ${who}. They'd like to move ${meeting} to ${when}, but it's no longer in your calendar, so nothing has changed.${notes} Want me to set it up again at that time?` }
       // Which meeting is unknown (none with them this week, or more than one): there's no change to approve.
       if (!call.meeting) return { say: `I spoke to ${who}. They'd like to move a meeting with you to ${when}, but I couldn't tell which one, so nothing has changed.${fit}${notes} Tell me which meeting and I'll set it up for you to approve.` }
       if (opts.changeReady === false) return { say: `I spoke to ${who}. They'd like to move ${meeting} to ${when}.${fit}${notes} I couldn't set that up as a change for you to approve, so nothing has moved.` }

@@ -22,6 +22,7 @@ import type { VaaniMetadata, VaaniTrace, VaaniUIMessage } from "./types"
 import { WorkspaceError, type CalendarEvent, type DemoState, type Workspace } from "@/lib/workspace/types"
 import { findConflicts, startsInPast } from "@/lib/scheduling"
 import { isHinglish } from "@/lib/voice/speech"
+import { parseProposedTime } from "@/lib/voice/outbound-rules"
 import { splitRecipients } from "@/lib/email/recipients"
 import { misheardNames } from "@/lib/voice/names"
 import { vocabularyFrom } from "@/lib/voice/streaming"
@@ -509,8 +510,18 @@ export async function runVaani(opts: {
             const r = await opts.toolDeps?.outbound?.check?.(input).catch(() => null)
             if (!r) return "user-approval" as const
             if (r.problem) return { type: "denied" as const, reason: `${r.problem} Ask the user, then call call_contact again.` }
+            // The time the user wants: a passed one goes back to the model; a clash in their own calendar is on the card.
+            const wanted = input.wantedTime ? parseProposedTime(input.wantedTime) : null
+            if (input.wantedTime && !wanted) return { type: "denied" as const, reason: `wantedTime must be "YYYY-MM-DD HH:MM". Call call_contact again.` }
+            let timeWarnings: string[] = []
+            if (wanted) {
+              const meeting = input.meetingId ? await workspace.getEvent(input.meetingId).catch(() => null) : null
+              const check = await calendarCheck(workspace, localNow(), wanted, meeting ? minutesBetween(meeting.start, meeting.end) : 30, { exclude: meeting ? [meeting.id] : [] })
+              if (check.denied) return { type: "denied" as const, reason: `${check.denied} Then call call_contact again.` }
+              timeWarnings = check.warnings
+            }
             const filled = [r.email && r.email !== input.email?.trim().toLowerCase() && `email ${r.email}`, r.phone && !input.phone && `WhatsApp ${r.phone}`].filter(Boolean)
-            const reasons = [filled.length && `From your contacts: ${filled.join(", ")}`, r.note?.replace(/\.$/, "")].filter(Boolean)
+            const reasons = [filled.length && `From your contacts: ${filled.join(", ")}`, r.note?.replace(/\.$/, ""), ...timeWarnings].filter(Boolean)
             return reasons.length ? { type: "user-approval" as const, reason: reasons.join(". ") } : ("user-approval" as const)
           },
           delete_event: async (input: { eventId: string }) => {

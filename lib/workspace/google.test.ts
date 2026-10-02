@@ -82,6 +82,15 @@ describe("GoogleWorkspace calendar", () => {
     })
   })
 
+  it("treats a deleted event (Google still returns it, cancelled) as gone", async () => {
+    const { f } = fakeGoogle({
+      "GET /calendar/v3/calendars/primary/events/gone": () => ({ id: "gone", status: "cancelled", summary: "Meeting with Utkarsh", start: { dateTime: "2026-10-02T04:30:00Z" }, end: { dateTime: "2026-10-02T05:30:00Z" } }),
+      "GET /calendar/v3/calendars/primary/events/here": () => ({ id: "here", status: "confirmed", summary: "Standup", start: { dateTime: "2026-10-02T04:30:00Z" }, end: { dateTime: "2026-10-02T05:00:00Z" } }),
+    })
+    await expect(ws(f).getEvent("gone")).rejects.toThrow("Not found")
+    expect(await ws(f).getEvent("here")).toMatchObject({ id: "here", title: "Standup" })
+  })
+
   it("turns an expired token into a clear reconnect error", async () => {
     const { f } = fakeGoogle({ "GET /calendar": () => new Response("unauthorized", { status: 401 }) })
     await expect(ws(f).getEvent("x")).rejects.toBeInstanceOf(GoogleAuthExpiredError)

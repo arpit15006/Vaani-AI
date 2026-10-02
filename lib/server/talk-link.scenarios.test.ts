@@ -15,7 +15,7 @@ import { DemoWorkspace } from "@/lib/workspace/demo"
 import type { Contact } from "@/lib/workspace/types"
 import type { Conversation } from "@/lib/voice/eleven-agents"
 import { callbackFor } from "@/lib/voice/outbound-rules"
-import { addContact, talkCallRef, checkCall, checkReach, finishCall, finishFromWebhook, monthSeconds, publicCall, startCall, startTalk, syncCalls, talkFor, talkStarted, toolCheckTime, toolReportOutcome, type CallInput } from "./outbound"
+import { addContact, talkCallRef, checkCall, checkReach, finishCall, finishFromWebhook, listCalls, monthSeconds, publicCall, ringable, startCall, startTalk, syncCalls, talkFor, talkStarted, toolCheckTime, toolReportOutcome, type CallInput } from "./outbound"
 import { approveProposal, propose, rejectProposal } from "./proposals"
 import { confirmOnCall } from "./call-agent"
 import { buildWorkspace } from "./workspace"
@@ -587,7 +587,7 @@ describe("5. what came of it", () => {
     const cb = (await callbackOf(call._id))!
     expect(cb.question).toBeUndefined()
     expect(cb.proposalIds).toEqual([])
-    expect(cb.say).toContain("I couldn't set that up as a change for you to approve, so nothing has moved.")
+    expect(cb.say).toContain("it's no longer in your calendar, so nothing has changed. Want me to set it up again at that time?")
   })
 })
 
@@ -972,7 +972,7 @@ describe("12. the Utkarsh conversation: sent just after midnight, asking for a t
     const me = await owner()
     const meetingId = await utkarshMeeting(me)
     const call = await link(me, ask(meetingId, { wantedTime: undefined }), clock("00:15", "2026-10-02"))
-    const { wanted: _w, weekday: _d, ...old } = call.initiation!.variables
+    const old = Object.fromEntries(Object.entries(call.initiation!.variables).filter(([k]) => k !== "wanted" && k !== "weekday"))
     await collections(db).outboundCalls.updateOne({ _id: call._id }, { $set: { "initiation.variables": { ...old, user_name: "Arpit Patel" } } })
     const s = await startTalk(db, call.talk!.token, { signed }, clock("00:20", "2026-10-02"))
     expect(s.dynamicVariables).toMatchObject({ user_name: "Arpit", wanted: "none", weekday: "Friday" })
@@ -1036,5 +1036,94 @@ describe("12. the Utkarsh conversation: sent just after midnight, asking for a t
     await open(call, "conv_utkarsh04", clock("00:16", "2026-10-02"))
     const done = (await finish(call._id, talked("conv_utkarsh04", { analysis: analysis("reschedule", { proposed_time: "2026-10-03 12:00" }, "The agent confirmed the time using a tool before ending the call.") }), clock("00:19", "2026-10-02")))!
     expect(publicCall(done).summary).toBe("Vaani confirmed the time before ending the conversation.")
+  })
+})
+
+describe("13. around the conversation: the calendar changes, time passes, the user is asleep", () => {
+  const priya = (extra: Partial<CallInput> = {}): Partial<CallInput> & { name: string } => ({ name: "Priya Sharma", email: "priya@acme.example", channels: ["email"], purpose: "reschedule", message: "Arpit would like to move the Design review to Friday 2 October at 11 am.", meetingId: "evt_design", mayReschedule: true, ...extra })
+
+  it("the card names the day asked for, warns when the user is busy then, and refuses a time that's passed", async () => {
+    const me = await owner()
+    const ask = (input: Partial<CallInput>) => propose(db, me, { source: "call", sourceLabel: "Talk", tool: "call_contact", input: priya(input), notify: false })
+    const busy = await ask({ wantedTime: "2026-10-02 11:00" })
+    expect(busy.summary).toContain("asking for Fri 2026-10-02 11:00")
+    expect(busy.warning).toContain("Clashes with 1:1 with Rahul (mentor) (11:00-11:45)")
+    const free = await ask({ wantedTime: "2026-10-02 15:00" })
+    expect(free.warning ?? "").not.toContain("Clashes")
+    await expect(ask({ wantedTime: "2026-10-01 09:00" })).rejects.toThrow("Thursday 1 October at 9 am has already passed. Which time do you want?")
+    await expect(ask({ wantedTime: "soon" })).rejects.toThrow("I need the new time as a date and a time.")
+    expect(await collections(db).outboundCalls.countDocuments()).toBe(0)
+  })
+
+  it("deleted before they open it: she doesn't remind, confirm or move it, and says she'll check", async () => {
+    const me = await owner()
+    const call = await link(me, priya({ wantedTime: "2026-10-02 15:00" }))
+    await changeCalendar(me, (ws) => ws.deleteEvent("evt_design"))
+    const s = await startTalk(db, call.talk!.token, { signed }, ist("10:05"))
+    expect(s.dynamicVariables).toMatchObject({ meeting: "Design review with Priya (no longer in the calendar)", wanted: "none", options: "none to offer; say you'll check", reschedule_rule: expect.stringContaining("don't offer to move it") })
+    expect(s.dynamicVariables.purpose).toContain("taken out of the calendar")
+    expect((await callOf(call._id)).meetingGone).toBe(true)
+    // Reopened after a drop: still gone, even without asking the calendar again.
+    const again = await startTalk(db, call.talk!.token, { signed }, ist("10:06"))
+    expect(again.dynamicVariables.meeting).toContain("no longer in the calendar")
+  })
+
+  it("deleted while they talk: what they asked for is reported, nothing is proposed", async () => {
+    const me = await owner()
+    const call = await link(me, priya())
+    await open(call, "conv_gone00001")
+    await toolReportOutcome(db, { call_id: await refOf(call._id), outcome: "reschedule", proposed_time: "2026-10-02 15:00" })
+    await changeCalendar(me, (ws) => ws.deleteEvent("evt_design"))
+    const done = (await finish(call._id, talked("conv_gone00001")))!
+    expect(done.followUp).toMatchObject({ status: "none" })
+    expect(await collections(db).proposals.countDocuments({ tool: "update_event" })).toBe(0)
+    expect((await callbackOf(call._id))!.say).toBe("I spoke to Priya. They'd like to move the Design review with Priya to tomorrow at 3 pm, but it's no longer in your calendar, so nothing has changed. Want me to set it up again at that time?")
+  })
+
+  it("moved by hand to the asked-for time before they open it: she tells them it's done, not asks", async () => {
+    const me = await owner()
+    const call = await link(me, priya({ wantedTime: "2026-10-02 15:00" }))
+    await changeCalendar(me, (ws) => ws.updateEvent("evt_design", { start: "2026-10-02T15:00", end: "2026-10-02T16:00" }))
+    const s = await startTalk(db, call.talk!.token, { signed }, ist("10:05"))
+    expect(s.dynamicVariables).toMatchObject({ purpose: "let them know the Design review with Priya has already been moved to tomorrow at 3 pm", wanted: "none" })
+  })
+
+  it("a change nobody can say yes to any more stops waiting, and says why", async () => {
+    const me = await owner()
+    // 1. The time passes before the user answers.
+    const passed = await priyaReports(me, { outcome: "reschedule", proposed_time: "2026-10-02 16:00" })
+    expect(publicCall(passed).followUp).toMatchObject({ status: "waiting" })
+    clock("16:30", "2026-10-02")
+    const [listed] = await listCalls(db, me)
+    expect(listed.followUp).toMatchObject({ status: "expired", note: "That time has passed, so nothing was moved." })
+    expect((await callOf(passed._id)).followUp?.status).toBe("expired") // kept, so every app agrees
+  })
+
+  it("approving fails (the meeting was deleted), or the request expired: not waiting any more", async () => {
+    const me = await owner()
+    const failed = await priyaReports(me, { outcome: "reschedule", proposed_time: "2026-10-02 16:00" })
+    await changeCalendar(me, (ws) => ws.deleteEvent("evt_design"))
+    await expect(approveProposal(db, await fresh(me), failed.followUp!.proposalId!, undefined, ist("10:40"))).rejects.toThrow("isn't in your calendar any more")
+    expect((await listCalls(db, me, 30, ist("10:41")))[0].followUp).toMatchObject({ status: "failed", note: "That event isn't in your calendar any more, so nothing was changed." })
+  })
+
+  it("a request that expired (removed after three days) and one decided elsewhere settle too", async () => {
+    const me = await owner()
+    const gone = await priyaReports(me, { outcome: "reschedule", proposed_time: "2026-10-02 16:00" })
+    await collections(db).proposals.deleteOne({ _id: gone.followUp!.proposalId! })
+    expect((await listCalls(db, me, 30, ist("10:41")))[0].followUp).toMatchObject({ status: "expired", note: "The request expired, so nothing was moved." })
+    await collections(db).outboundCalls.deleteMany({})
+    const elsewhere = await priyaReports(me, { outcome: "reschedule", proposed_time: "2026-10-02 16:00" })
+    // Decided in a way that didn't reach the call (the follow-up crashed half way).
+    await collections(db).proposals.updateOne({ _id: elsewhere.followUp!.proposalId! }, { $set: { status: "rejected" } })
+    expect((await listCalls(db, me, 30, ist("10:41")))[0].followUp).toMatchObject({ status: "rejected" })
+  })
+
+  it("the user's phone rings for a decision only in waking hours", () => {
+    expect(ringable("2026-10-02T00:19")).toBe(false)
+    expect(ringable("2026-10-02T07:59")).toBe(false)
+    expect(ringable("2026-10-02T08:00")).toBe(true)
+    expect(ringable("2026-10-02T20:59")).toBe(true)
+    expect(ringable("2026-10-02T21:00")).toBe(false)
   })
 })

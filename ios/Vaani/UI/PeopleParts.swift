@@ -46,6 +46,11 @@ struct ChangeApproval: View {
                     .font(Theme.sans(16, .semibold))
                     .foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
+                if let free = call.outcome?.free {
+                    Label(free ? "You're free then" : "That time clashes with something in your calendar", systemImage: free ? "checkmark.circle" : "exclamationmark.triangle.fill")
+                        .font(Theme.sans(13))
+                        .foregroundStyle(free ? Theme.answer : Theme.attention)
+                }
                 Text("Nothing changes until you say so. Then she lets \(call.contact.firstName) know.")
                     .font(Theme.sans(13))
                     .foregroundStyle(Theme.secondary)
@@ -253,13 +258,15 @@ struct OutboundCallDetail: View {
                     } else if let url = call.followUp?.whatsappUrl {
                         WhatsAppButton(url: url, label: "Send the confirmation")
                     }
-                    if let free = call.outcome?.free, call.outcome?.kind == "reschedule" {
+                    if let free = call.outcome?.free, call.outcome?.kind == "reschedule", !call.awaitsYes {
                         Label(free ? "That time is free in your calendar" : "That time clashes with something", systemImage: free ? "checkmark.circle" : "exclamationmark.triangle")
                             .font(Theme.sans(13))
                             .foregroundStyle(free ? Theme.answer : Theme.attention)
                     }
                     if call.awaitsYes {
                         ChangeApproval(call: call)
+                    } else if let note = call.followUp?.note {
+                        Label(note, systemImage: "calendar.badge.exclamationmark").font(Theme.sans(13)).foregroundStyle(Theme.attention)
                     }
                     if call.status == "failed", call.problem != call.outcomeLine {
                         Text(call.problem).font(Theme.sans(13)).foregroundStyle(Theme.hangUp)

@@ -435,6 +435,8 @@ export interface OutboundCallDoc {
   options: { start: string; end: string }[]
   /** The time the user asked for, when they named one: she asks for it first. */
   wanted?: { start: string; end: string }
+  /** The meeting was deleted from the calendar after the link went out. */
+  meetingGone?: boolean
   /** Shown before the call: how she opens, and what she does if asked. */
   script: { opening: string; says: string; ifAsked: string }
   status: OutboundStatus
@@ -472,7 +474,15 @@ export interface OutboundCallDoc {
   /** report_outcome was called from the call itself (more reliable than the post-call analysis). */
   reported?: boolean
   /** The reschedule waiting for the user's yes, and the call-back that asks it. */
-  followUp?: { proposalId?: string; callbackId?: string; status: "none" | "waiting" | "approved" | "rejected" | "told"; toldBy?: "email" | "call" | "whatsapp"; whatsappUrl?: string }
+  followUp?: {
+    proposalId?: string
+    callbackId?: string
+    /** "expired" / "failed": the change can't be made any more (time passed, request gone, meeting deleted); `note` says why. */
+    status: "none" | "waiting" | "approved" | "rejected" | "told" | "expired" | "failed"
+    toldBy?: "email" | "call" | "whatsapp"
+    whatsappUrl?: string
+    note?: string
+  }
   /** The call this one confirms the outcome of (a short "it's moved" call). */
   confirms?: string
   /** check_time requests on this call (capped). */
