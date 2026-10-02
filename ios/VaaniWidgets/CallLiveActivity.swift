@@ -8,6 +8,7 @@ import WidgetKit
 struct CallLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: CallActivityAttributes.self) { context in
+            // The Lock Screen follows the system appearance: every colour here is a light/dark asset.
             LockScreenCall(context: context)
                 .activityBackgroundTint(Theme.ink.opacity(0.92))
                 .activitySystemActionForegroundColor(Theme.text)
@@ -121,7 +122,7 @@ private struct Voice: View {
 
     var body: some View {
         Image(systemName: listening ? "waveform.badge.mic" : "waveform")
-            .font(.system(size: 14, weight: .semibold))
+            .scaledSystemFont(14, .semibold)
             .foregroundStyle(listening ? Theme.answer : Theme.live)
             .symbolEffect(.variableColor.iterative, isActive: !paused)
     }
@@ -133,7 +134,7 @@ private struct Progress: View {
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.12))
+                Capsule().fill(Theme.fill)
                 Capsule().fill(Theme.live).frame(width: max(4, g.size.width * min(1, max(0, value))))
             }
         }
@@ -159,8 +160,23 @@ private struct Controls: View {
             }
             .tint(Theme.hangUp)
         }
-        .font(.system(size: 14, weight: .semibold))
+        .scaledSystemFont(14, .semibold)
         .buttonStyle(.bordered)
         .buttonBorderShape(.capsule)
     }
+}
+
+// The Lock Screen presentation, and the Dynamic Island. Switch the canvas's Color Scheme variant to check
+// a light and a dark Lock Screen.
+#Preview("Lock Screen", as: .content, using: CallActivityAttributes(message: "Your morning briefing", startedAt: .now)) {
+    CallLiveActivity()
+} contentStates: {
+    CallActivityAttributes.ContentState(chapter: "Your day", caption: "Three meetings today, the first at ten with Priya.", progress: 0.35, listening: false, paused: false)
+    CallActivityAttributes.ContentState(chapter: "Your turn", caption: "Is this a good time?", progress: 0.1, listening: true, paused: false)
+}
+
+#Preview("Dynamic Island", as: .dynamicIsland(.expanded), using: CallActivityAttributes(message: "Your morning briefing", startedAt: .now)) {
+    CallLiveActivity()
+} contentStates: {
+    CallActivityAttributes.ContentState(chapter: "Your day", caption: "Three meetings today, the first at ten with Priya.", progress: 0.35, listening: false, paused: false)
 }

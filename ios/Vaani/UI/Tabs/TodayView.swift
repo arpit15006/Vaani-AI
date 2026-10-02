@@ -158,7 +158,7 @@ struct TodayView: View {
                             .foregroundStyle(Theme.secondary)
                         Spacer()
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 15, weight: .semibold))
+                            .scaledSystemFont(15, .semibold)
                             .foregroundStyle(Theme.tertiary)
                     }
                     .foregroundStyle(settings.enabled ? Theme.text : Theme.tertiary)
@@ -226,15 +226,15 @@ struct TodayView: View {
         FlowLayout(spacing: 6, centered: false) {
             ForEach(scheduleNotes, id: \.id) { note in
                 HStack(spacing: 6) {
-                    if note.date != nil { Image(systemName: "sparkles").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.live).accessibilityHidden(true) }
+                    if note.date != nil { Image(systemName: "sparkles").scaledSystemFont(10, .semibold).foregroundStyle(Theme.live).accessibilityHidden(true) }
                     Text(note.text).font(Theme.sans(13, .medium)).foregroundStyle(Theme.secondary)
                     if let date = note.date {
                         Button {
                             tick += 1
                             Task { await app.removeOverride(date) }
                         } label: {
-                            Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.tertiary)
-                                .frame(width: 28, height: 28)
+                            Image(systemName: "xmark").scaledSystemFont(10, .bold).foregroundStyle(Theme.tertiary)
+                                .frame(minWidth: 28, minHeight: 28)
                                 .contentShape(Rectangle())
                         }
                         .accessibilityLabel("Remove \(note.text)")
@@ -295,7 +295,7 @@ struct TodayView: View {
         Card {
             HStack(spacing: 14) {
                 Image(systemName: "alarm.waves.left.and.right")
-                    .font(.system(size: 22))
+                    .scaledSystemFont(22)
                     .foregroundStyle(Theme.attention)
                     .accessibilityHidden(true)
                 let denied = app.scheduler.authorization == .denied

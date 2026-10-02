@@ -7,14 +7,15 @@ struct SmartWakeCard: View {
     @Environment(AppState.self) private var app
     @State private var working = false
     @State private var glow = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 Image(systemName: "sunrise.fill")
-                    .font(.system(size: 15, weight: .semibold))
+                    .scaledSystemFont(15, .semibold)
                     .foregroundStyle(Theme.attention)
-                    .symbolEffect(.pulse, isActive: glow)
+                    .symbolEffect(.pulse, isActive: glow && !reduceMotion)
                 Text("SMART WAKE")
                     .font(Theme.sans(11, .semibold))
                     .tracking(1.4)
@@ -23,7 +24,7 @@ struct SmartWakeCard: View {
                 Button {
                     withAnimation(.smooth) { app.dismissSuggestion(plan) }
                 } label: {
-                    Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.tertiary).frame(width: 44, height: 44).contentShape(Rectangle())
+                    Image(systemName: "xmark").scaledSystemFont(12, .bold).foregroundStyle(Theme.tertiary).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }
                 .padding(.vertical, -10)
                 .padding(.trailing, -10)

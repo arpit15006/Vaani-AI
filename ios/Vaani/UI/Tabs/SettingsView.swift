@@ -40,7 +40,7 @@ struct SettingsView: View {
                                         Text("The idea behind her, and who made her").font(Theme.sans(13)).foregroundStyle(Theme.secondary)
                                     }
                                     Spacer()
-                                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.tertiary)
+                                    Image(systemName: "chevron.right").scaledSystemFont(13, .semibold).foregroundStyle(Theme.tertiary)
                                 }
                             }
                         }
@@ -77,9 +77,9 @@ struct SettingsView: View {
         } label: {
             HStack(spacing: 14) {
                 Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 15, weight: .semibold))
+                    .scaledSystemFont(15, .semibold)
                     .foregroundStyle(Theme.text)
-                    .frame(width: 34, height: 34)
+                    .frame(minWidth: 34, minHeight: 34)
                     .background(Circle().fill(Theme.raised))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {

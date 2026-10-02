@@ -88,9 +88,9 @@ struct AboutView: View {
     private func feature(_ symbol: String, _ title: String, _ detail: String) -> some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: symbol)
-                .font(.system(size: 14, weight: .semibold))
+                .scaledSystemFont(14, .semibold)
                 .foregroundStyle(Theme.text)
-                .frame(width: 34, height: 34)
+                .frame(minWidth: 34, minHeight: 34)
                 .background(Circle().fill(Theme.raised))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {

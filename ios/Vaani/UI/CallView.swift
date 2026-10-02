@@ -297,7 +297,7 @@ struct CallView: View {
                                 .foregroundStyle(current ? Theme.ink : (index < player.currentSection ? Theme.tertiary : Theme.secondary))
                                 .padding(.horizontal, 14)
                                 .frame(height: 34)
-                                .background(Capsule().fill(current ? Theme.text : Color.white.opacity(0.06)))
+                                .background(Capsule().fill(current ? Theme.text : Theme.fill))
                                 .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: current ? 0 : 0.5))
                         }
                         .id(index)
@@ -413,7 +413,7 @@ struct SaidBubble: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "person.wave.2.fill")
-                .font(.system(size: 13, weight: .semibold))
+                .scaledSystemFont(13, .semibold)
                 .foregroundStyle(Theme.answer)
             Text("“\(text)”")
                 .font(Theme.sans(15))
@@ -554,9 +554,9 @@ struct ConfirmCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "checkmark.shield.fill")
-                    .font(.system(size: 14, weight: .semibold))
+                    .scaledSystemFont(14, .semibold)
                     .foregroundStyle(Theme.live)
-                    .frame(width: 30, height: 30)
+                    .frame(minWidth: 30, minHeight: 30)
                     .background(Circle().fill(Theme.live.opacity(0.14)))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(change.summary).font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text).lineLimit(3)
@@ -777,9 +777,9 @@ struct DraftCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: draft.symbol)
-                    .font(.system(size: 14, weight: .semibold))
+                    .scaledSystemFont(14, .semibold)
                     .foregroundStyle(Theme.live)
-                    .frame(width: 30, height: 30)
+                    .frame(minWidth: 30, minHeight: 30)
                     .background(Circle().fill(Theme.live.opacity(0.14)))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(draft.summary).font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text)
@@ -835,9 +835,9 @@ private struct FollowRow<Actions: View>: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
+                .scaledSystemFont(13, .semibold)
                 .foregroundStyle(Theme.text)
-                .frame(width: 30, height: 30)
+                .frame(minWidth: 30, minHeight: 30)
                 .background(Circle().fill(Theme.raised))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(Theme.sans(14, .semibold)).foregroundStyle(Theme.text).lineLimit(1)
@@ -873,15 +873,16 @@ struct RowButton: View {
 struct AttentionStack: View {
     let items: [Briefing.Attention]
     @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 8) {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: item.symbol)
-                        .font(.system(size: 14, weight: .semibold))
+                        .scaledSystemFont(14, .semibold)
                         .foregroundStyle(Theme.attention)
-                        .frame(width: 30, height: 30)
+                        .frame(minWidth: 30, minHeight: 30)
                         .background(Circle().fill(Theme.attention.opacity(0.14)))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.title).font(Theme.sans(14, .semibold)).foregroundStyle(Theme.text).lineLimit(1)
@@ -892,7 +893,8 @@ struct AttentionStack: View {
                 .padding(12)
                 .glassEffect(.regular.tint(Theme.surface.opacity(0.5)), in: .rect(cornerRadius: 18))
                 .opacity(shown ? 1 : 0)
-                .offset(y: shown ? 0 : 12)
+                // Rising into place, or with Reduce Motion simply fading in.
+                .offset(y: shown || reduceMotion ? 0 : 12)
                 .animation(.spring(response: 0.5, dampingFraction: 0.8).delay(Double(index) * 0.08), value: shown)
             }
         }
@@ -908,11 +910,13 @@ private struct CallButton: View {
     var compact = false
     let action: () -> Void
     @State private var pulse = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 10) {
                 Image(systemName: symbol)
+                    // Call controls keep their size, like the Phone app's (the labels beside them scale).
                     .font(.system(size: compact ? 22 : 28, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: compact ? 64 : 78, height: compact ? 64 : 78)
@@ -932,7 +936,7 @@ private struct CallButton: View {
         .pressable()
         .accessibilityLabel(label)
         .onAppear {
-            guard pulsing else { return }
+            guard pulsing, !reduceMotion else { return }
             withAnimation(.easeOut(duration: 1.3).repeatForever(autoreverses: false)) { pulse = true }
         }
     }
@@ -951,6 +955,7 @@ struct RoundControl: View {
         Button(action: action) {
             Group {
                 if let symbol {
+                    // A call control: fixed size, like the Phone app's.
                     Image(systemName: symbol).font(.system(size: large ? 26 : 18, weight: .semibold)).contentTransition(.symbolEffect(.replace))
                 } else {
                     Text(text ?? "").font(Theme.sans(15, .semibold)).monospacedDigit()

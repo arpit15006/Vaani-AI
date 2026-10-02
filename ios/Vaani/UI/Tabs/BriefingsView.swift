@@ -27,7 +27,7 @@ struct BriefingsView: View {
                         ContentUnavailableView("No briefings yet", systemImage: "text.bubble", description: Text("After each morning call, what she said is kept here, on your iPhone."))
                             .font(Theme.sans(15))
                             .padding(.vertical, 8)
-                            .listRowBackground(Color.white.opacity(0.04))
+                            .listRowBackground(Theme.rowFill)
                     } else if store.hasToday {
                         Label("Today's briefing is on your iPhone", systemImage: "arrow.down.circle.fill")
                             .font(Theme.sans(14, .medium))
@@ -46,7 +46,7 @@ struct BriefingsView: View {
                         Section(group.title) {
                             ForEach(group.calls) { call in
                                 NavigationLink(value: call.id) { HistoryRow(call: call) }
-                                    .listRowBackground(Color.white.opacity(0.04))
+                                    .listRowBackground(Theme.rowFill)
                                     .swipeActions {
                                         Button("Delete", systemImage: "trash", role: .destructive) { withAnimation { store.delete(call.id) } }
                                     }
@@ -63,11 +63,11 @@ struct BriefingsView: View {
                         }
                         .font(Theme.sans(15))
                         .accessibilityElement(children: .combine)
-                        .listRowBackground(Color.white.opacity(0.04))
+                        .listRowBackground(Theme.rowFill)
                         Button("Delete all saved briefings", role: .destructive) { confirmClear = true }
                             .font(Theme.sans(15, .medium))
                             .frame(minHeight: 44)
-                            .listRowBackground(Color.white.opacity(0.04))
+                            .listRowBackground(Theme.rowFill)
                     } footer: {
                         Text("Briefings are downloaded before each call so it starts instantly, even offline. Downloads you never played go after three days, and history after two months. Deleting only affects this iPhone.")
                             .font(Theme.sans(12))
@@ -231,6 +231,8 @@ struct CallDetailView: View {
 /// "TUE / 29" in a small tile.
 private struct DayBadge: View {
     let date: Date
+    /// Grows with the text inside it.
+    @ScaledMetric(relativeTo: .title3) private var side: CGFloat = 46
 
     var body: some View {
         VStack(spacing: 0) {
@@ -241,7 +243,7 @@ private struct DayBadge: View {
                 .font(Theme.sans(20, .semibold))
                 .foregroundStyle(Theme.text)
         }
-        .frame(width: 46, height: 46)
+        .frame(minWidth: side, minHeight: side)
         .background(RoundedRectangle(cornerRadius: 12).fill(Theme.raised))
     }
 }

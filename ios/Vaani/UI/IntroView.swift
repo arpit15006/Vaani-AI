@@ -90,7 +90,7 @@ struct IntroView: View {
                     Text(current == count - 1 ? "Get started" : "Next")
                         .contentTransition(.interpolate)
                     Image(systemName: "arrow.right")
-                        .font(.system(size: 15, weight: .semibold))
+                        .scaledSystemFont(15, .semibold)
                 }
                 .font(Theme.sans(17, .semibold))
                 .foregroundStyle(Theme.ink)
@@ -114,6 +114,7 @@ private struct IntroPage<Hero: View>: View {
     let detail: String
     @ViewBuilder var hero: Hero
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
@@ -123,7 +124,8 @@ private struct IntroPage<Hero: View>: View {
                     .frame(minHeight: geo.size.height * (textSize.isAccessibilitySize ? 0.2 : 0.32), maxHeight: geo.size.height * 0.58)
                     .frame(maxWidth: .infinity)
                     .scrollTransition(.interactive) { view, phase in
-                        view.offset(x: phase.value * -90).scaleEffect(1 - abs(phase.value) * 0.08)
+                        // Parallax as pages move; with Reduce Motion, none.
+                        view.offset(x: reduceMotion ? 0 : phase.value * -90).scaleEffect(reduceMotion ? 1 : 1 - abs(phase.value) * 0.08)
                     }
                 VStack(alignment: .leading, spacing: 12) {
                     Eyebrow(text: eyebrow)
@@ -143,7 +145,7 @@ private struct IntroPage<Hero: View>: View {
                 .padding(.horizontal, 26)
                 .layoutPriority(1)
                 .scrollTransition(.interactive) { view, phase in
-                    view.offset(x: phase.value * 40).opacity(1 - abs(phase.value) * 1.4)
+                    view.offset(x: reduceMotion ? 0 : phase.value * 40).opacity(1 - abs(phase.value) * 1.4)
                 }
                 // Clear of the page dots and the Next button over the bottom.
                 Spacer(minLength: 150)
@@ -225,7 +227,7 @@ private struct CallsPage: View {
                         }
                         Spacer()
                         Image(systemName: "bell.slash.fill")
-                            .font(.system(size: 15))
+                            .scaledSystemFont(15)
                             .foregroundStyle(Theme.secondary)
                             .symbolEffect(.wiggle, options: .repeat(.periodic(delay: 1.4)), isActive: active)
                     }
@@ -286,9 +288,9 @@ private struct MattersPage: View {
                 ForEach(Array(cards.enumerated()), id: \.offset) { index, card in
                     HStack(spacing: 12) {
                         Image(systemName: card.symbol)
-                            .font(.system(size: 14, weight: .semibold))
+                            .scaledSystemFont(14, .semibold)
                             .foregroundStyle(Theme.attention)
-                            .frame(width: 34, height: 34)
+                            .frame(minWidth: 34, minHeight: 34)
                             .background(Circle().fill(Theme.attention.opacity(0.14)))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(card.title).font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text).lineLimit(1)

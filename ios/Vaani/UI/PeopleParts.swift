@@ -16,10 +16,10 @@ struct WhatsAppButton: View {
                 Label(label, systemImage: "paperplane.fill")
                     .font(Theme.sans(14, .semibold))
                     // Dark on WhatsApp green: about 10:1 (white was under 2:1).
-                    .foregroundStyle(Theme.ink)
+                    .foregroundStyle(Theme.onWhatsApp)
                     .padding(.horizontal, 16)
                     .frame(minHeight: 44)
-                    .background(Capsule().fill(Color(red: 0.145, green: 0.827, blue: 0.4)))
+                    .background(Capsule().fill(Theme.whatsApp))
             }
             .pressable()
             .accessibilityHint("Opens WhatsApp with the message ready to send")
@@ -120,10 +120,10 @@ struct OutboundCallRow: View {
     var body: some View {
         HStack(spacing: 14) {
             Image(systemName: call.symbol)
-                .font(.system(size: 15))
+                .scaledSystemFont(15)
                 .foregroundStyle(call.tint)
                 .symbolEffect(.pulse, options: .repeating, isActive: call.status == "calling")
-                .frame(width: 34, height: 34)
+                .frame(minWidth: 34, minHeight: 34)
                 .background(Circle().fill(Theme.raised))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
@@ -482,7 +482,8 @@ struct NewContactSheet: View {
                 .foregroundStyle(Theme.text)
                 .focused($focus, equals: field)
                 .padding(.horizontal, 14)
-                .frame(height: 48)
+                .padding(.vertical, 12)
+                .frame(minHeight: 48)
                 .background(RoundedRectangle(cornerRadius: 14).fill(Theme.raised))
                 .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(focus == field ? Theme.live.opacity(0.8) : .clear, lineWidth: 1))
                 .animation(.smooth(duration: 0.2), value: focus)

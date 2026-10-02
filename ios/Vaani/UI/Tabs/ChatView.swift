@@ -133,7 +133,7 @@ struct ChatView: View {
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: idea.symbol)
-                                .font(.system(size: 14, weight: .semibold))
+                                .scaledSystemFont(14, .semibold)
                                 .foregroundStyle(Theme.secondary)
                                 .accessibilityHidden(true)
                             Text(idea.text)
@@ -238,9 +238,9 @@ struct ChatView: View {
                 .padding(.vertical, 10)
                 .background(
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(LinearGradient(colors: [Color(white: 0.2), Color(white: 0.155)], startPoint: .top, endPoint: .bottom))
+                        .fill(LinearGradient(colors: [Theme.bubble, Theme.bubbleEdge], startPoint: .top, endPoint: .bottom))
                 )
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 0.5))
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.5))
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, 56)
                 .accessibilityLabel("You: \(message.text)")
@@ -289,7 +289,7 @@ struct ChatView: View {
     private func noteText(_ message: ChatSession.Message) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: "exclamationmark.circle.fill")
-                .font(.system(size: 15))
+                .scaledSystemFont(15)
                 .foregroundStyle(Theme.attention)
                 .accessibilityHidden(true)
             Text(message.text)
@@ -355,11 +355,11 @@ struct ChatView: View {
                     .accessibilityLabel("Message")
                 Button(action: toggleDictation) {
                     Image(systemName: dictating ? "waveform" : "mic.fill")
-                        .font(.system(size: 17, weight: .semibold))
+                        .scaledSystemFont(17, .semibold)
                         .foregroundStyle(dictating ? Theme.answer : Theme.secondary)
                         .symbolEffect(.variableColor.iterative, isActive: dictating && !reduceMotion)
                         .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 44, height: 48)
+                        .frame(minWidth: 44, minHeight: 48)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(dictating ? "Stop dictation" : "Dictate")
@@ -380,12 +380,12 @@ struct ChatView: View {
             if stop { stopAnswer() } else { send() }
         } label: {
             Image(systemName: stop ? "stop.fill" : "arrow.up")
-                .font(.system(size: stop ? 13 : 16, weight: .bold))
+                .scaledSystemFont(stop ? 13 : 16, .bold)
                 .foregroundStyle(on ? Theme.ink : Theme.tertiary)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 36, height: 36)
-                .background(Circle().fill(on ? Theme.text : Color.white.opacity(0.08)))
-                .frame(width: 44, height: 48)
+                .frame(minWidth: 36, minHeight: 36)
+                .background(Circle().fill(on ? Theme.text : Theme.fill))
+                .frame(minWidth: 44, minHeight: 48)
                 .contentShape(Rectangle())
         }
         .pressable()
@@ -518,7 +518,7 @@ private struct RichText: View {
                             .padding(12)
                     }
                     .scrollIndicators(.hidden)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.05)))
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.rowFill))
                 }
             }
         }
@@ -659,7 +659,7 @@ private struct TypingDots: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 34)
-        .background(Capsule().fill(Color.white.opacity(0.06)))
+        .background(Capsule().fill(Theme.fill))
         .accessibilityHidden(true)
     }
 }
@@ -704,9 +704,9 @@ private struct ChangeCard: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "checkmark.shield.fill")
-                    .font(.system(size: 15, weight: .semibold))
+                    .scaledSystemFont(15, .semibold)
                     .foregroundStyle(Theme.live)
-                    .frame(width: 34, height: 34)
+                    .frame(minWidth: 34, minHeight: 34)
                     .background(Circle().fill(Theme.live.opacity(0.14)))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 5) {
@@ -788,16 +788,16 @@ private struct ChangeCard: View {
 private struct WhatsAppCard: View {
     let url: String
     let summary: String
-    private static let green = Color(red: 0.145, green: 0.827, blue: 0.4)
+    private static let green = Theme.whatsApp
 
     var body: some View {
         if let link = URL(string: url) {
             Link(destination: link) {
                 HStack(spacing: 12) {
                     Image(systemName: "paperplane.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.ink)
-                        .frame(width: 36, height: 36)
+                        .scaledSystemFont(15, .semibold)
+                        .foregroundStyle(Theme.onWhatsApp)
+                        .frame(minWidth: 36, minHeight: 36)
                         .background(Circle().fill(Self.green))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
@@ -811,7 +811,7 @@ private struct WhatsAppCard: View {
                     }
                     Spacer(minLength: 0)
                     Image(systemName: "arrow.up.right")
-                        .font(.system(size: 13, weight: .bold))
+                        .scaledSystemFont(13, .bold)
                         .foregroundStyle(Theme.tertiary)
                         .accessibilityHidden(true)
                 }

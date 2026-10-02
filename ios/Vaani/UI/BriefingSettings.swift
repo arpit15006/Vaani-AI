@@ -59,7 +59,7 @@ struct BriefingCard: View {
                             } label: {
                                 HStack(spacing: 4) {
                                     Text(rules[section.id]?.name ?? "Every day")
-                                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold))
+                                    Image(systemName: "chevron.up.chevron.down").scaledSystemFont(11, .semibold)
                                 }
                                 .font(Theme.sans(14, .medium))
                                 .foregroundStyle(rules[section.id] == .never ? Theme.tertiary : Theme.text)
@@ -89,6 +89,7 @@ struct BriefingCard: View {
                                 }
                                 .pressable()
                                 .accessibilityLabel("Call back after \(m) minutes")
+                                .accessibilityAddTraits(on ? .isSelected : [])
                             }
                         }
                         .transition(.opacity.combined(with: .move(edge: .top)))
@@ -155,9 +156,9 @@ private struct SectionRow<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 14) {
             Image(systemName: symbol)
-                .font(.system(size: 15))
+                .scaledSystemFont(15)
                 .foregroundStyle(tint)
-                .frame(width: 34, height: 34)
+                .frame(minWidth: 34, minHeight: 34)
                 .background(Circle().fill(Theme.raised))
             Text(name).font(Theme.sans(16, .medium)).foregroundStyle(Theme.text)
             Spacer()

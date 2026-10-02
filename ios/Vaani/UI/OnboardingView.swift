@@ -222,7 +222,7 @@ struct CodeField: View {
                         .animation(.spring(response: 0.3, dampingFraction: 0.55), value: digit)
                         .overlay {
                             if busy {
-                                RoundedRectangle(cornerRadius: 16).fill(.white.opacity(0.04))
+                                RoundedRectangle(cornerRadius: 16).fill(Theme.rowFill)
                             }
                         }
                 }

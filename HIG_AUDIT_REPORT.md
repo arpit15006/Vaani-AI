@@ -41,6 +41,8 @@ Contrast figures below are computed from `Shared/Theme.swift`. ink = (5,5,5), ra
   - **(a) Minimum.** Move every Theme colour into asset-catalog colour sets with dark, light and high-contrast variants, keeping the current dark look as the default. The app stays dark, but the colours adapt to Increase Contrast and the HIG's colour rule is met.
   - **(b) Full.** Also drop the dark lock so the app follows the system appearance. That needs a light palette designed for it, which is a visible change.
   - I recommend (a) now and (b) as a separate project.
+- [x] **Fixed (batch 2), option (a):** 17 colours in `ios/Shared/Colors.xcassets` (compiled into the app and the widget extension), each with light, dark, light Increase Contrast and dark Increase Contrast variants. `Theme` reads them by name. `AccentColor` has the same four variants. Interface fills (row backgrounds, chips, separators, code blocks) are tokens now (`rowFill`, `fill`, `hairline`). The orb, glows and the scanner's dimming are artwork and stay the same in every appearance. Every text colour is at least 4.5:1 on every surface in all four modes (computed). The app stays dark in-app. **The widget and Live Activity now fully follow the system appearance:** the widget supports full colour (light and dark), accented (clear and tinted Home Screens, with `widgetAccentable` groups and a tile-less mark) and vibrant (Lock Screen and StandBy); the Live Activity's Lock Screen uses the light/dark assets. Previews were added for every widget family and for the Live Activity's Lock Screen and Dynamic Island. **Not yet seen on a device or in the canvas.**
+- **Planned follow-up, option (b):** let the app follow the system light/dark setting (drop `UIUserInterfaceStyle = Dark` and `.preferredColorScheme(.dark)`). The light palette already exists in the assets; it needs a design pass in light mode, including the orb, the backdrop glow and the launch colour.
 
 ### H-02 · Tertiary text is below 4.5:1
 - **Severity:** High · **Screens:** All (section labels, footers, field labels, captions)
@@ -48,6 +50,7 @@ Contrast figures below are computed from `Shared/Theme.swift`. ink = (5,5,5), ra
 - **What's wrong:** It reaches 4.30:1 on the page background and **3.59:1** on raised surfaces, at 11–13 pt.
 - **Rule:** 2.1: "Up to 17 pt — All — 4.5:1"; "If default colors don't meet minimum contrast, at least provide a higher-contrast scheme when Increase Contrast is on."
 - **Fix:** Raise tertiary to about 0.55 grey (≥ 4.5:1 on raised) in the new colour asset, with a lighter Increase Contrast variant. The look barely changes.
+- [x] **Fixed (batch 2):** tertiary is now 138 grey in dark mode (≥ 4.94:1 on every surface; was 3.59), 178 in Increase Contrast (7.3:1), and 98 / 70 in light (≥ 4.83:1 / 7.48:1).
 
 ### H-03 · Icon and code text don't scale with Dynamic Type
 - **Severity:** High · **Screens:** All, plus the widget
@@ -55,6 +58,7 @@ Contrast figures below are computed from `Shared/Theme.swift`. ink = (5,5,5), ra
 - **What's wrong:** Fixed point sizes ignore the text-size setting, so meaningful icons (send, mic, chevrons, call controls) stay small while their labels grow. The widget's text is fixed.
 - **Rule:** 2.17: "Increase the size of meaningful interface icons as font size increases (SF Symbols scale automatically)." 5.10 Widgets: "widgets support Dynamic Type sizes Large to AX5 when you use Font (system) or custom(_:size:)."
 - **Fix:** Replace `.system(size:)` with text-style fonts (`.font(.body)`, `.imageScale`) or `@ScaledMetric` sizes, and make `Theme.mono` use `.system(.body, design: .monospaced)`. The look stays the same at the default size.
+- [x] **Fixed (batch 2):** 39 icon fonts now use `scaledSystemFont` (an `@ScaledMetric` size relative to the matching text style), and their circle containers use minimum frames so they grow too. `Theme.mono` uses the monospaced text style. The four call controls (Answer, Decline, End and the round call buttons) keep a fixed size, like the Phone app's (2.17: "Prioritize important content when responding to text-size changes"); their labels scale.
 
 ### H-04 · Fixed frames crop text at large sizes
 - **Severity:** High · **Screens:** New contact, Ring message, Briefings history
@@ -62,6 +66,7 @@ Contrast figures below are computed from `Shared/Theme.swift`. ink = (5,5,5), ra
 - **What's wrong:** At large text sizes the text is clipped or overlaps.
 - **Rule:** 2.10 Layout: "Be prepared for text-size changes (Dynamic Type)… let rows/containers grow so text isn't cropped or overlapping."
 - **Fix:** Use `minHeight` instead of a fixed height, and `@ScaledMetric` for the badge size.
+- [x] **Fixed (batch 2):** the text fields use `minHeight` plus vertical padding; `DayBadge` uses an `@ScaledMetric` side.
 
 ### H-05 · Selected state isn't exposed to VoiceOver on custom choices
 - **Severity:** High · **Screens:** Briefings, Voice picker, Ring sound picker
@@ -69,6 +74,7 @@ Contrast figures below are computed from `Shared/Theme.swift`. ink = (5,5,5), ra
 - **What's wrong:** VoiceOver users can't tell which option is chosen. Sighted users see it only through fill or colour.
 - **Rule:** 2.1: "Describe your interface and content for VoiceOver." 2.4: "Don't rely solely on color to differentiate objects…".
 - **Fix:** Add `.accessibilityAddTraits(isChosen ? .isSelected : [])`, and hide the decorative checkmark image from VoiceOver.
+- [x] **Fixed (batch 2):** `.isSelected` on the snooze minutes and on the voice and sound rows; decorative checkmark and play images are hidden from VoiceOver; the rows have hints.
 
 ### H-06 · Repeating and decorative motion ignores Reduce Motion
 - **Severity:** High · **Screens:** Scanner, Call (ringing), Intro, Call (attention), Smart wake
@@ -76,6 +82,7 @@ Contrast figures below are computed from `Shared/Theme.swift`. ink = (5,5,5), ra
 - **What's wrong:** These animations keep running when Reduce Motion is on. Orb, Chat and the typing dots already handle it.
 - **Rule:** 2.1: "Respond to Reduce Motion by reducing automatic and repetitive animations (zooming, scaling, peripheral motion)… Replace x-, y-, z-axis transitions with fades."
 - **Fix:** Read `accessibilityReduceMotion` in each: stop the repeating sweep and pulse, swap slide and scale for fades, and drop the parallax.
+- [x] **Fixed (batch 2):** the scanner sweep and the Answer pulse don't run with Reduce Motion, attention cards fade without sliding, the smart wake symbol doesn't pulse, and the intro's parallax and scale are off (the fade remains).
 
 ### H-07 · Liquid Glass on content cards ⚠︎ Needs your OK
 - **Severity:** High · **Screens:** Today, Briefings, Settings, Chat, Call, Intro, Onboarding

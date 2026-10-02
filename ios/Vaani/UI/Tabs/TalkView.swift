@@ -334,9 +334,9 @@ struct TalkView: View {
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "text.bubble.fill")
-                    .font(.system(size: 16, weight: .semibold))
+                    .scaledSystemFont(16, .semibold)
                     .foregroundStyle(Theme.text)
-                    .frame(width: 34, height: 34)
+                    .frame(minWidth: 34, minHeight: 34)
                     .background(Circle().fill(Theme.raised))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
@@ -373,6 +373,7 @@ struct TalkView: View {
                     session?.end()
                 } label: {
                     Image(systemName: "xmark")
+                        // A call control: fixed size, like the Phone app's.
                         .font(.system(size: 22, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 64, height: 64)

@@ -22,9 +22,9 @@ struct RingCard: View {
                 } label: {
                     HStack(spacing: 14) {
                         Image(systemName: "bell.and.waves.left.and.right.fill")
-                            .font(.system(size: 16))
+                            .scaledSystemFont(16)
                             .foregroundStyle(Theme.text)
-                            .frame(width: 34, height: 34)
+                            .frame(minWidth: 34, minHeight: 34)
                             .background(Circle().fill(Theme.raised))
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Sound").font(Theme.sans(13)).foregroundStyle(Theme.tertiary)
@@ -59,7 +59,8 @@ struct RingCard: View {
                         }
                     }
                     .padding(.horizontal, 14)
-                    .frame(height: 48)
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 48)
                     .background(RoundedRectangle(cornerRadius: 14).fill(Theme.raised))
                     .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(editing ? Theme.live.opacity(0.8) : .clear, lineWidth: 1))
                     .animation(.smooth(duration: 0.2), value: editing)
@@ -177,12 +178,14 @@ struct RingSoundPicker: View {
                 }
                 Spacer()
                 if selected == sound {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.text).transition(.scale.combined(with: .opacity))
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.text).transition(.scale.combined(with: .opacity)).accessibilityHidden(true)
                 }
             }
             .animation(.snappy, value: selected)
         }
-        .listRowBackground(Color.white.opacity(0.04))
+        .listRowBackground(Theme.rowFill)
+        .accessibilityAddTraits(selected == sound ? .isSelected : [])
+        .accessibilityHint("Selects this sound and plays a preview")
     }
 
     /// A few seconds of the sound. The iPhone default can't be played by apps, so there's nothing to preview.

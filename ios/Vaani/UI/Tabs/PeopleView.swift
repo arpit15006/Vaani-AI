@@ -71,18 +71,18 @@ struct PeopleView: View {
                         .buttonStyle(.glass)
                     }
                     .padding(.vertical, 4)
-                    .listRowBackground(Color.white.opacity(0.04))
+                    .listRowBackground(Theme.rowFill)
                 } else if app.voice == nil {
                     HStack(spacing: 10) {
                         ProgressView()
                         Text("Checking…").font(Theme.sans(15)).foregroundStyle(Theme.secondary)
                     }
-                    .listRowBackground(Color.white.opacity(0.04))
+                    .listRowBackground(Theme.rowFill)
                 } else if let voice = app.voice, !voice.available, conversations.isEmpty {
                     Text(voice.reason ?? "Vaani can't reach people for this account yet.")
                         .font(Theme.sans(15))
                         .foregroundStyle(Theme.secondary)
-                        .listRowBackground(Color.white.opacity(0.04))
+                        .listRowBackground(Theme.rowFill)
                 } else if conversations.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("No conversations yet").font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text)
@@ -91,7 +91,7 @@ struct PeopleView: View {
                             .foregroundStyle(Theme.secondary)
                     }
                     .padding(.vertical, 6)
-                    .listRowBackground(Color.white.opacity(0.04))
+                    .listRowBackground(Theme.rowFill)
                 }
                 ForEach(conversations) { call in
                     VStack(alignment: .leading, spacing: 0) {
@@ -106,7 +106,7 @@ struct PeopleView: View {
                             WhatsAppButton(url: url, label: "Send the confirmation").padding(.leading, 48).padding(.bottom, 10)
                         }
                     }
-                    .listRowBackground(Color.white.opacity(0.04))
+                    .listRowBackground(Theme.rowFill)
                 }
             } header: {
                 Text("Conversations")
@@ -123,7 +123,7 @@ struct PeopleView: View {
                     Text("No one yet. Add someone and she can reach them for you.")
                         .font(Theme.sans(14))
                         .foregroundStyle(Theme.secondary)
-                        .listRowBackground(Color.white.opacity(0.04))
+                        .listRowBackground(Theme.rowFill)
                 } else {
                     FlowLayout(spacing: 8, centered: false) {
                         ForEach(app.contacts) { c in
@@ -131,7 +131,7 @@ struct PeopleView: View {
                         }
                     }
                     .padding(.vertical, 6)
-                    .listRowBackground(Color.white.opacity(0.04))
+                    .listRowBackground(Theme.rowFill)
                 }
                 HStack(spacing: 10) {
                     Button {

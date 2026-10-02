@@ -61,7 +61,7 @@ struct VoicePickerView: View {
                     ProgressView()
                     Text("Checking the realistic voices…").font(Theme.sans(15)).foregroundStyle(Theme.secondary)
                 }
-                .listRowBackground(Color.white.opacity(0.04))
+                .listRowBackground(Theme.rowFill)
             }
         } else if let realistic, !realistic.voices.isEmpty {
             Section {
@@ -78,7 +78,7 @@ struct VoicePickerView: View {
         } else if let reason = realistic?.reason ?? realisticProblem {
             Section("Realistic · ElevenLabs") {
                 Text(reason).font(Theme.sans(14)).foregroundStyle(Theme.secondary)
-                    .listRowBackground(Color.white.opacity(0.04))
+                    .listRowBackground(Theme.rowFill)
             }
         }
     }
@@ -120,7 +120,7 @@ struct VoicePickerView: View {
                 }
                 Spacer()
                 if chosen == id {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.live).transition(.scale.combined(with: .opacity))
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.live).transition(.scale.combined(with: .opacity)).accessibilityHidden(true)
                 } else {
                     Button {
                         playSample(v)
@@ -135,7 +135,8 @@ struct VoicePickerView: View {
             }
             .animation(.snappy, value: chosen)
         }
-        .listRowBackground(Color.white.opacity(chosen == id ? 0.08 : 0.04))
+        .listRowBackground(chosen == id ? Theme.fill : Theme.rowFill)
+        .accessibilityAddTraits(chosen == id ? .isSelected : [])
     }
 
     /// ElevenLabs' own sample of the voice: no credits used.
@@ -186,13 +187,17 @@ struct VoicePickerView: View {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(Theme.text)
                         .transition(.scale.combined(with: .opacity))
+                        .accessibilityHidden(true)
                 } else {
                     Image(systemName: "play.circle")
                         .foregroundStyle(Theme.tertiary)
+                        .accessibilityHidden(true)
                 }
             }
             .animation(.snappy, value: chosen)
         }
-        .listRowBackground(Color.white.opacity(0.04))
+        .listRowBackground(Theme.rowFill)
+        .accessibilityAddTraits(chosen == v.id ? .isSelected : [])
+        .accessibilityHint("Selects this voice and plays a sample")
     }
 }

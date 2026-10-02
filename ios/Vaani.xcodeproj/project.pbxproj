@@ -47,6 +47,7 @@
 		77F7FB4B4C4CDB8EDF705B83 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6570C174A52F05BACE829A4 /* Theme.swift */; };
 		79D0FF347C7CC487AD30CC01 /* LiveListener.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7233B83A0ED227FF14B69947 /* LiveListener.swift */; };
 		7B07DDDEDD8770EFF29B406B /* vaani-ring.caf in Resources */ = {isa = PBXBuildFile; fileRef = 14460C3130B448DCC4CB38E1 /* vaani-ring.caf */; };
+		7B685C901B6D4EB72DC79972 /* Colors.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F60F093E11A1924F31D6E7BF /* Colors.xcassets */; };
 		7B775E697D51CBCFF454F181 /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBCDB19B9C2E396A22DCD22F /* AboutView.swift */; };
 		7ECDCB3A70EC9DCE6D347CCF /* Replies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B101E0CC63072400E09FC3D /* Replies.swift */; };
 		8A9D4CAD99C2D2A7802552C6 /* CallLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21BC23C294CA437A2152D86B /* CallLiveActivity.swift */; };
@@ -62,6 +63,7 @@
 		B0738C0C254158795ADE28A0 /* NextCallWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8A7422A202428959B2DE770 /* NextCallWidget.swift */; };
 		C6A3EB0DCDC9BA9852B1A215 /* TalkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F8050FE012B2A16F0EBFC16 /* TalkView.swift */; };
 		C728687F2698C4F1F4EC218B /* Geist.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 24A7247C6EBFD1AB56E4E99F /* Geist.ttf */; };
+		C8DA13F9D53AD4618537F848 /* Colors.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F60F093E11A1924F31D6E7BF /* Colors.xcassets */; };
 		D4CEF6E4FDE39D87DA574EE6 /* CallManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AB6418339325FB91162C1AE /* CallManager.swift */; };
 		DA40541258C775F0ACE1272A /* vaani-sunrise.caf in Resources */ = {isa = PBXBuildFile; fileRef = BB5F70BDC807264FE50485C7 /* vaani-sunrise.caf */; };
 		DC1D731AE94BEB62ACF6E151 /* Sample.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3697FBAF3AFA4AA4C383FA60 /* Sample.swift */; };
@@ -163,8 +165,9 @@
 		E6570C174A52F05BACE829A4 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		E707ED344A18F2E7FE50AA2D /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		EEEF1A9A95DED86FF4DC25B1 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		F60F093E11A1924F31D6E7BF /* Colors.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Colors.xcassets; sourceTree = "<group>"; };
 		FBCDB19B9C2E396A22DCD22F /* AboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
-		"TEMP_A5520A71-DE7A-47D9-AC60-22799A581996" /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		"TEMP_861D3F6A-9579-4261-B786-278D1D1630DD" /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -278,6 +281,7 @@
 			isa = PBXGroup;
 			children = (
 				487A73929D30619269A4559E /* CallActivity.swift */,
+				F60F093E11A1924F31D6E7BF /* Colors.xcassets */,
 				E6570C174A52F05BACE829A4 /* Theme.swift */,
 				B8A408E8EEABD5C253B205CB /* WidgetSnapshot.swift */,
 			);
@@ -350,10 +354,10 @@
 			path = Tabs;
 			sourceTree = "<group>";
 		};
-		"TEMP_F2CC0C73-C504-4AFA-B99B-8EEDA5A1E7BA" /* ios */ = {
+		"TEMP_DAC87F10-4F62-4FF5-8541-C7969D426EF3" /* ios */ = {
 			isa = PBXGroup;
 			children = (
-				"TEMP_A5520A71-DE7A-47D9-AC60-22799A581996" /* Signing.xcconfig */,
+				"TEMP_861D3F6A-9579-4261-B786-278D1D1630DD" /* Signing.xcconfig */,
 			);
 			path = ios;
 			sourceTree = "<group>";
@@ -442,6 +446,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				8D9D824495D3A39237BC3D76 /* Assets.xcassets in Resources */,
+				7B685C901B6D4EB72DC79972 /* Colors.xcassets in Resources */,
 				8F2A20887DFE24B7AC879679 /* Geist-OFL.txt in Resources */,
 				163489E517DEC27E70A79CA8 /* Geist.ttf in Resources */,
 				E4166A5E2AA3FBBF3B603170 /* Orbitron-OFL.txt in Resources */,
@@ -458,6 +463,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C8DA13F9D53AD4618537F848 /* Colors.xcassets in Resources */,
 				27397C7D5B6E50565337BFE8 /* Geist-OFL.txt in Resources */,
 				C728687F2698C4F1F4EC218B /* Geist.ttf in Resources */,
 				33F51F1C0DB49A645F8B4879 /* Orbitron-OFL.txt in Resources */,
@@ -605,7 +611,7 @@
 		};
 		9B0EF7115618DB06A7AE60C7 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_A5520A71-DE7A-47D9-AC60-22799A581996" /* Signing.xcconfig */;
+			baseConfigurationReference = "TEMP_861D3F6A-9579-4261-B786-278D1D1630DD" /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -674,7 +680,7 @@
 		};
 		9D2003DDC0883D9A98495BD3 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_A5520A71-DE7A-47D9-AC60-22799A581996" /* Signing.xcconfig */;
+			baseConfigurationReference = "TEMP_861D3F6A-9579-4261-B786-278D1D1630DD" /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;

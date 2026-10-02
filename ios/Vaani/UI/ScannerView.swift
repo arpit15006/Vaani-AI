@@ -16,6 +16,7 @@ struct ScannerView: View {
     /// Whether the camera can be used: VisionKit says no until access is granted, so it's asked for here first.
     @State private var available = DataScannerViewController.isAvailable
     @State private var asked = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let side: CGFloat = 260
 
@@ -70,7 +71,8 @@ struct ScannerView: View {
 
             .onAppear {
                 window = rect
-                withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) { sweep = true }
+                // The sweeping line is decoration: with Reduce Motion it stays still.
+                if !reduceMotion { withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) { sweep = true } }
             }
             .onChange(of: geo.size) { _, _ in window = rect }
         }
@@ -79,7 +81,7 @@ struct ScannerView: View {
         VStack {
             HStack {
                 Button(action: onCancel) {
-                    Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).frame(width: 46, height: 46)
+                    Image(systemName: "xmark").scaledSystemFont(17, .semibold).frame(minWidth: 46, minHeight: 46)
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel("Close")
@@ -89,9 +91,9 @@ struct ScannerView: View {
                     setTorch(torch)
                 } label: {
                     Image(systemName: torch ? "flashlight.on.fill" : "flashlight.off.fill")
-                        .font(.system(size: 17, weight: .semibold))
+                        .scaledSystemFont(17, .semibold)
                         .foregroundStyle(torch ? Theme.attention : Theme.text)
-                        .frame(width: 46, height: 46)
+                        .frame(minWidth: 46, minHeight: 46)
                         .contentTransition(.symbolEffect(.replace))
                 }
                 .glassEffect(.regular.interactive(), in: .circle)

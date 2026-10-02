@@ -4,18 +4,32 @@ import SwiftUI
 /// greys for everything secondary and a soft light at the top.
 /// Colour is rare and means something: green to answer, red to hang up,
 /// amber for "needs attention", and the site's cool blue for live moments.
+///
+/// Every colour is an asset (Shared/Colors.xcassets) with light, dark and Increase Contrast variants.
+/// The app itself stays dark for now; the widget and Live Activity follow the system appearance.
 nonisolated enum Theme {
-    static let ink = Color(red: 0.02, green: 0.02, blue: 0.02)
-    static let surface = Color(red: 0.075, green: 0.075, blue: 0.075)
-    static let raised = Color(red: 0.11, green: 0.11, blue: 0.11)
-    static let hairline = Color.white.opacity(0.09)
-    static let text = Color(red: 0.98, green: 0.98, blue: 0.98)
-    static let secondary = Color(red: 0.64, green: 0.64, blue: 0.64)
-    static let tertiary = Color(red: 0.45, green: 0.45, blue: 0.45)
-    static let live = Color(red: 0.098, green: 0.686, blue: 0.992) // the landing page's glass blue
-    static let answer = Color(red: 0.2, green: 0.78, blue: 0.35)
-    static let hangUp = Color(red: 1.0, green: 0.27, blue: 0.23)
-    static let attention = Color(red: 1.0, green: 0.72, blue: 0.24)
+    static let ink = Color("VaaniInk")
+    static let surface = Color("VaaniSurface")
+    static let raised = Color("VaaniRaised")
+    static let hairline = Color("VaaniHairline")
+    static let text = Color("VaaniText")
+    static let secondary = Color("VaaniSecondary")
+    /// At least 4.5:1 on every surface (it was 3.6:1 on raised cards).
+    static let tertiary = Color("VaaniTertiary")
+    static let live = Color("VaaniLive") // the landing page's glass blue
+    static let answer = Color("VaaniAnswer")
+    static let hangUp = Color("VaaniHangUp")
+    static let attention = Color("VaaniAttention")
+    /// A faint lift for list rows and chips.
+    static let rowFill = Color("VaaniRowFill")
+    /// A light fill for quiet controls and code blocks.
+    static let fill = Color("VaaniFill")
+    /// WhatsApp's own green, and the dark label that reads on it (10.3:1).
+    static let whatsApp = Color("VaaniWhatsApp")
+    static let onWhatsApp = Color("VaaniOnWhatsApp")
+    /// Your messages in chat: a raised bubble with a slight fall-off.
+    static let bubble = Color("VaaniBubble")
+    static let bubbleEdge = Color("VaaniBubbleEdge")
 
     /// Geist at the given default size. It scales with Dynamic Type along the curve of the text style
     /// that size matches (a 34 pt title grows like Large Title, 13 pt like Footnote), not all like Body.
@@ -130,6 +144,24 @@ struct Eyebrow: View {
     }
 }
 
+/// A system font (for SF Symbols, mostly) at a default size that grows with Dynamic Type along the
+/// curve of the matching text style, so meaningful icons keep pace with the text beside them.
+struct ScaledSystemFont: ViewModifier {
+    @ScaledMetric private var size: CGFloat
+    let weight: Font.Weight
+    let design: Font.Design
+
+    init(size: CGFloat, weight: Font.Weight, design: Font.Design) {
+        _size = ScaledMetric(wrappedValue: size, relativeTo: Theme.textStyle(for: size))
+        self.weight = weight
+        self.design = design
+    }
+
+    func body(content: Content) -> some View {
+        content.font(.system(size: size, weight: weight, design: design))
+    }
+}
+
 /// A screen laid out to fit without scrolling scrolls at the accessibility text sizes instead, so the
 /// largest text is never capped or cut off.
 struct ScrollsAtAccessibilitySizes: ViewModifier {
@@ -145,6 +177,11 @@ struct ScrollsAtAccessibilitySizes: ViewModifier {
 }
 
 extension View {
+    /// See `ScaledSystemFont`.
+    func scaledSystemFont(_ size: CGFloat, _ weight: Font.Weight = .regular, design: Font.Design = .default) -> some View {
+        modifier(ScaledSystemFont(size: size, weight: weight, design: design))
+    }
+
     /// See `ScrollsAtAccessibilitySizes`.
     func scrollsAtAccessibilitySizes() -> some View { modifier(ScrollsAtAccessibilitySizes()) }
 

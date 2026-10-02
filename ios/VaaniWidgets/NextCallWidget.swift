@@ -50,9 +50,17 @@ nonisolated struct NextCallProvider: TimelineProvider {
     }
 }
 
+/// Full colour (light or dark Home Screen), accented (clear and tinted Home Screens: two groups, each
+/// given one solid colour, the accent group marked with `widgetAccentable`), or vibrant (Lock Screen,
+/// StandBy at night: monochrome on the wallpaper). The layout is the same; only the colour treatment changes.
 struct NextCallView: View {
     let entry: NextCallEntry
     @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetRenderingMode) private var mode
+
+    /// In accented and vibrant modes every view becomes one solid colour, so the mark is drawn
+    /// without its tile (a filled tile would swallow the V).
+    private var fullColor: Bool { mode == .fullColor }
 
     private var s: WidgetSnapshot { entry.snapshot }
     /// The call time, if it's still ahead at this entry's moment.
@@ -74,17 +82,18 @@ struct NextCallView: View {
     private var small: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                VaaniMark(size: 18)
+                VaaniMark(size: 18, tile: fullColor)
                 Text(s.enabled ? "Next call" : "Morning call")
                     .font(Theme.sans(12, .medium))
                     .foregroundStyle(Theme.secondary)
             }
+            .widgetAccentable()
             Spacer(minLength: 6)
             timeBlock(size: 38)
             Spacer(minLength: 6)
             if let first = items.first {
                 HStack(alignment: .top, spacing: 6) {
-                    Circle().fill(Theme.attention).frame(width: 6, height: 6).padding(.top, 5)
+                    Circle().fill(Theme.attention).frame(width: 6, height: 6).padding(.top, 5).widgetAccentable()
                     Text(first.title)
                         .font(Theme.sans(12, .medium))
                         .foregroundStyle(Theme.text)
@@ -104,9 +113,10 @@ struct NextCallView: View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 6) {
-                    VaaniMark(size: 18)
+                    VaaniMark(size: 18, tile: fullColor)
                     Text("Vaani").font(Theme.display(13)).foregroundStyle(Theme.text)
                 }
+                .widgetAccentable()
                 Spacer(minLength: 6)
                 timeBlock(size: 40)
                 Text(whenText)
@@ -121,8 +131,9 @@ struct NextCallView: View {
                             .font(Theme.sans(12, .semibold))
                             .foregroundStyle(Theme.ink)
                             .padding(.horizontal, 12)
-                            .frame(height: 28)
-                            .background(Capsule().fill(Theme.text))
+                            .frame(minHeight: 28)
+                            // Tinted as the accent in accented mode, so the label (the primary colour) stays readable on it.
+                            .background(Capsule().fill(Theme.text).widgetAccentable())
                     }
                 }
             }
@@ -141,7 +152,7 @@ struct NextCallView: View {
                 } else {
                     ForEach(Array(items.prefix(2).enumerated()), id: \.offset) { _, item in
                         HStack(alignment: .top, spacing: 7) {
-                            Circle().fill(Theme.attention).frame(width: 6, height: 6).padding(.top, 5)
+                            Circle().fill(Theme.attention).frame(width: 6, height: 6).padding(.top, 5).widgetAccentable()
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(item.title).font(Theme.sans(12, .semibold)).foregroundStyle(Theme.text).lineLimit(1)
                                 Text(item.detail).font(Theme.sans(11)).foregroundStyle(Theme.secondary).lineLimit(2)
@@ -196,15 +207,15 @@ struct NextCallView: View {
     private var rectangular: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 4) {
-                Image(systemName: "phone.fill").font(.system(size: 11, weight: .semibold))
+                Image(systemName: "phone.fill").scaledSystemFont(11, .semibold)
                 Text(next.map { "Vaani · \($0.formatted(date: .omitted, time: .shortened))" } ?? "Vaani")
-                    .font(.system(size: 14, weight: .semibold))
+                    .scaledSystemFont(14, .semibold)
             }
             .widgetAccentable()
             if let first = items.first {
-                Text(first.title).font(.system(size: 13)).lineLimit(2)
+                Text(first.title).scaledSystemFont(13).lineLimit(2)
             } else {
-                Text(whenText).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(2)
+                Text(whenText).scaledSystemFont(13).foregroundStyle(.secondary).lineLimit(2)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -218,9 +229,9 @@ struct NextCallView: View {
         ZStack {
             AccessoryWidgetBackground()
             VStack(spacing: 0) {
-                Image(systemName: "phone.fill").font(.system(size: 11, weight: .semibold)).widgetAccentable()
+                Image(systemName: "phone.fill").scaledSystemFont(11, .semibold).widgetAccentable()
                 Text(next.map { $0.formatted(.dateTime.hour(.defaultDigits(amPM: .omitted)).minute()) } ?? "Off")
-                    .font(.system(size: 14, weight: .semibold))
+                    .scaledSystemFont(14, .semibold)
                     .minimumScaleFactor(0.6)
             }
         }
@@ -237,7 +248,33 @@ struct WidgetBackdrop: View {
     }
 }
 
-#Preview(as: .systemMedium) {
+// Every family. Use the canvas's variants (Color Scheme, and the Home Screen appearances
+// Default, Dark, Clear and Tinted) to check light, dark, accented and vibrant rendering.
+#Preview("Small", as: .systemSmall) {
+    NextCallWidget()
+} timeline: {
+    NextCallEntry(date: .now, snapshot: .sample)
+}
+
+#Preview("Medium", as: .systemMedium) {
+    NextCallWidget()
+} timeline: {
+    NextCallEntry(date: .now, snapshot: .sample)
+}
+
+#Preview("Lock Screen: rectangular", as: .accessoryRectangular) {
+    NextCallWidget()
+} timeline: {
+    NextCallEntry(date: .now, snapshot: .sample)
+}
+
+#Preview("Lock Screen: circular", as: .accessoryCircular) {
+    NextCallWidget()
+} timeline: {
+    NextCallEntry(date: .now, snapshot: .sample)
+}
+
+#Preview("Lock Screen: inline", as: .accessoryInline) {
     NextCallWidget()
 } timeline: {
     NextCallEntry(date: .now, snapshot: .sample)
