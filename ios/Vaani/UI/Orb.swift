@@ -15,8 +15,10 @@ struct Orb: View {
     var level: Double = 0
     var size: CGFloat = 220
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let art = OrbArt.current(scheme)
         // Reduce Motion: a slower clock, and everything that moves is held (the glow still follows her voice and yours).
         TimelineView(.animation(minimumInterval: reduceMotion ? 1.0 / 12 : nil)) { timeline in
             let t = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
@@ -29,7 +31,7 @@ struct Orb: View {
                     ForEach(0..<3, id: \.self) { i in
                         let phase = (t / (mode == .ringing ? 1.8 : mode == .thinking ? 1.4 : 2.6) + Double(i) / 3).truncatingRemainder(dividingBy: 1)
                         Circle()
-                            .strokeBorder((mode == .thinking ? Theme.live : Color.white).opacity(0.35 * (1 - phase)), lineWidth: 1.2)
+                            .strokeBorder((mode == .thinking ? Theme.live : art.ring).opacity(0.35 * (1 - phase)), lineWidth: 1.2)
                             .frame(width: size, height: size)
                             .scaleEffect(1 + phase * 0.95)
                     }
@@ -47,19 +49,14 @@ struct Orb: View {
 
                 // Halo: white at rest, a breath of the site's blue while she talks.
                 Circle()
-                    .fill(RadialGradient(colors: [haloColor.opacity(0.28 + energy * 0.35), .clear], center: .center, startRadius: size * 0.2, endRadius: size * 0.95))
+                    .fill(RadialGradient(colors: [haloColor(art).opacity((mode == .speaking || mode == .listening ? 0.28 : art.haloStrength) + energy * 0.35), .clear], center: .center, startRadius: size * 0.2, endRadius: size * 0.95))
                     .frame(width: size * 2, height: size * 2)
                     .blur(radius: 12)
 
                 Circle()
                     .fill(
                         RadialGradient(
-                            stops: [
-                                .init(color: Color(white: 0.98), location: 0),
-                                .init(color: Color(white: 0.64), location: 0.42),
-                                .init(color: Color(white: 0.15), location: 0.78),
-                                .init(color: Color(white: 0.04), location: 1),
-                            ],
+                            stops: art.stops,
                             center: UnitPoint(x: 0.3 + 0.03 * sin(t * 0.6), y: 0.3 + 0.03 * cos(t * 0.5)),
                             startRadius: 0,
                             endRadius: size * 0.78
@@ -68,19 +65,19 @@ struct Orb: View {
                     .overlay(
                         // A slow sheen that turns while she speaks.
                         Circle()
-                            .fill(AngularGradient(colors: [.clear, .white.opacity(0.10 + energy * 0.15), .clear, .clear], center: .center, angle: .radians(t * 0.8)))
-                            .blendMode(.plusLighter)
+                            .fill(AngularGradient(colors: [.clear, art.sheen.opacity(0.10 + energy * 0.15), .clear, .clear], center: .center, angle: .radians(t * 0.8)))
+                            .blendMode(art.sheenBlend)
                             .opacity(mode == .speaking ? 1 : 0.35)
                     )
                     .overlay(
                         Ellipse()
-                            .fill(.white.opacity(0.55))
+                            .fill(art.highlight)
                             .frame(width: size * 0.22, height: size * 0.12)
                             .blur(radius: size * 0.04)
                             .offset(x: -size * 0.17, y: -size * 0.24)
                     )
-                    .overlay(Circle().strokeBorder(.white.opacity(0.12), lineWidth: 0.8))
-                    .shadow(color: .black.opacity(0.6), radius: 30, y: 18)
+                    .overlay(Circle().strokeBorder(art.rim, lineWidth: 0.8))
+                    .shadow(color: art.shadow, radius: art.shadowRadius, y: art.shadowY)
                     .frame(width: size, height: size)
                     .scaleEffect(scale)
             }
@@ -89,7 +86,7 @@ struct Orb: View {
         .accessibilityHidden(true)
     }
 
-    private var haloColor: Color { mode == .speaking ? Theme.live : mode == .listening ? Theme.answer : .white }
+    private func haloColor(_ art: OrbArt) -> Color { mode == .speaking ? Theme.live : mode == .listening ? Theme.answer : art.idleHalo }
 
     private func energyNow(_ now: Date) -> Double {
         if mode == .listening { return min(1, level * 1.3) }
@@ -106,4 +103,55 @@ struct Orb: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(Backdrop())
+}
+
+/// How the orb (and the spheres that echo it: the chat avatar, the About credit) is drawn in each
+/// appearance. Dark is the approved look, unchanged. Light has two candidates for H-01(b), chosen
+/// with the temporary `LightArt` switch until one is picked.
+struct OrbArt {
+    var stops: [Gradient.Stop]
+    var sheen: Color
+    var sheenBlend: BlendMode
+    var highlight: Color
+    var rim: Color
+    var shadow: Color
+    var shadowRadius: CGFloat
+    var shadowY: CGFloat
+    /// The halo at rest, and how strong it is before her voice adds to it.
+    var idleHalo: Color
+    var haloStrength: Double
+    /// The rings sent out while calling or connecting.
+    var ring: Color
+
+    static func current(_ scheme: ColorScheme) -> OrbArt {
+        scheme == .dark ? .dark : LightArt.current == .b ? .graphite : .pearl
+    }
+
+    private static func stops(_ values: [(Double, Double)]) -> [Gradient.Stop] {
+        values.map { .init(color: Color(white: $0.0), location: $0.1) }
+    }
+
+    /// The website's graphite pearl on near-black (the approved Dark look).
+    static let dark = OrbArt(
+        stops: stops([(0.98, 0), (0.64, 0.42), (0.15, 0.78), (0.04, 1)]),
+        sheen: .white, sheenBlend: .plusLighter, highlight: .white.opacity(0.55), rim: .white.opacity(0.12),
+        shadow: .black.opacity(0.6), shadowRadius: 30, shadowY: 18,
+        idleHalo: .white, haloStrength: 0.28, ring: .white
+    )
+
+    /// Option A, "Pearl": the same sphere in daylight, light all over, with a soft contact shadow.
+    static let pearl = OrbArt(
+        stops: stops([(1.0, 0), (0.93, 0.42), (0.78, 0.78), (0.66, 1)]),
+        sheen: .white, sheenBlend: .normal, highlight: .white.opacity(0.9), rim: .black.opacity(0.10),
+        shadow: .black.opacity(0.16), shadowRadius: 22, shadowY: 12,
+        idleHalo: Theme.live, haloStrength: 0.10, ring: Theme.text
+    )
+
+    /// Option B, "Graphite": the dark brand sphere kept, standing on light with a tight shadow.
+    static let graphite = OrbArt(
+        stops: stops([(0.98, 0), (0.64, 0.42), (0.15, 0.78), (0.04, 1)]),
+        sheen: .white, sheenBlend: .plusLighter, highlight: .white.opacity(0.55), rim: .black.opacity(0.35),
+        shadow: .black.opacity(0.22), shadowRadius: 14, shadowY: 10,
+        idleHalo: .black, haloStrength: 0.06, ring: Theme.text
+    )
 }

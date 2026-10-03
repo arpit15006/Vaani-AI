@@ -918,6 +918,12 @@ private struct CallButton: View {
     @State private var pulse = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @Environment(\.colorScheme) private var scheme
+
+    /// Light that glows on black reads as a stain on white: in Light, option A keeps a faint glow
+    /// of the button's colour, option B a plain shadow.
+    private var glow: Color { scheme == .dark ? color.opacity(0.45) : LightArt.current == .a ? color.opacity(0.22) : .black.opacity(0.16) }
+
     var body: some View {
         Button(action: action) {
             VStack(spacing: 10) {
@@ -933,7 +939,7 @@ private struct CallButton: View {
                             .scaleEffect(pulse ? 1.45 : 1)
                             .opacity(pulse ? 0 : 1)
                     )
-                    .shadow(color: color.opacity(0.45), radius: 16, y: 6)
+                    .shadow(color: glow, radius: scheme == .dark ? 16 : LightArt.current == .a ? 10 : 8, y: scheme == .dark ? 6 : 4)
                 if !compact {
                     Text(label).font(Theme.sans(14, .medium)).foregroundStyle(Theme.secondary)
                 }

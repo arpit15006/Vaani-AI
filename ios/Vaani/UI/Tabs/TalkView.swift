@@ -5,6 +5,7 @@ import SwiftUI
 /// change back and makes it on your yes. Or "Tap to chat" to type instead.
 struct TalkView: View {
     @Environment(AppState.self) private var app
+    @Environment(\.colorScheme) private var scheme
     @State private var session: CallSession?
     @State private var chat: ChatSession?
     @State private var chatting = false
@@ -378,7 +379,7 @@ struct TalkView: View {
                         .foregroundStyle(.white)
                         .frame(width: 64, height: 64)
                         .background(Circle().fill(Theme.hangUp))
-                        .shadow(color: Theme.hangUp.opacity(0.4), radius: 14, y: 6)
+                        .shadow(color: scheme == .dark ? Theme.hangUp.opacity(0.4) : LightArt.current == .a ? Theme.hangUp.opacity(0.2) : .black.opacity(0.16), radius: scheme == .dark ? 14 : 8, y: scheme == .dark ? 6 : 4)
                 }
                 .pressable()
                 .accessibilityLabel("End conversation")

@@ -43,6 +43,9 @@ final class MainScreensTests: XCTestCase {
         // The right-to-left pseudolanguage: English text, mirrored layout.
         case "rtl": ["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"]
         case "bold": ["-boldText", "YES"]
+        // TEMPORARY (H-01 b, Phase 2): the two light-mode artwork options.
+        case "light-a": ["-lightArt", "a"]
+        case "light-b": ["-lightArt", "b"]
         // Light, Dark and Increase Contrast are device settings: the script sets them with `simctl ui`.
         default: []
         }

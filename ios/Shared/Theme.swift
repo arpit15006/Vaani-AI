@@ -79,17 +79,29 @@ nonisolated enum Theme {
     }
 }
 
+/// TEMPORARY (H-01 option b, Phase 2): two light-mode treatments for the artwork, to compare
+/// side by side. Launch with "-lightArt b" for option B; option A otherwise. Removed once one is chosen.
+enum LightArt {
+    case a, b
+    static var current: LightArt { UserDefaults.standard.string(forKey: "lightArt") == "b" ? .b : .a }
+}
+
 /// The app's backdrop: near-black ink with a soft light at the top, like the website (no grid).
+/// In Light: option A is flat; option B keeps a faint wash of the site's blue at the top.
 struct Backdrop: View {
     var glow: Double = 1
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ZStack {
             Theme.ink
-            RadialGradient(colors: [.white.opacity(0.10 * glow), .clear], center: UnitPoint(x: 0.5, y: -0.05), startRadius: 0, endRadius: 460)
+            RadialGradient(colors: [topLight.opacity(topStrength * glow), .clear], center: UnitPoint(x: 0.5, y: -0.05), startRadius: 0, endRadius: 460)
         }
         .ignoresSafeArea()
     }
+
+    private var topLight: Color { scheme == .dark ? .white : Theme.live }
+    private var topStrength: Double { scheme == .dark ? 0.10 : LightArt.current == .b ? 0.07 : 0 }
 }
 
 /// The Vaani mark (the "V" and two voice bars), drawn from the same geometry as the web logo.

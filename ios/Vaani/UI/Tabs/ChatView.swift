@@ -601,25 +601,22 @@ private struct RichText: View {
 /// The orb, small and still, beside her messages (one moving orb per message would be busy, and costly).
 private struct OrbAvatar: View {
     var size: CGFloat = 24
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let art = OrbArt.current(scheme)
         Circle()
             .fill(
                 RadialGradient(
-                    stops: [
-                        .init(color: Color(white: 0.98), location: 0),
-                        .init(color: Color(white: 0.64), location: 0.42),
-                        .init(color: Color(white: 0.15), location: 0.78),
-                        .init(color: Color(white: 0.04), location: 1),
-                    ],
+                    stops: art.stops,
                     center: UnitPoint(x: 0.3, y: 0.3),
                     startRadius: 0,
                     endRadius: size * 0.78
                 )
             )
-            .overlay(Circle().strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
+            .overlay(Circle().strokeBorder(scheme == .dark ? .white.opacity(0.14) : art.rim, lineWidth: 0.5))
             .frame(width: size, height: size)
-            .background(Circle().fill(.white.opacity(0.10)).blur(radius: 6))
+            .background(Circle().fill(scheme == .dark ? .white.opacity(0.10) : .clear).blur(radius: 6))
             .accessibilityHidden(true)
     }
 }

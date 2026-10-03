@@ -10,6 +10,7 @@ struct IntroView: View {
     @State private var robotReady = false
     @State private var appeared = false
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.colorScheme) private var scheme
     private let count = 3
 
     private var current: Int { page ?? 0 }
@@ -19,7 +20,8 @@ struct IntroView: View {
         switch current {
         case 1: Theme.answer
         case 2: Theme.attention
-        default: .white
+        // White light is invisible on white: in Light, option A lights page one with the site's blue, option B not at all.
+        default: scheme == .dark ? .white : LightArt.current == .a ? Theme.live : .clear
         }
     }
 
@@ -176,6 +178,7 @@ private struct IntroPage<Hero: View>: View {
 // MARK: - 1. Meet Vaani
 
 private struct MeetPage: View {
+    @Environment(\.colorScheme) private var scheme
     @Binding var robotReady: Bool
     var active: Bool
     @State private var hint = false
@@ -184,8 +187,10 @@ private struct MeetPage: View {
         IntroPage(eyebrow: "Meet Vaani", title: "Your voice-first\nassistant.", detail: "Your calendar and inbox, handled by voice in English, Hinglish and more. She never sends or changes anything without your OK.") {
             ZStack {
                 // A studio light, so the black robot reads on black, with the site's blue as a rim.
-                RadialGradient(colors: [.white.opacity(0.20), .white.opacity(0.04), .clear], center: UnitPoint(x: 0.5, y: 0.4), startRadius: 0, endRadius: 260)
-                RadialGradient(colors: [Theme.live.opacity(0.18), .clear], center: UnitPoint(x: 0.5, y: 0.85), startRadius: 0, endRadius: 200)
+                // In Light the robot already reads on white: option A sets it in a soft grey studio light with a faint
+                // blue rim, option B in a wash of the site's blue.
+                RadialGradient(colors: scheme == .dark ? [.white.opacity(0.20), .white.opacity(0.04), .clear] : LightArt.current == .a ? [.black.opacity(0.06), .black.opacity(0.015), .clear] : [Theme.live.opacity(0.12), Theme.live.opacity(0.03), .clear], center: UnitPoint(x: 0.5, y: 0.4), startRadius: 0, endRadius: 260)
+                RadialGradient(colors: [Theme.live.opacity(scheme == .dark ? 0.18 : LightArt.current == .a ? 0.10 : 0.16), .clear], center: UnitPoint(x: 0.5, y: 0.85), startRadius: 0, endRadius: 200)
 
                 if !robotReady {
                     Orb(mode: .connecting, size: 120)
