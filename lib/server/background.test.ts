@@ -46,12 +46,13 @@ describe("inbox triage", () => {
     const unread = session.workspace.inbox.filter((m) => m.unread).sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
     // The phishing email is caught by a code rule, so the model only sees the others.
     const byModel = unread.filter((m) => !/verify your assistant/i.test(m.subject))
-    const { model, calls, prompts } = scriptedGenerateModel(
-      byModel.map((m, i) => (i === 0 ? json({ category: "needs_reply", summary: `About ${m.subject}`, reply: "Thanks, I'll take a look today." }) : json({ category: "fyi", summary: "FYI", reply: null }))),
-    )
+    // All of them in one model call, each numbered by code.
+    const { model, calls, prompts } = scriptedGenerateModel([
+      json({ results: byModel.map((m, i) => (i === 0 ? { n: 1, category: "needs_reply", summary: `About ${m.subject}`, reply: "Thanks, I'll take a look today." } : { n: i + 1, category: "fyi", summary: "FYI", reply: null })) }),
+    ])
     const stats = await triageSession(db, session, { model })
     expect(stats).toMatchObject({ triaged: unread.length, drafts: 1, phishing: 1 })
-    expect(calls()).toBe(byModel.length)
+    expect(calls()).toBe(1)
 
     // The draft is a pending proposal to the original sender, with a code-built summary.
     const draft = await collections(db).proposals.findOne({ sessionId: session._id, source: "triage" })
@@ -65,6 +66,19 @@ describe("inbox triage", () => {
     const again = scriptedGenerateModel([])
     expect((await triageSession(db, session, { model: again.model })).triaged).toBe(0)
     expect((await collections(db).triage.findOne({ emailId: "eml_injection" }))?.category).toBe("phishing")
+  })
+
+  it("an answer for the batch that doesn't add up falls back to one call per email", async () => {
+    const session = await createSession(db, TZ)
+    const unread = session.workspace.inbox.filter((m) => m.unread && !/verify your assistant/i.test(m.subject))
+    const { model, calls } = scriptedGenerateModel([
+      // One email left out, and one that was never given.
+      json({ results: [{ n: 1, category: "fyi", summary: "FYI", reply: null }, { n: 9, category: "urgent", summary: "?", reply: null }] }),
+      ...unread.map(() => json({ category: "fyi", summary: "FYI", reply: null })),
+    ])
+    const stats = await triageSession(db, session, { model })
+    expect(stats).toMatchObject({ triaged: unread.length + 1, failed: 0 })
+    expect(calls()).toBe(1 + unread.length)
   })
 
   it("stops starting new emails once its deadline passes, and leaves them for the next run", async () => {

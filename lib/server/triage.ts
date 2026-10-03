@@ -2,7 +2,7 @@ import type { LanguageModel } from "ai"
 import type { Db } from "mongodb"
 import { rateLimited } from "@/lib/agent/fallback"
 import { getModel } from "@/lib/agent/model"
-import { senderAddress, triageEmail } from "@/lib/agent/triage"
+import { senderAddress, triageEmail, triageEmails, type Triage } from "@/lib/agent/triage"
 import { collections } from "@/lib/db/mongo"
 import type { SessionDoc, TriageDoc } from "@/lib/db/schema"
 import { SESSION_TTL_MS } from "@/lib/db/sessions"
@@ -18,9 +18,10 @@ const MAX_PER_RUN = 5
 export const MAX_TRIAGE_FAILURES = 3
 
 /**
- * Triages this session's unread mail that hasn't been triaged yet: one
- * tool-less model call per email. Replies are drafted into Requests, addressed
- * by code to the original sender; nothing is sent without approval.
+ * Triages this session's unread mail that hasn't been triaged yet: the new ones
+ * together in one tool-less model call, then (for any that didn't come back) one
+ * call each. Replies are drafted into Requests, addressed by code to the original
+ * sender; nothing is sent without approval.
  */
 export async function triageSession(db: Db, session: SessionDoc, opts: { model?: LanguageModel; now?: Date; deadline?: number; max?: number; workspace?: Workspace } = {}) {
   const now = opts.now ?? new Date()
@@ -36,13 +37,25 @@ export async function triageSession(db: Db, session: SessionDoc, opts: { model?:
   const owner = workspace.owner()
   const stats = { triaged: 0, drafts: 0, urgent: 0, phishing: 0, skipped: 0, failed: 0 }
 
+  // All of them in one call when there's time and budget for it; any it can't do go one at a time below.
+  const sorted = new Map<string, Triage>()
+  if (todo.length >= 2 && !(opts.deadline && Date.now() > opts.deadline) && (await backgroundBudget(db, session._id))) {
+    try {
+      const emails = await Promise.all(todo.map((m) => workspace.readEmail(m.id)))
+      for (const [id, t] of await triageEmails(model, emails, owner)) sorted.set(id, t)
+    } catch (err) {
+      if (err instanceof GoogleAuthExpiredError) throw err
+      console.warn("[vaani] triage batch fell back to one at a time:", err instanceof Error ? err.message : err)
+    }
+  }
+
   for (const summary of todo) {
     // Out of time (a briefing waiting on this): the rest are sorted by the code's rules for now, and by the model next run.
     if (opts.deadline && Date.now() > opts.deadline) {
       stats.skipped = todo.length - stats.triaged
       break
     }
-    if (!(await backgroundBudget(db, session._id))) {
+    if (!sorted.has(summary.id) && !(await backgroundBudget(db, session._id))) {
       stats.skipped = todo.length - stats.triaged
       break
     }
@@ -57,7 +70,7 @@ export async function triageSession(db: Db, session: SessionDoc, opts: { model?:
     if (claim.upsertedCount === 0 && (await c.updateOne({ _id, retry: true }, { $unset: { retry: "" } })).modifiedCount === 0) continue
     try {
       const email = await workspace.readEmail(summary.id)
-      const t = await triageEmail(model, email, owner)
+      const t = sorted.get(summary.id) ?? (await triageEmail(model, email, owner))
       let proposalId: string | undefined
       const to = senderAddress(email.from)
       if (t.reply && to && to !== owner.email.toLowerCase() && !isNoReply(to)) {

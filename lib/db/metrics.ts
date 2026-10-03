@@ -11,7 +11,11 @@ export interface Metrics {
   outcomes: { name: string; turns: number }[]
   /** Router split: how many turns each tier took, and what they cost. */
   routes: { name: "light" | "heavy"; turns: number; p50Ms: number | null; p50Tokens: number | null }[]
+  /** Web chat, app chat, Talk and the call: what a turn costs in each, and how often code did the work. */
+  surfaces: { name: Surface; turns: number; p50Ms: number | null; p50Tokens: number | null; modelCalls: number | null; prefetched: number; instant: number }[]
 }
+
+export type Surface = "web" | "app-chat" | "talk" | "call"
 
 /**
  * Aggregate, anonymous numbers over agent_runs for the public metrics page.
@@ -26,6 +30,7 @@ export async function getMetrics(db: Db, days = 7, now = new Date()): Promise<Me
       tools: { _id: string; calls: number }[]
       outcomes: { _id: string; turns: number }[]
       routes: { _id: "light" | "heavy"; turns: number; latency: (number | null)[]; tokens: (number | null)[] }[]
+      surfaces: { _id: Surface; turns: number; latency: (number | null)[]; tokens: (number | null)[]; modelCalls: number | null; prefetched: number; instant: number }[]
     }>([
       { $match: { createdAt: { $gte: since } } },
       {
@@ -61,6 +66,20 @@ export async function getMetrics(db: Db, days = 7, now = new Date()): Promise<Me
             },
             { $sort: { _id: 1 } },
           ],
+          surfaces: [
+            {
+              $group: {
+                _id: { $ifNull: ["$surface", "web"] },
+                turns: { $sum: 1 },
+                latency: { $percentile: { input: "$durationMs", p: [0.5], method: "approximate" } },
+                tokens: { $percentile: { input: { $add: [{ $ifNull: ["$inputTokens", 0] }, { $ifNull: ["$outputTokens", 0] }] }, p: [0.5], method: "approximate" } },
+                modelCalls: { $avg: "$modelCalls" },
+                prefetched: { $sum: { $cond: [{ $ifNull: ["$prefetched", false] }, 1, 0] } },
+                instant: { $sum: { $cond: [{ $eq: ["$modelCalls", 0] }, 1, 0] } },
+              },
+            },
+            { $sort: { turns: -1 } },
+          ],
         },
       },
     ])
@@ -76,6 +95,15 @@ export async function getMetrics(db: Db, days = 7, now = new Date()): Promise<Me
     tools: (result?.tools ?? []).map((t) => ({ name: t._id, calls: t.calls })),
     outcomes: (result?.outcomes ?? []).map((o) => ({ name: o._id, turns: o.turns })),
     routes: (result?.routes ?? []).map((r) => ({ name: r._id, turns: r.turns, p50Ms: r.latency[0] ?? null, p50Tokens: r.tokens[0] ?? null })),
+    surfaces: (result?.surfaces ?? []).map((r) => ({
+      name: r._id,
+      turns: r.turns,
+      p50Ms: r.latency[0] ?? null,
+      p50Tokens: r.tokens[0] ?? null,
+      modelCalls: r.modelCalls === null ? null : Math.round(r.modelCalls * 10) / 10,
+      prefetched: r.prefetched,
+      instant: r.instant,
+    })),
   }
 }
 

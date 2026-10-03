@@ -104,6 +104,48 @@ const median = (xs: number[]) => {
   return s.length ? s[Math.floor(s.length / 2)] : null
 }
 
+const SURFACE_LABELS: Record<Metrics["surfaces"][number]["name"], string> = { web: "Web chat", "app-chat": "iPhone chat", talk: "Talk (voice)", call: "Morning call" }
+
+function Surfaces({ rows }: { rows: Metrics["surfaces"] }) {
+  return (
+    <div className="overflow-x-auto rounded-xl border">
+      <table className="w-full text-sm">
+        <thead className="bg-muted/40 text-left text-muted-foreground">
+          <tr>
+            <th className="px-4 py-2 font-medium">Where</th>
+            <th className="px-4 py-2 text-right font-medium">Turns</th>
+            <th className="px-4 py-2 text-right font-medium">Median time</th>
+            <th className="px-4 py-2 text-right font-medium">Median tokens</th>
+            <th className="px-4 py-2 text-right font-medium">Model calls a turn</th>
+            <th className="px-4 py-2 text-right font-medium">Look-up done by code</th>
+            <th className="px-4 py-2 text-right font-medium">No model needed</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.name} className="border-t">
+              <td className="px-4 py-2">{SURFACE_LABELS[r.name] ?? r.name}</td>
+              <td className="px-4 py-2 text-right tabular-nums">{r.turns}</td>
+              <td className="px-4 py-2 text-right tabular-nums">{seconds(r.p50Ms)}</td>
+              <td className="px-4 py-2 text-right tabular-nums">{compact(r.p50Tokens)}</td>
+              <td className="px-4 py-2 text-right tabular-nums">{r.modelCalls ?? "–"}</td>
+              <td className="px-4 py-2 text-right tabular-nums">{pct(r.prefetched, r.turns)}</td>
+              <td className="px-4 py-2 text-right tabular-nums">{pct(r.instant, r.turns)}</td>
+            </tr>
+          ))}
+          {rows.length === 0 && (
+            <tr>
+              <td colSpan={7} className="px-4 py-3 text-muted-foreground">
+                No turns yet.
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 function Router({ routes, ab }: { routes: Metrics["routes"]; ab: PageData["router"] }) {
   const total = routes.reduce((n, r) => n + r.turns, 0)
   const rows = ab
@@ -341,6 +383,17 @@ export default async function MetricsPage() {
                 </p>
               </div>
               <Router routes={m.routes} ab={data?.router ?? null} />
+            </section>
+
+            <section className="space-y-4">
+              <div>
+                <h2 className="font-medium">Web and app</h2>
+                <p className="text-sm text-muted-foreground">
+                  What a turn costs in each place Vaani is used. When a question plainly needs the calendar, inbox or weather, code looks it up before
+                  the model is asked (one model call instead of two); greetings, sums and the date need no model at all.
+                </p>
+              </div>
+              <Surfaces rows={m.surfaces ?? []} />
             </section>
 
             <section className="space-y-4">

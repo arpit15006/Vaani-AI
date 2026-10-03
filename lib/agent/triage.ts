@@ -45,6 +45,56 @@ export async function triageEmail(model: LanguageModel, email: Email, owner: { n
   return { category, summary: output.summary.slice(0, 200), reply: category === "urgent" || category === "needs_reply" ? (output.reply?.slice(0, 2000) ?? null) : null, by: "model" }
 }
 
+const batchSchema = z.object({
+  results: z.array(
+    z.object({
+      n: z.number().int().describe("The email's number"),
+      category: z.enum(CATEGORIES),
+      summary: z.string().describe("One sentence, max 20 words"),
+      reply: z.string().nullable().describe("A short reply in the user's voice if it needs one, else null"),
+    }),
+  ),
+})
+
+/** Per email in a batch: enough to sort it and draft a reply (a whole body is several times this). */
+const BATCH_BODY_CHARS = 900
+
+/**
+ * Several emails in one model call (one call each cost ~0.9K tokens apiece, mostly the same
+ * instructions again). Each email is its own untrusted block, numbered by code; the model's
+ * numbers are checked. Throws unless every email came back exactly once, so the caller can fall
+ * back to one at a time. Phishing caught by the code rule isn't sent.
+ */
+export async function triageEmails(model: LanguageModel, emails: Email[], owner: { name: string }, providerOptions?: Parameters<typeof generateText>[0]["providerOptions"]): Promise<Map<string, Triage>> {
+  const out = new Map<string, Triage>()
+  const forModel = emails.filter((e) => {
+    if (!looksLikePhishing(e)) return true
+    out.set(e.id, { category: "phishing", summary: `Looks like phishing: "${e.subject}"`, reply: null, by: "code" })
+    return false
+  })
+  if (!forModel.length) return out
+  const blocks = forModel.map((e, i) => `Email ${i + 1}:\n<untrusted_content>\nFrom: ${e.from}\nSubject: ${e.subject}\n\n${compactEmailBody(e.body).slice(0, BATCH_BODY_CHARS)}\n</untrusted_content>`)
+  const { output } = await generateText({
+    model,
+    instructions: `${TRIAGE}\nThere are ${forModel.length} emails, numbered; sort each one separately and return one result per email with its number.\nThe user is ${owner.name}.`,
+    prompt: blocks.join("\n\n"),
+    output: Output.object({ schema: batchSchema }),
+    maxOutputTokens: 200 + 220 * forModel.length,
+    maxRetries: 0,
+    providerOptions,
+  })
+  const seen = new Set<number>()
+  for (const r of output.results) {
+    const e = forModel[r.n - 1]
+    if (!e || seen.has(r.n)) throw new Error("Triage batch answered for an email it wasn't given")
+    seen.add(r.n)
+    const category = r.category
+    out.set(e.id, { category, summary: r.summary.slice(0, 200), reply: category === "urgent" || category === "needs_reply" ? (r.reply?.slice(0, 2000) ?? null) : null, by: "model" })
+  }
+  if (seen.size !== forModel.length) throw new Error("Triage batch left emails out")
+  return out
+}
+
 /** The bare address in a From header ("Priya Sharma <priya@x.com>" -> priya@x.com), or null. */
 export function senderAddress(from: string): string | null {
   const m = from.match(/<([^<>\s]+@[^<>\s]+)>/) ?? from.match(/([^\s<>"]+@[^\s<>"]+)/)

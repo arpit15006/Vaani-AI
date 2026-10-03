@@ -211,6 +211,9 @@ async function turn(req: Request, db: Db, sessionId: string, body: z.infer<typeo
             tools: end.tools,
             outcome: end.outcome,
             route: end.metadata.trace?.route?.route,
+            surface: "web",
+            modelCalls: end.metadata.trace?.steps?.length ?? 0,
+            ...(end.metadata.trace?.prefetched && { prefetched: end.metadata.trace.prefetched }),
           }),
         ])
         if (!kept) console.warn("[vaani] a newer turn took over this chat; the older turn's save was dropped")

@@ -238,7 +238,8 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
   }
   return {
     make_plan: tool({
-      description: "Show the user a short plan before a request that needs 2+ actions. Order: look-ups first, changes last. Then do every look-up and propose all the changes together in one step.",
+      description:
+        'Show the user a short plan before a request that needs 2+ changes. Order: look-ups first, changes last. Then do every look-up and make ONE propose_changes call with all the changes, so the user approves them on one card. Example: "Block Monday 7-9 and email Rahul about it" -> make_plan -> list_emails(query "Rahul") -> propose_changes([create_event {...}, send_email {...}]).',
       inputSchema: z.object({
         goal: z.string().min(3).max(120),
         steps: z
@@ -383,7 +384,7 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
 
     call_contact: tool({
       description:
-        "Reach out to someone for the user: Vaani sends them a link (by email and/or WhatsApp) and they talk to her in the browser. To remind them about a meeting, pass on a message, ask to move a meeting, or ask a question. She reports back and never agrees to anything without the user (user approves the script first). Get the address and number from find_contact.",
+        'Reach out to someone for the user ("tell Priya I\'m late", "ask Rahul if 4 works", even "call Priya"): Vaani sends them a link (by email and/or WhatsApp) and they talk to her in the browser, to be reminded of a meeting, get a message, be asked to move a meeting, or answer a question. She reports back and never agrees to anything without the user. First find_contact for their email and number. Unless the user already said, ask once: "By email, WhatsApp, or both?" (email goes from their Gmail by itself; WhatsApp opens for them to tap Send); offer only what you have an address or number for, and ask for a missing one. Pass both phone and email whenever find_contact gave them (keep them on a retry), and the whole message as you\'d say it out loud, about the user in third person. For a meeting, pass its real id from list_events (look it up first; never a placeholder), set mayReschedule when they may pick another time, and pass wantedTime when the user named the new time. In the message, name days ("Saturday 3 October at 12 pm"), never "today" or "tomorrow": they may open it hours later. The approval card shows the script first. Afterwards say what was sent; never make up what the person said.',
       inputSchema: callContactInput,
       execute: async (input) => {
         if (!deps.outbound) return { unavailable: "Phone calls need a connected Google account with a phone line set up. Offer to email instead." }
@@ -449,7 +450,7 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
 
     create_routine: tool({
       description:
-        "Set up a recurring task (user approves first), e.g. every Friday 17:00 summarise my week. The instruction runs on schedule and the result is sent to the user. Not for one-off reminders.",
+        'Set up a recurring task (user approves first), e.g. "every Friday at 5 summarise my week", "har subah weather batao": the task in the user\'s words. The instruction runs on schedule and the result is sent to the user. Not for one-off reminders (create an event).',
       inputSchema: z.object({
         title: z.string().min(2).max(60),
         instruction: z.string().min(5).max(300).describe("What to do each time, e.g. 'Summarise my meetings this week and email it to me'"),

@@ -177,3 +177,29 @@ describe("when every model is rate-limited", () => {
     await expect(result.text).rejects.toThrow()
   })
 })
+
+describe("reading how long a rate limit asks to wait", () => {
+  const limited = (message: string, headers?: Record<string, string>) =>
+    new APICallError({ message, url: "https://api.groq.com", requestBodyValues: {}, statusCode: 429, responseHeaders: headers, isRetryable: true })
+  it("from the header, or from the message in any of Groq's forms", async () => {
+    const { retryAfterMs } = await import("./fallback")
+    expect(retryAfterMs(limited("x", { "retry-after": "3" }))).toBe(3000)
+    expect(retryAfterMs(limited("Please try again in 2.5s."))).toBe(2500)
+    expect(retryAfterMs(limited("Please try again in 750ms."))).toBe(750)
+    expect(retryAfterMs(limited("Please try again in 7m26.4s. Need more tokens?"))).toBe(446_400)
+    expect(retryAfterMs(limited("Rate limited"))).toBeNull()
+  })
+})
+
+describe("what she says when every model refused", () => {
+  it("a breather for a minute's limit, the real wait for a day's", async () => {
+    const { busyLine } = await import("@/lib/server/call-agent")
+    const { rateLimitWaitMs } = await import("./fallback")
+    const daily = new APICallError({ message: "Rate limit reached ... on tokens per day (TPD) ... Please try again in 9m44.928s.", url: "u", requestBodyValues: {}, statusCode: 429, isRetryable: true })
+    const wrapped = Object.assign(new Error("Failed after 2 attempts"), { lastError: daily })
+    expect(rateLimitWaitMs(wrapped)).toBe(584_928)
+    expect(busyLine(rateLimitWaitMs(wrapped))).toContain("about 10 minutes")
+    expect(busyLine(2_000)).toContain("about a minute")
+    expect(busyLine(null)).toContain("about a minute")
+  })
+})

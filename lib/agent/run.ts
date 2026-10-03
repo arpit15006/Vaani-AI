@@ -16,7 +16,6 @@ import {
 import { estimateTokens, fitHistory, historyBudget, historyDigest } from "./budget"
 import { currentTask } from "./task"
 import { leakGuard } from "./leak-guard"
-import { selectTools } from "./router"
 import { contextNote, INSTRUCTIONS, VOICE_NOTE } from "./instructions"
 import { APPROVAL_REQUIRED, createTools, validateChange, type CallContactInput, type ToolDeps } from "./tools"
 import type { VaaniMetadata, VaaniTrace, VaaniUIMessage } from "./types"
@@ -29,7 +28,8 @@ import { misheardNames } from "@/lib/voice/names"
 import { vocabularyFrom } from "@/lib/voice/streaming"
 import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
 import { quickAnswer, type QuickAnswer } from "@/lib/offline/answer"
-import { instantAnswer, prefetchLookup, prefetchMessages, type Prefetched } from "./prefetch"
+import { prefetchMessages, type Prefetched } from "./prefetch"
+import { planTurn } from "./turn"
 
 /** Demo workspaces can snapshot their state for the client; real accounts can't. */
 type RunWorkspace = Workspace & { snapshot?: () => DemoState }
@@ -287,6 +287,9 @@ export interface RunEnd {
 }
 
 const RATE_LIMITED = "Vaani is at her free-tier limit right now. Please try again in a minute."
+/** A day's budget, not a minute's: "in a minute" would be wrong. */
+const DAILY_LIMITED = "Vaani has used up today's free thinking time. Simple questions (your calendar, the time, a sum) still work; try the rest again later."
+const isBusy = (text: string) => text === RATE_LIMITED || text === DAILY_LIMITED
 /** Shown as the "model" for replies the offline intent model gave. */
 export const QUICK_MODEL = "vaani/offline-intent"
 const TOO_LARGE = "That conversation got too long for Vaani's free tier. Start a new chat (reset) and ask again."
@@ -295,7 +298,7 @@ const GENERIC = "Something went wrong on my side. Please try again."
 function publicError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error)
   // The outer stream re-raises errors the inner stream already sanitised; don't log those twice.
-  if (message === RATE_LIMITED || message === GENERIC || message === TOO_LARGE) return message
+  if (isBusy(message) || message === GENERIC || message === TOO_LARGE) return message
   // Workspace errors are written for people ("No event with id ..."), and the model needs them to recover.
   if (error instanceof WorkspaceError) return message
   // Bad tool input ("Not an email address: ...") only describes what the model wrote; it needs the reason to fix it.
@@ -309,6 +312,7 @@ function publicError(error: unknown): string {
   }
   console.error("[vaani] agent error:", message)
   if (/request too large|413/i.test(message)) return TOO_LARGE
+  if (/tokens per day|\bTPD\b|requests per day|\bRPD\b/i.test(message)) return DAILY_LIMITED
   // Every model busy, down or too slow to answer: the same "try again in a minute" (and the offline answers).
   return /rate.?limit|429|quota|tokens per minute|high demand|overloaded|503|didn't answer within|cannot connect to api/i.test(message) ? RATE_LIMITED : GENERIC
 }
@@ -353,9 +357,23 @@ export async function runVaani(opts: {
 
   // Keep free-tier token usage bounded: recent history only, no old reasoning or tool chatter.
   // What no longer fits is kept as a short digest, so the conversation doesn't lose its thread.
-  // Zero-token tool selection: optional tools only when the request is about them.
-  const offered = selectTools(opts.messages, Object.keys(tools))
   const lastUserMessage = opts.messages.findLast((m) => m.role === "user")
+  // The same decisions as the app (lib/agent/turn.ts): the tools this request can need (with the exchange
+  // before it), an answer by code, or a look-up done first. Shortcuts only for a new message from the user.
+  const textOf = (m?: VaaniUIMessage) => (m?.parts ?? []).map((p) => (p.type === "text" ? p.text : "")).join(" ").trim()
+  const newMessage = opts.messages.at(-1)?.role === "user" ? textOf(opts.messages.at(-1)) : ""
+  const plan = await planTurn({
+    text: textOf(lastUserMessage),
+    before: opts.messages.slice(0, -1).slice(-2).map(textOf).filter(Boolean),
+    lastAssistant: opts.messages.at(-2)?.role === "assistant" ? textOf(opts.messages.at(-2)) : undefined,
+    allTools: Object.keys(tools),
+    used: new Set(opts.messages.flatMap((m) => m.parts.flatMap((p) => (p.type.startsWith("tool-") ? [p.type.slice(5)] : [])))),
+    workspace,
+    timeZone,
+    now: opts.toolDeps?.now?.(),
+    shortcuts: Boolean(newMessage) && opts.prefetch !== false,
+  })
+  const offered = plan.offered
   const fixedNotes = [
     ...(opts.contextNotes ?? []),
     ...[currentTask(opts.messages)].filter(Boolean),
@@ -459,8 +477,7 @@ export async function runVaani(opts: {
       }
 
       // Hi, thanks, a sum, the date: answered exactly by code, with no model call at all.
-      const lastAssistant = opts.messages.at(-2)?.role === "assistant" ? opts.messages.at(-2)!.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ") : undefined
-      const instant = lastText && opts.prefetch !== false ? await instantAnswer({ text: lastText, workspace, timeZone, now: opts.toolDeps?.now?.(), lastAssistant }) : null
+      const { instant } = plan
       if (instant) {
         writer.write({ type: "start", messageMetadata: metadata })
         writer.write({ type: "start-step" })
@@ -471,7 +488,7 @@ export async function runVaani(opts: {
       }
 
       // The look-up the question obviously needs, done by code: the model answers in one call, not two.
-      const pre: Prefetched | null = lastText && opts.prefetch !== false ? await prefetchLookup({ text: lastText, workspace, timeZone, now: opts.toolDeps?.now?.() }) : null
+      const pre: Prefetched | null = plan.pre
       if (pre) trace.prefetched = pre.toolName
 
       const result = streamText({
@@ -640,7 +657,7 @@ export async function runVaani(opts: {
           writer.write({ type: "tool-output-available", toolCallId: pre.toolCallId, output: pre.output })
         }
         // Every model is rate limited and nothing was said yet: a simple look-up can still be answered offline.
-        if (chunk.type === "error" && chunk.errorText === RATE_LIMITED && opts.quickAnswers && !spoke && lastText) {
+        if (chunk.type === "error" && isBusy(chunk.errorText) && opts.quickAnswers && !spoke && lastText) {
           const q = await quickAnswer({ text: lastText, workspace, timeZone, now: opts.toolDeps?.now?.() }).catch(() => null)
           if (q) {
             failed = false

@@ -164,6 +164,13 @@ export function buildRawEmail(msg: { to: string; subject: string; body: string }
   return Buffer.from(mime, "utf8").toString("base64url")
 }
 
+/** A cache shared across requests (lib/server/calendar-cache.ts); a write invalidates it. */
+export interface SharedReadCache {
+  get(key: string): Promise<unknown | null>
+  set(key: string, value: unknown): Promise<void>
+  invalidate(): Promise<void>
+}
+
 /** The user's real Google Calendar and Gmail behind the same interface as the demo. */
 export class GoogleWorkspace implements Workspace {
   readonly kind = "google" as const
@@ -173,7 +180,14 @@ export class GoogleWorkspace implements Workspace {
     private readonly timeZone: string,
     private readonly accessToken: () => Promise<string>,
     private readonly fetchImpl: typeof fetch = fetch,
+    /** Calendar lists shared across requests for a short while. */
+    private readonly shared?: SharedReadCache,
   ) {}
+
+  /** After a calendar change: no request anywhere is served the old list. */
+  private async calendarChanged() {
+    await this.shared?.invalidate().catch((err) => console.warn("[vaani] calendar cache not cleared:", err instanceof Error ? err.message : err))
+  }
 
   owner() {
     return this.account
@@ -261,6 +275,9 @@ export class GoogleWorkspace implements Workspace {
       fields: `items(${EVENT_FIELDS}),nextPageToken`,
       ...(query && { q: query }),
     })
+    const key = params.toString()
+    const hit = await this.shared?.get(key).catch(() => null)
+    if (Array.isArray(hit)) return hit as CalendarEvent[]
     const items: GoogleEvent[] = []
     for (let page = 0, token = ""; page < EVENT_PAGES; page++) {
       const data = await this.call<{ items?: GoogleEvent[]; nextPageToken?: string }>(`${CAL}?${params}${token ? `&pageToken=${encodeURIComponent(token)}` : ""}`)
@@ -270,7 +287,9 @@ export class GoogleWorkspace implements Workspace {
     }
     // Invitations the user declined still come back; they aren't plans, and never clashes.
     const declined = (e: GoogleEvent) => e.attendees?.some((a) => a.self && a.responseStatus === "declined")
-    return items.filter((e) => !declined(e)).map((e) => this.toEvent(e))
+    const events = items.filter((e) => !declined(e)).map((e) => this.toEvent(e))
+    await this.shared?.set(key, events).catch(() => {})
+    return events
   }
 
   async getEvent(id: string): Promise<CalendarEvent> {
@@ -293,6 +312,7 @@ export class GoogleWorkspace implements Workspace {
         ...(attendees.length && { attendees }),
       }),
     })
+    await this.calendarChanged()
     return this.toEvent(created)
   }
 
@@ -307,12 +327,14 @@ export class GoogleWorkspace implements Workspace {
         ...(patch.end && { end: this.toGoogleTime(patch.end) }),
       }),
     })
+    await this.calendarChanged()
     return this.toEvent(updated)
   }
 
   async deleteEvent(id: string): Promise<CalendarEvent> {
     const event = await this.getEvent(id)
     await this.call(`${CAL}/${encodeURIComponent(id)}?sendUpdates=none`, { method: "DELETE" })
+    await this.calendarChanged()
     return event
   }
 

@@ -31,9 +31,13 @@ export function retryAfterMs(error: unknown): number | null {
   const header = error.responseHeaders?.["retry-after"]
   const seconds = header === undefined ? NaN : Number(header)
   if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000)
-  // Otherwise the message says "Please try again in 2.5s" (or 750ms).
-  const m = /try again in ([\d.]+)(ms|s)\b/i.exec(error.message)
-  return m ? Number(m[1]) * (m[2].toLowerCase() === "ms" ? 1 : 1000) : null
+  // Otherwise the message says "Please try again in 2.5s", "750ms" or (a day's budget) "7m26.4s".
+  const m = /try again in ((?:[\d.]+(?:ms|h|m|s))+)/i.exec(error.message)
+  if (!m) return null
+  const unit: Record<string, number> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000 }
+  let ms = 0
+  for (const [, n, u] of m[1].matchAll(/([\d.]+)(ms|h|m|s)/gi)) ms += Number(n) * unit[u.toLowerCase()]
+  return ms
 }
 
 
@@ -44,6 +48,16 @@ export function rateLimited(err: unknown): boolean {
     e = (e.lastError ?? e.cause) as typeof e
   }
   return false
+}
+
+/** How long the refusal behind an error (however wrapped) asks to wait, or null. */
+export function rateLimitWaitMs(err: unknown): number | null {
+  for (let e = err as { lastError?: unknown; cause?: unknown } | undefined, i = 0; e && i < 4; i++) {
+    const ms = retryAfterMs(e)
+    if (ms !== null) return ms
+    e = (e.lastError ?? e.cause) as typeof e
+  }
+  return null
 }
 
 const sleep = (ms: number, signal?: AbortSignal) =>
@@ -82,6 +96,8 @@ export function withFallback(
     timeouts?: { streamStartMs?: number; generateMs?: number }
     /** The longest wait for a rate limit to clear when every model is limited (0: never wait). */
     maxRateLimitWaitMs?: number
+    /** The provider's response headers after each call (rate-limit headroom), and a refusal's. */
+    onHeaders?: (label: string, headers: Record<string, string | undefined> | undefined, refused: boolean, error?: unknown) => void
   } = {},
 ): FallbackModel {
   if (models.length === 0) throw new Error("withFallback needs at least one model")
@@ -145,11 +161,13 @@ export function withFallback(
         const prepared = opts.prepare ? opts.prepare(model, options) : options
         const result = await withDeadline(i, ms, (abortSignal) => call(model, { ...prepared, abortSignal }), options.abortSignal)
         served = label(i)
+        opts.onHeaders?.(label(i), (result as { response?: { headers?: Record<string, string | undefined> } }).response?.headers, false)
         if (isStreamResult(result)) return { ...result, stream: result.stream.pipeThrough(watchForBreak(i)) } as T
         return result
       } catch (error) {
         lastError = error
         waits.push(retryAfterMs(error))
+        if (APICallError.isInstance(error) && error.statusCode === 429) opts.onHeaders?.(label(i), error.responseHeaders, true, error)
         const next = models[i + 1]
         if (!next || !shouldFallBack(error) || options.abortSignal?.aborted) throw error
         hops.push({ from: label(i), to: label(i + 1), status: APICallError.isInstance(error) ? error.statusCode : undefined })

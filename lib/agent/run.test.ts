@@ -960,6 +960,14 @@ describe("grounded answers", () => {
     expect(assistant.parts.some((p) => p.type === "text" && p.text.length > 0)).toBe(true)
   })
 
+  it("an answer to her question keeps the tool it was about (the web chat, like the app)", async () => {
+    const { scriptedStreamModel } = await import("@/lib/test/mock-model")
+    const { model, toolNames } = scriptedStreamModel([{ text: "On it." }])
+    const asked: VaaniUIMessage = { id: "a1", role: "assistant", parts: [{ type: "text", text: "How should I reach Priya: by email, WhatsApp, or both?" }] }
+    await collect(await runVaani({ messages: [user("Remind Priya about the design review"), asked, user("Both")], workspace: new DemoWorkspace(seedDemoState(TZ, NOW), TZ), timeZone: TZ, model, modelId: "mock", toolDeps: { now: () => NOW } }))
+    expect(toolNames[0]).toContain("call_contact")
+  })
+
   it("never prefetches for a change", async () => {
     const { scriptedStreamModel } = await import("@/lib/test/mock-model")
     const { model, prompts } = scriptedStreamModel([{ text: "Which time works?" }])

@@ -81,6 +81,31 @@ describe("GoogleWorkspace calendar", () => {
     expect(calls[0].url.searchParams.get("fields")).toContain("attendees(email,self,responseStatus)")
   })
 
+  it("shares a calendar list across requests, and never serves it after a change", async () => {
+    const event = { id: "e1", summary: "Standup", start: { dateTime: "2026-09-27T04:30:00Z" }, end: { dateTime: "2026-09-27T05:00:00Z" } }
+    const { f, calls } = fakeGoogle({
+      "GET /calendar/v3/calendars/primary/events": () => ({ items: [event] }),
+      "POST /calendar/v3/calendars/primary/events": () => ({ ...event, id: "e2" }),
+    })
+    // The shared cache as the server keeps it: entries under a version that a change bumps.
+    let version = 0
+    const store = new Map<string, unknown>()
+    const shared = {
+      get: async (k: string) => store.get(`${version}:${k}`) ?? null,
+      set: async (k: string, v: unknown) => void store.set(`${version}:${k}`, v),
+      invalidate: async () => void version++,
+    }
+    const request = () => new GoogleWorkspace({ name: "Arpit", email: "arpit@gmail.example" }, "Asia/Kolkata", async () => "token", f, shared)
+    const day = { from: "2026-09-27T00:00", to: "2026-09-27T23:59" }
+    await request().listEvents(day)
+    const again = await request().listEvents(day)
+    expect(again.map((e) => e.id)).toEqual(["e1"])
+    expect(calls.filter((c) => c.method === "GET")).toHaveLength(1)
+    await request().createEvent({ title: "New", start: "2026-09-27T18:00", end: "2026-09-27T18:30" })
+    await request().listEvents(day)
+    expect(calls.filter((c) => c.method === "GET")).toHaveLength(2)
+  })
+
   it("creates events in the user's timezone without emailing attendees", async () => {
     const { f, calls } = fakeGoogle({
       "POST /calendar/v3/calendars/primary/events": () => ({

@@ -2,7 +2,8 @@ import { createCerebras } from "@ai-sdk/cerebras"
 import { createGoogleGenerativeAI } from "@ai-sdk/google"
 import { createGroq } from "@ai-sdk/groq"
 import type { LanguageModelV4, LanguageModelV4CallOptions } from "@ai-sdk/provider"
-import { withFallback, type FallbackModel } from "./fallback"
+import { retryAfterMs, withFallback, type FallbackModel } from "./fallback"
+import { byHeadroom, noteHeaders, noteRefused } from "./headroom"
 
 // Every free tier has its own per-minute and per-day budget, so chaining
 // providers multiplies capacity: a 429 on one hops straight to the next.
@@ -85,6 +86,8 @@ export function getModel(opts: { privateData: boolean; route?: "light" | "heavy"
     if (light) entries = [light, ...entries.filter((e) => e !== light)]
   }
   if (entries.length === 0) throw new Error("No language model is configured")
+  // A model whose per-minute budget can't take a call right now goes behind one that can.
+  entries = byHeadroom(entries, (e) => e.label)
   return withFallback(
     entries.map((e) => e.model),
     {
@@ -95,6 +98,7 @@ export function getModel(opts: { privateData: boolean; route?: "light" | "heavy"
       },
       ...(opts.background && { maxRateLimitWaitMs: 0 }),
       ...(opts.generateMs && { timeouts: { generateMs: opts.generateMs } }),
+      onHeaders: (label, headers, refused, error) => (refused ? noteRefused(label, retryAfterMs(error)) : noteHeaders(label, headers)),
       onFallback: (from, to, error) =>
         console.warn(`[vaani] ${from} unavailable (${(error as { statusCode?: number }).statusCode}), falling back to ${to}`),
     },

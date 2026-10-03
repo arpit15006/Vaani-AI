@@ -50,6 +50,12 @@ export interface RunDoc {
   outcome: "completed" | "awaiting-approval" | "error" | "aborted" | "unverified-claim"
   /** Model tier picked by the router (absent when it was off). */
   route?: "light" | "heavy"
+  /** Where the turn came from (absent: the web chat, which logged before this field existed). */
+  surface?: "web" | "app-chat" | "talk" | "call"
+  /** Model calls the turn made (0 for an instant answer by code). */
+  modelCalls?: number
+  /** The look-up done by code before the model was asked, if any. */
+  prefetched?: string
   createdAt: Date
   expiresAt: Date
 }

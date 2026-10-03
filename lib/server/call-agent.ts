@@ -8,14 +8,16 @@ import { isStepCount, streamText, type LanguageModel, type Tool, type ToolSet } 
 import type { Db } from "mongodb"
 import { contextNote, INSTRUCTIONS } from "@/lib/agent/instructions"
 import { leakGuard } from "@/lib/agent/leak-guard"
-import { rateLimited } from "@/lib/agent/fallback"
+import { rateLimited, rateLimitWaitMs } from "@/lib/agent/fallback"
 import { getModel } from "@/lib/agent/model"
-import { instantAnswer, modelOutput, prefetchLookup, prefetchMessages } from "@/lib/agent/prefetch"
+import { modelOutput, prefetchMessages } from "@/lib/agent/prefetch"
 import { proposingTools } from "@/lib/agent/proposals"
-import { routeTurn, selectToolsForText } from "@/lib/agent/router"
+import { routeTurn } from "@/lib/agent/router"
+import { planTurn } from "@/lib/agent/turn"
 import { claimsUnperformedAction, withContext } from "@/lib/agent/run"
 import { createTools } from "@/lib/agent/tools"
 import { collections } from "@/lib/db/mongo"
+import { recordRun } from "@/lib/db/runs"
 import { hitLimit } from "@/lib/db/rate-limit"
 import type { ProposalDoc, SessionDoc } from "@/lib/db/schema"
 import { quickAnswer } from "@/lib/offline/answer"
@@ -168,28 +170,36 @@ export async function* callAgentTurn(
   // Earlier turns, with what was looked up on them back in place: no looking the same person up every turn.
   const turns = opts.history.slice(-HISTORY_TURNS).filter((t) => t.text.trim())
   const recalled = await recallHistory(db, session._id, mode, turns, now.getTime())
-  // Only the tools this request can need (every schema is sent on every step): what they just said, with the
-  // exchange before it, so a short answer like "Both" still gets the tool the question was about.
-  const recent = [...turns.slice(-2).map((t) => t.text), text].join("\n")
-  const offered = selectToolsForText(recent, Object.keys(tools), recalled.tools)
+  // The same decisions as the web chat (lib/agent/turn.ts): the tools this request can need (with the exchange
+  // before it, so "Both" keeps the tool the question was about), an answer by code, or a look-up done first.
+  // No shortcuts during the briefing (its questions are about what she read) or while a change waits for a yes.
+  const plan = await planTurn({
+    text,
+    before: turns.slice(-2).map((t) => t.text),
+    lastAssistant: turns.findLast((t) => t.role === "assistant")?.text,
+    allTools: Object.keys(tools),
+    used: recalled.tools,
+    workspace: ctx.workspace,
+    timeZone: opts.timeZone,
+    now: opts.now,
+    shortcuts: !heard && !opts.pending?.ids.length && opts.prefetch !== false,
+  })
+  const { offered, instant, pre } = plan
   // Simple look-ups go to the small model first, so both models' per-minute budgets get used.
   const route = routeTurn([{ id: "turn", role: "user", parts: [{ type: "text", text }] }] as Parameters<typeof routeTurn>[0]).route
   const lookups: Lookup[] = []
-  // Hi, thanks, a sum, the date: answered exactly by code, with no model call at all.
-  // Not during the briefing (its questions are about what she read) or while a change waits for a yes.
-  const instant =
-    heard || opts.pending?.ids.length || opts.prefetch === false
-      ? null
-      : await instantAnswer({ text, workspace: ctx.workspace, timeZone: opts.timeZone, now: opts.now, lastAssistant: turns.findLast((t) => t.role === "assistant")?.text })
+  // What each turn cost, in the same log as the web chat's (the /metrics page).
+  const startedAt = Date.now()
+  const called: { name: string; state: string }[] = []
+  const log = (r: { model: string; inputTokens: number | null; outputTokens: number | null; modelCalls: number; outcome: "completed" | "awaiting-approval" | "error" | "aborted" | "unverified-claim"; prefetched?: string }) =>
+    recordRun(db, { sessionId: session._id, chatId: `app:${mode}`, durationMs: Date.now() - startedAt, tools: called, route, surface: SURFACE[mode], ...r }).catch(() => {})
   if (instant) {
     const line = mode === "chat" ? instant.text : cleanForSpeech(instant.text)
     for (const s of takeSentences(line, true).sentences) yield { type: "say", text: s }
     yield { type: "done", text: line, via: "offline" }
+    await log({ model: "offline", inputTokens: 0, outputTokens: 0, modelCalls: 0, outcome: "completed" })
     return
   }
-  // The look-up the question obviously needs, done by code: the model answers in one call, not two.
-  // Not when a briefing is in play (a follow-up about it may not be a calendar question at all).
-  const pre = heard || opts.prefetch === false ? null : await prefetchLookup({ text, workspace: ctx.workspace, timeZone: opts.timeZone, now: opts.now })
   const preMessages = pre ? await prefetchMessages(pre, tools as Record<string, Tool>) : []
   if (pre) {
     lookups.push({ id: pre.toolCallId, tool: pre.toolName, input: pre.input, output: await modelOutput(pre, tools as Record<string, Tool>), at: Date.now() })
@@ -215,9 +225,12 @@ export async function* callAgentTurn(
     return sentences.map(cleanForSpeech).filter(Boolean)
   }
 
+  const model = opts.model ?? getModel({ privateData: Boolean(session.google), route })
+  const servedBy = () => (typeof model === "object" && "servedBy" in model ? (model as { servedBy(): string }).servedBy() : typeof model === "string" ? model : model.modelId)
+  let usage: { inputTokens: number | null; outputTokens: number | null; modelCalls: number } = { inputTokens: null, outputTokens: null, modelCalls: 0 }
   try {
     const result = streamText({
-      model: opts.model ?? getModel({ privateData: Boolean(session.google), route }),
+      model,
       instructions: INSTRUCTIONS + MODE_TEXT[mode],
       messages,
       tools,
@@ -238,6 +251,7 @@ export async function* callAgentTurn(
           yield { type: "say", text: s }
         }
       } else if (part.type === "tool-call") {
+        called.push({ name: part.toolName, state: "called" })
         if (WRITES.has(part.toolName)) wrote = true
         if (UNTRUSTED_READS.has(part.toolName)) await markUntrusted(db, session._id, now)
         if (!announced && !spoken) {
@@ -260,6 +274,8 @@ export async function* callAgentTurn(
       spoken += `${s} `
       yield { type: "say", text: s }
     }
+    const [total, steps] = await Promise.all([result.totalUsage, result.steps]).catch(() => [null, []] as const)
+    usage = { inputTokens: total?.inputTokens ?? null, outputTokens: total?.outputTokens ?? null, modelCalls: steps.length }
   } catch (err) {
     if (opts.signal?.aborted) return
     failed = err
@@ -273,16 +289,18 @@ export async function* callAgentTurn(
       ? cleanForSpeech(q.text)
       : failed
         ? rateLimited(failed)
-          ? "I've had a lot of requests in the last minute, so I need a short breather. Ask me again in about a minute and I'll pick up where we left off."
+          ? busyLine(rateLimitWaitMs(failed))
           : "Sorry, I'm having trouble thinking right now. Could you try that again in a moment?"
         : "Sorry, I didn't get that. Could you say it again?"
     for (const s of takeSentences(line, true).sentences) yield { type: "say", text: s }
     yield { type: "done", text: line, via: q ? "offline" : "none" }
+    await log({ model: q ? "offline" : servedBy(), ...usage, outcome: opts.signal?.aborted ? "aborted" : "error", prefetched: pre?.toolName })
     return
   }
 
   // Honesty: "I've moved it" with no change made (and none waiting for a yes) never stands.
-  if (!made.length && !wrote && claimsUnperformedAction({ parts: [{ type: "text", text: spoken }] })) {
+  const corrected = !made.length && !wrote && claimsUnperformedAction({ parts: [{ type: "text", text: spoken }] })
+  if (corrected) {
     const fix = isHinglish(text) ? "Ek correction: maine abhi tak kuch nahi kiya hai. Boliye to main kar deti hoon." : "Sorry, a correction: I haven't actually done that yet. Say it again and I'll set it up for your OK."
     spoken += ` ${fix}`
     yield { type: "say", text: fix }
@@ -302,7 +320,10 @@ export async function* callAgentTurn(
   // Kept for the next turns, found again by what was said (the phone sends the conversation back as text).
   if (lookups.length) await saveLookups(db, session._id, mode, text, spoken.trim(), lookups)
   yield { type: "done", text: spoken.trim(), via: "model" }
+  await log({ model: servedBy(), ...usage, outcome: made.length ? "awaiting-approval" : corrected ? "unverified-claim" : "completed", prefetched: pre?.toolName })
 }
+
+const SURFACE: Record<AgentMode, "app-chat" | "talk" | "call"> = { chat: "app-chat", talk: "talk", call: "call" }
 
 /** Remembers that other people's words were just read, so the next turns can't save memories on their say-so. */
 async function markUntrusted(db: Db, sessionId: string, now: Date) {
@@ -312,6 +333,14 @@ async function markUntrusted(db: Db, sessionId: string, now: Date) {
 }
 
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1)
+
+/** Every model refused: a minute's limit is a breather; a day's says how long, and what still works. */
+export function busyLine(waitMs: number | null): string {
+  if (waitMs === null || waitMs <= 90_000) return "I've had a lot of requests in the last minute, so I need a short breather. Ask me again in about a minute and I'll pick up where we left off."
+  const minutes = Math.ceil(waitMs / 60_000)
+  const when = minutes < 60 ? `about ${minutes} minutes` : `about ${Math.round(minutes / 60)} hour${Math.round(minutes / 60) === 1 ? "" : "s"}`
+  return `I've used up my free thinking time for today. Simple things like the time or a sum still work; for the rest, try again in ${when}.`
+}
 
 
 /**
