@@ -4,8 +4,9 @@
 #
 #   ios/scripts/hig-screenshots.sh [output folder]
 #
-# Configurations: default, ax5 (largest accessibility size), contrast (Dark + Increase Contrast),
-# rtl (right-to-left pseudolanguage), bold (Bold Text). The app is dark in-app, so every run is Dark.
+# Configurations: light, light-contrast (Light + Increase Contrast), dark, dark-contrast, and in Dark:
+# ax5 (largest accessibility size), rtl (right-to-left pseudolanguage), bold (Bold Text).
+# The app follows the system appearance, so each run sets the simulator's.
 set -euo pipefail
 setopt null_glob
 cd "$(dirname "$0")/.."
@@ -25,22 +26,23 @@ DERIVED="$(cd .. && pwd)/.build/hig-tests"
 xcodebuild -project Vaani.xcodeproj -scheme Vaani -destination "id=$UDID" -derivedDataPath "$DERIVED" build-for-testing -quiet
 
 run() { # config test
-  xcrun simctl ui "$UDID" increase_contrast "$([[ $1 == contrast ]] && echo enabled || echo disabled)"
+  xcrun simctl ui "$UDID" appearance "$([[ $1 == light* ]] && echo light || echo dark)"
+  xcrun simctl ui "$UDID" increase_contrast "$([[ $1 == *contrast ]] && echo enabled || echo disabled)"
   TEST_RUNNER_SHOT_DIR="$OUT" TEST_RUNNER_SHOT_CONFIG="$1" xcodebuild -project Vaani.xcodeproj -scheme Vaani \
     -destination "id=$UDID" -derivedDataPath "$DERIVED" test-without-building \
     -test-timeouts-enabled YES -maximum-test-execution-time-allowance 600 \
     -only-testing:"VaaniUITests/MainScreensTests/$2" -resultBundlePath "$DERIVED/result-$1.xcresult" 2>&1 \
     | grep -E "error:|failed|passed|Test Suite .* (passed|failed)|XCTAssert" || true
 }
-# CONFIGS="ax5 bold" runs only those.
-for config in ${=CONFIGS:-default ax5 contrast rtl bold}; do
+# CONFIGS="light dark" runs only those.
+for config in ${=CONFIGS:-light light-contrast dark dark-contrast ax5 rtl bold}; do
   rm -rf "$DERIVED/result-$config.xcresult"
   case $config in
-    default) run default testMainScreensDefaultSize ;;
     ax5) run ax5 testMainScreensAX5 ;;
     *) run "$config" testConfiguredScreenshots ;;
   esac
 done
 xcrun simctl ui "$UDID" increase_contrast disabled
+xcrun simctl ui "$UDID" appearance dark
 xcrun simctl shutdown "$UDID"
 echo "Screenshots in $OUT"

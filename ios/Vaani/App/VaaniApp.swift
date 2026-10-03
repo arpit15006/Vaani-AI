@@ -14,7 +14,6 @@ struct VaaniApp: App {
                 .environment(\.legibilityWeight, UserDefaults.standard.bool(forKey: "boldText") ? .bold : nil)
                 #endif
                 .environment(app)
-                .preferredColorScheme(.dark)
                 .tint(Theme.text)
                 .onReceive(NotificationCenter.default.publisher(for: .vaaniCallRequested)) { _ in app.takeCallRequest() }
                 .onChange(of: phase) { _, now in

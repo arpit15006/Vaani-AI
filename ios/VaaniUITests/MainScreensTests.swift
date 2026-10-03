@@ -8,7 +8,7 @@ import XCTest
 /// every primary action reachable at AX5.
 ///
 /// `scripts/hig-screenshots.sh` also runs `testConfiguredScreenshots` for other configurations
-/// (Increase Contrast, right to left, Bold Text) and saves the images as files.
+/// (Light and Dark, each with and without Increase Contrast; right to left; Bold Text) and saves the images as files.
 final class MainScreensTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -24,7 +24,8 @@ final class MainScreensTests: XCTestCase {
         try walk(config: "ax5", arguments: Self.ax5)
     }
 
-    /// Only when the screenshot script asks (`SHOT_CONFIG`): contrast, rtl or bold.
+    /// Only when the screenshot script asks (`SHOT_CONFIG`): light, light-contrast, dark, dark-contrast, rtl or bold.
+    /// Appearance and Increase Contrast are device settings: the script sets them with `simctl ui`.
     func testConfiguredScreenshots() throws {
         guard let config = ProcessInfo.processInfo.environment["SHOT_CONFIG"], !config.isEmpty else {
             throw XCTSkip("Run by scripts/hig-screenshots.sh")
@@ -42,7 +43,7 @@ final class MainScreensTests: XCTestCase {
         // The right-to-left pseudolanguage: English text, mirrored layout.
         case "rtl": ["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"]
         case "bold": ["-boldText", "YES"]
-        // Increase Contrast is a device setting: the script turns it on with `simctl ui`.
+        // Light, Dark and Increase Contrast are device settings: the script sets them with `simctl ui`.
         default: []
         }
     }
