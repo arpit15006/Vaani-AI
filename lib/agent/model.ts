@@ -70,8 +70,14 @@ export const MODEL_LABELS = CHAIN.map((c) => c.label)
  * With privateData (a real Google account), providers that may train on
  * free-tier prompts are left out.
  */
-export function getModel(opts: { privateData: boolean; route?: "light" | "heavy" }): FallbackModel {
+export function getModel(opts: { privateData: boolean; route?: "light" | "heavy"; background?: boolean; generateMs?: number }): FallbackModel {
   let entries = CHAIN.filter((c) => !(opts.privateData && c.trainsOnFreeTierData))
+  // Work nobody is waiting on (sorting mail, summaries) never touches the big model: its per-minute
+  // budget is kept for the call and the chat. When the rest are busy, it stops and tries next run.
+  if (opts.background) {
+    const small = entries.filter((e) => e.label !== "groq/gpt-oss-120b")
+    if (small.length) entries = small
+  }
   if (opts.route === "light") {
     // Same chain, small model first: the big model's quota is kept for hard turns
     // but still backs up the small one if it's rate limited.
@@ -87,6 +93,8 @@ export function getModel(opts: { privateData: boolean; route?: "light" | "heavy"
         const entry = entries.find((e) => e.model === model)!
         return { ...options, providerOptions: { ...options.providerOptions, ...entry.providerOptions } }
       },
+      ...(opts.background && { maxRateLimitWaitMs: 0 }),
+      ...(opts.generateMs && { timeouts: { generateMs: opts.generateMs } }),
       onFallback: (from, to, error) =>
         console.warn(`[vaani] ${from} unavailable (${(error as { statusCode?: number }).statusCode}), falling back to ${to}`),
     },

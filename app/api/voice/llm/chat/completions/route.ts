@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto"
+import { after } from "next/server"
 import { collections, getDb } from "@/lib/db/mongo"
 import { jsonError } from "@/lib/server/http"
 import { toolSecret } from "@/lib/server/outbound"
@@ -9,6 +10,8 @@ export const maxDuration = 60
 const GROQ = "https://api.groq.com/openai/v1/chat/completions"
 const MODEL = () => process.env.VOICE_AGENT_MODEL || "openai/gpt-oss-120b"
 const FALLBACK = "openai/gpt-oss-20b"
+/** How long a model may take to start answering before the next one is asked. */
+const START_MS = 8_000
 /** Only the fields Groq's chat completions take; anything else the agent platform adds is dropped. */
 const KEEP = ["messages", "tools", "tool_choice", "temperature", "max_tokens", "max_completion_tokens", "top_p", "stop", "seed", "stream_options", "parallel_tool_calls"] as const
 
@@ -54,21 +57,40 @@ export async function POST(req: Request) {
   delete body.max_completion_tokens
 
   // On a phone call every second shows: the reasoning models think briefly and keep the thinking out of the stream.
-  const ask = (model: string) =>
-    fetch(GROQ, {
-      method: "POST",
-      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-      body: JSON.stringify({ ...body, model, ...(model.includes("gpt-oss") && { reasoning_effort: "low", reasoning_format: "hidden" }) }),
-      signal: AbortSignal.timeout(45_000),
-    })
+  // A model that hasn't started answering within START_MS is left for the next, so a hang is never a long silence.
+  const ask = async (model: string): Promise<Response> => {
+    const controller = new AbortController()
+    const whole = setTimeout(() => controller.abort(), 45_000)
+    const start = setTimeout(() => controller.abort(), START_MS)
+    try {
+      return await fetch(GROQ, {
+        method: "POST",
+        headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+        body: JSON.stringify({ ...body, model, ...(model.includes("gpt-oss") && { reasoning_effort: "low", reasoning_format: "hidden" }) }),
+        signal: controller.signal,
+      })
+    } catch (err) {
+      clearTimeout(whole)
+      return new Response(JSON.stringify({ error: err instanceof Error ? err.message : "unreachable" }), { status: 504 })
+    } finally {
+      clearTimeout(start)
+    }
+  }
+  // Diagnostics are written after the answer, never in its way.
+  const later = (kind: string, detail: string) => {
+    try {
+      after(() => note(kind, detail))
+    } catch {
+      void note(kind, detail)
+    }
+  }
   let res = await ask(MODEL())
   if (!res.ok) {
-    const first = await res.text().catch(() => "")
-    await note(`groq ${res.status} (${MODEL()})`, first)
+    later(`groq ${res.status} (${MODEL()})`, await res.text().catch(() => ""))
     res = await ask(FALLBACK)
     if (!res.ok) {
       const second = await res.text().catch(() => "")
-      await note(`groq ${res.status} (${FALLBACK})`, second)
+      later(`groq ${res.status} (${FALLBACK})`, second)
       return new Response(second || "Model failed.", { status: res.status === 429 ? 429 : 502, headers: { "content-type": "application/json" } })
     }
   }

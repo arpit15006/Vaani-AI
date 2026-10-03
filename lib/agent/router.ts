@@ -52,7 +52,23 @@ const OPTIONAL: { tools: string[]; when: RegExp }[] = [
   },
   { tools: ["create_routine", "list_routines", "delete_routine"], when: /\b(every|daily|weekly|each (day|morning|evening|week)|routines?|recurring|har (din|subah|shaam|hafte|roz)|roz|rozana)\b/i },
   { tools: ["meeting_prep"], when: /\b(prep|prepare|brief(ing)?|ready for|get ready|context for|before (my|the) (meeting|call|review|1:1))\b/i },
+  // Reaching someone for the user (a talk link by email or WhatsApp).
+  {
+    tools: ["call_contact"],
+    when: /\b(remind\w*|tell|ask|let (him|her|them|\w+) know|message|msg|text|whatsapp|reach( out)?|contact|call|talk to|speak to|ping|inform|follow ?up|check with|pass (it|this|that) on|batao|bata do|bol\w*|puch\w*|yaad dila\w*)\b/i,
+  },
 ]
+
+/**
+ * Which tools to offer for a request given as plain text (what the user said, with the turns just
+ * before it, so "Both" after "email or WhatsApp?" still gets the reach-out tool), plus tools
+ * already in play. Non-Latin text gets the core set and every optional tool.
+ */
+export function selectToolsForText(text: string, all: string[], used: Set<string> = new Set()): string[] {
+  const nonLatin = /[ऀ-෿]/.test(text)
+  const picked = new Set([...CORE, ...OPTIONAL.filter((o) => nonLatin || o.when.test(text)).flatMap((o) => o.tools)])
+  return all.filter((t) => picked.has(t) || used.has(t))
+}
 
 /**
  * Which tools to offer the model for this request. Tools already used in the
@@ -62,8 +78,5 @@ export function selectTools(messages: VaaniUIMessage[], all: string[]): string[]
   const lastUser = [...messages].reverse().find((m) => m.role === "user")
   const text = (lastUser?.parts ?? []).map((p) => (p.type === "text" ? p.text : "")).join(" ")
   const used = new Set(messages.flatMap((m) => m.parts.flatMap((p) => (p.type.startsWith("tool-") ? [p.type.slice(5)] : []))))
-  const picked = new Set([...CORE, ...OPTIONAL.filter((o) => o.when.test(text)).flatMap((o) => o.tools)])
-  // Non-Latin requests: keyword rules don't apply, so offer everything.
-  if (/[ऀ-෿]/.test(text)) return all
-  return all.filter((t) => picked.has(t) || used.has(t))
+  return selectToolsForText(text, all, used)
 }

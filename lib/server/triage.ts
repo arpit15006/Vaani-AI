@@ -1,5 +1,6 @@
 import type { LanguageModel } from "ai"
 import type { Db } from "mongodb"
+import { rateLimited } from "@/lib/agent/fallback"
 import { getModel } from "@/lib/agent/model"
 import { senderAddress, triageEmail } from "@/lib/agent/triage"
 import { collections } from "@/lib/db/mongo"
@@ -7,6 +8,7 @@ import type { SessionDoc, TriageDoc } from "@/lib/db/schema"
 import { SESSION_TTL_MS } from "@/lib/db/sessions"
 import { isNoReply } from "@/lib/people/directory"
 import { GoogleAuthExpiredError } from "@/lib/workspace/google"
+import type { Workspace } from "@/lib/workspace/types"
 import { agentContext } from "./agent-context"
 import { propose } from "./proposals"
 import { backgroundBudget } from "./routines"
@@ -20,16 +22,17 @@ export const MAX_TRIAGE_FAILURES = 3
  * tool-less model call per email. Replies are drafted into Requests, addressed
  * by code to the original sender; nothing is sent without approval.
  */
-export async function triageSession(db: Db, session: SessionDoc, opts: { model?: LanguageModel; now?: Date; deadline?: number; max?: number } = {}) {
+export async function triageSession(db: Db, session: SessionDoc, opts: { model?: LanguageModel; now?: Date; deadline?: number; max?: number; workspace?: Workspace } = {}) {
   const now = opts.now ?? new Date()
-  const { workspace } = agentContext(db, session)
+  // The caller's own workspace when it has one (the briefing): Google is asked once for the same unread list.
+  const workspace = opts.workspace ?? agentContext(db, session).workspace
   // Only the Primary tab is worth a model's time; promotions and social never need a reply.
   const unread = await workspace.listEmails({ unreadOnly: true, primaryOnly: true, limit: 10 })
   const done = new Set(
     (await collections(db).triage.find({ sessionId: session._id, emailId: { $in: unread.map((m) => m.id) }, retry: { $ne: true } }, { projection: { emailId: 1 } }).toArray()).map((t) => t.emailId),
   )
   const todo = unread.filter((m) => !done.has(m.id)).slice(0, opts.max ?? MAX_PER_RUN)
-  const model = opts.model ?? getModel({ privateData: Boolean(session.google), route: "light" })
+  const model = opts.model ?? getModel({ privateData: Boolean(session.google), route: "light", background: true })
   const owner = workspace.owner()
   const stats = { triaged: 0, drafts: 0, urgent: 0, phishing: 0, skipped: 0, failed: 0 }
 
@@ -78,6 +81,13 @@ export async function triageSession(db: Db, session: SessionDoc, opts: { model?:
       if (err instanceof GoogleAuthExpiredError) {
         await c.deleteOne({ _id })
         throw err
+      }
+      // Every model busy (the free tier's per-minute budget): the rest wait for the next run, sorted by
+      // the code's rules meanwhile. Not this email's fault, so not counted against it.
+      if (rateLimited(err)) {
+        await c.updateOne({ _id }, { $set: { retry: true } })
+        stats.skipped = todo.length - stats.triaged
+        break
       }
       // Anything else may be this one email: count it, let the next run retry, and move on.
       stats.failed++

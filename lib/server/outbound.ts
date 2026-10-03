@@ -548,9 +548,9 @@ export async function startTalk(db: Db, token: string, deps: { signed?: typeof s
   }
   const setup = await voiceSetup(db)
   if (!setup?.agentId) throw new TalkError("Vaani isn't available right now.", 503)
-  const { signed_url } = await (deps.signed ?? signedUrl)(setup.agentId)
-  // A link is opened hours after it was sent: the meeting as the calendar has it now, and "today" as it is now.
-  const now_ = await currentMeeting(db, call)
+  // Both at once (the person is watching "connecting"). A link is opened hours after it was sent:
+  // the meeting as the calendar has it now, and "today" as it is now.
+  const [{ signed_url }, now_] = await Promise.all([(deps.signed ?? signedUrl)(setup.agentId), currentMeeting(db, call)])
   const gone = now_ === "gone" || Boolean(call.meetingGone)
   const meeting = now_ && now_ !== "gone" ? now_ : null
   const started = await col.findOneAndUpdate(
@@ -1023,6 +1023,8 @@ export async function syncCalls(db: Db, opts: { deadline?: number; now?: Date } 
   if (!agentsConfigured()) return { checked: 0, finished: 0 }
   const running = await collections(db)
     .outboundCalls.find({ status: { $in: ["queued", "calling"] }, createdAt: { $lt: new Date(now.getTime() - 15_000) } })
+    // Least recently checked first: talk links wait up to a day, and ten of them must not crowd out a phone call.
+    .sort({ checkedAt: 1 })
     .limit(10)
     .toArray()
   let checked = 0

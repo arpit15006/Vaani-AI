@@ -147,3 +147,33 @@ describe("withFallback when a provider is down or hangs", () => {
     await expect(never.doGenerate({ prompt: [], abortSignal: stopped.signal })).rejects.toThrow()
   })
 })
+
+describe("when every model is rate-limited", () => {
+  /** Limited on the first call (asking to wait `retryAfterS`), answering after that. */
+  function limitedOnce(id: string, retryAfterS: number, text: string) {
+    let calls = 0
+    const ok = answering(id, text)
+    return new MockLanguageModelV4({
+      modelId: id,
+      doStream: async (options) => {
+        if (calls++ === 0)
+          throw new APICallError({ message: "Rate limit reached for model on tokens per minute (TPM)", url: "https://api.groq.com", requestBodyValues: {}, statusCode: 429, responseHeaders: { "retry-after": String(retryAfterS) }, isRetryable: true })
+        return ok.doStream(options)
+      },
+    })
+  }
+
+  it("waits for the first one to free up when it's only seconds away", async () => {
+    const model = withFallback([limitedOnce("big", 5, "big"), limitedOnce("small", 0.2, "small")], { maxRateLimitWaitMs: 1_000 })
+    const started = Date.now()
+    const result = streamText({ model, prompt: "hi", maxRetries: 0 })
+    expect(await result.text).toBe("big")
+    expect(Date.now() - started).toBeGreaterThanOrEqual(200)
+  })
+
+  it("doesn't wait when the soonest is too far off", async () => {
+    const model = withFallback([limitedOnce("big", 40, "big"), limitedOnce("small", 30, "small")], { maxRateLimitWaitMs: 1_000 })
+    const result = streamText({ model, prompt: "hi", maxRetries: 0, onError: () => {} })
+    await expect(result.text).rejects.toThrow()
+  })
+})

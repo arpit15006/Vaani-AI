@@ -454,11 +454,14 @@ final class AppState {
             var finished: OutboundCall?
             let began = Date()
             var failures = 0
+            // A talk link nobody has opened yet changes slowly: checked every 15 s until they open it, then every 3 s.
+            var waitingToOpen = false
             while !Task.isCancelled {
                 guard let self, self.isPaired else { return }
                 do {
                     let call = try await self.api.outboundCall(id)
                     failures = 0
+                    waitingToOpen = call.via == "link" && call.openedAt == nil
                     self.replace(call)
                     if !call.isLive {
                         finished = call
@@ -475,7 +478,7 @@ final class AppState {
                 let age = Date().timeIntervalSince(began)
                 if age > 24 * 3600 { return }
                 // Only while the app is open: in the background the next refresh catches up.
-                try? await Task.sleep(for: .seconds(age > 1800 ? 30 : failures > 0 ? 6 : 3))
+                try? await Task.sleep(for: .seconds(age > 1800 ? 30 : waitingToOpen ? 15 : failures > 0 ? 6 : 3))
             }
             guard let self, let finished, !Task.isCancelled else { return }
             await self.loadVoice()

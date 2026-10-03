@@ -35,7 +35,8 @@ export function groqWhisper(apiKey: string, model: string, fetchImpl: typeof fet
     form.append("response_format", "verbose_json")
     form.append("temperature", "0")
     if (language) form.append("language", language)
-    const res = await fetchImpl("https://api.groq.com/openai/v1/audio/transcriptions", { method: "POST", headers: { Authorization: `Bearer ${apiKey}` }, body: form })
+    // A hung request would hold the user's voice message until the function is killed.
+    const res = await fetchImpl("https://api.groq.com/openai/v1/audio/transcriptions", { method: "POST", headers: { Authorization: `Bearer ${apiKey}` }, body: form, signal: AbortSignal.timeout(20_000) })
     if (!res.ok) {
       const err = new Error(`Whisper ${res.status}`) as Error & { status: number }
       err.status = res.status

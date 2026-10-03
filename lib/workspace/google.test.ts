@@ -57,9 +57,28 @@ describe("GoogleWorkspace calendar", () => {
   })
 
   it("stops paging after a few pages", async () => {
-    const { f, calls } = fakeGoogle({ "GET /calendar/v3/calendars/primary/events": () => ({ items: [], nextPageToken: "more" }) })
+    let page = 0
+    const { f, calls } = fakeGoogle({ "GET /calendar/v3/calendars/primary/events": () => ({ items: [], nextPageToken: `page${++page}` }) })
     await ws(f).listEvents({ from: "2026-09-27T00:00", to: "2026-09-27T23:59" })
     expect(calls.length).toBe(5)
+  })
+
+  it("asks Google once for the same thing within a request, and again after a change", async () => {
+    const event = { id: "e1", summary: "Standup", start: { dateTime: "2026-09-27T04:30:00Z" }, end: { dateTime: "2026-09-27T05:00:00Z" } }
+    const { f, calls } = fakeGoogle({
+      "GET /calendar/v3/calendars/primary/events": () => ({ items: [event] }),
+      "POST /calendar/v3/calendars/primary/events": () => ({ ...event, id: "e2" }),
+    })
+    const w = ws(f)
+    const day = { from: "2026-09-27T00:00", to: "2026-09-27T23:59" }
+    await Promise.all([w.listEvents(day), w.listEvents(day)])
+    await w.listEvents(day)
+    expect(calls.filter((c) => c.method === "GET")).toHaveLength(1)
+    await w.createEvent({ title: "New", start: "2026-09-27T18:00", end: "2026-09-27T18:30" })
+    await w.listEvents(day)
+    expect(calls.filter((c) => c.method === "GET")).toHaveLength(2)
+    // Only the fields Vaani uses.
+    expect(calls[0].url.searchParams.get("fields")).toContain("attendees(email,self,responseStatus)")
   })
 
   it("creates events in the user's timezone without emailing attendees", async () => {

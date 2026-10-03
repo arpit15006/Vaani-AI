@@ -31,6 +31,10 @@ interface GooglePerson {
 
 export class GoogleAuthExpiredError extends WorkspaceError {}
 
+/** The event fields Vaani uses (GoogleEvent), asked for by name. */
+const EVENT_FIELDS = "id,summary,location,start,end,attendees(email,self,responseStatus),hangoutLink,htmlLink,status"
+const READ_MEMO_MS = 60_000
+
 interface GoogleEvent {
   id: string
   summary?: string
@@ -175,7 +179,28 @@ export class GoogleWorkspace implements Workspace {
     return this.account
   }
 
-  private async call<T>(url: string, init: RequestInit = {}, attempt = 0): Promise<T> {
+  /**
+   * Reads already made by this instance (one per request): checking a batch's changes, approving
+   * and then making one, or a look-up after a look-up asks Google the same thing several times.
+   * Any write clears them; they're never kept more than a minute.
+   */
+  private reads = new Map<string, { at: number; value: Promise<unknown> }>()
+
+  private call<T>(url: string, init: RequestInit = {}): Promise<T> {
+    if ((init.method ?? "GET") !== "GET") {
+      this.reads.clear()
+      return this.request<T>(url, init)
+    }
+    const hit = this.reads.get(url)
+    if (hit && Date.now() - hit.at < READ_MEMO_MS) return hit.value as Promise<T>
+    const value = this.request<T>(url, init)
+    this.reads.set(url, { at: Date.now(), value })
+    // A failed read is asked again next time.
+    value.catch(() => this.reads.delete(url))
+    return value
+  }
+
+  private async request<T>(url: string, init: RequestInit = {}, attempt = 0): Promise<T> {
     const read = (init.method ?? "GET") === "GET"
     let res: Response
     try {
@@ -187,7 +212,7 @@ export class GoogleWorkspace implements Workspace {
     } catch (err) {
       if (err instanceof WorkspaceError) throw err // the token refresh's own (e.g. expired)
       // A read is tried once more; a write might have gone through, so it never is.
-      if (read && attempt === 0) return this.call<T>(url, init, 1)
+      if (read && attempt === 0) return this.request<T>(url, init, 1)
       throw new WorkspaceError(`Vaani couldn't reach Google just now (${err instanceof Error && err.name === "TimeoutError" ? "it didn't answer in time" : "network error"}). Try again in a moment.`)
     }
     if (res.ok) return (res.status === 204 ? undefined : await res.json()) as T
@@ -195,7 +220,7 @@ export class GoogleWorkspace implements Workspace {
     if (read && attempt === 0 && (res.status === 429 || res.status >= 500)) {
       await res.body?.cancel().catch(() => {})
       await new Promise((r) => setTimeout(r, 300))
-      return this.call<T>(url, init, 1)
+      return this.request<T>(url, init, 1)
     }
     const body = await res.text().catch(() => "")
     if (res.status === 401) throw new GoogleAuthExpiredError("The Google connection has expired. Reconnect Google from the workspace panel.")
@@ -232,6 +257,8 @@ export class GoogleWorkspace implements Workspace {
       orderBy: "startTime",
       maxResults: "50",
       timeZone: this.timeZone,
+      // Only what Vaani reads: a full event resource is several times bigger.
+      fields: `items(${EVENT_FIELDS}),nextPageToken`,
       ...(query && { q: query }),
     })
     const items: GoogleEvent[] = []
@@ -247,7 +274,7 @@ export class GoogleWorkspace implements Workspace {
   }
 
   async getEvent(id: string): Promise<CalendarEvent> {
-    const e = await this.call<GoogleEvent>(`${CAL}/${encodeURIComponent(id)}`)
+    const e = await this.call<GoogleEvent>(`${CAL}/${encodeURIComponent(id)}?fields=${encodeURIComponent(EVENT_FIELDS)}`)
     // A deleted event is still returned by id, marked cancelled: to everything here it's gone.
     if (e.status === "cancelled") throw new WorkspaceError("Not found in your Google account")
     return this.toEvent(e)

@@ -6,6 +6,7 @@
 import { createHash, randomBytes, randomInt } from "node:crypto"
 import type { LanguageModel } from "ai"
 import type { Db } from "mongodb"
+import { after } from "next/server"
 import { getModel } from "@/lib/agent/model"
 import { buildCallFacts, type Category } from "@/lib/calls/facts"
 import { CALL_OVER_MIN, callsNear, isDate, MISSED_AFTER_MIN, nextCall, PREP_LEAD_MIN, READY_BY_MIN, RING_WINDOW_MIN, shiftDate, spokenTime, timeOn } from "@/lib/calls/schedule"
@@ -30,6 +31,10 @@ const BRIEFING_TTL_MS = 3 * 24 * 60 * 60_000
 const LEASE_MS = 5 * 60_000
 /** Unread mail fetched for the call; hitting it means "at least" this many. */
 const UNREAD_LIMIT = 10
+/** Preparing one briefing (mail, calendar, sorting, the script), under the 60 s function limit with room to save it. */
+const BRIEFING_BUDGET_MS = 45_000
+/** Kept for writing the script when sorting mail runs long. */
+const SCRIPT_RESERVE_MS = 22_000
 /** Briefings built on the spot (not by the scheduler), per session per day. */
 const ON_THE_SPOT_PER_DAY = 40
 const DAY_MS = 24 * 60 * 60_000
@@ -109,9 +114,12 @@ export async function saveCallSettings(
 export async function buildBriefing(
   db: Db,
   session: SessionDoc,
-  opts: { timeZone: string; callAt: string; city?: string | null; model?: LanguageModel | null; triage?: boolean; now?: Date; scriptTimeoutMs?: number; attempts?: number },
+  opts: { timeZone: string; callAt: string; city?: string | null; model?: LanguageModel | null; triage?: boolean; triageMs?: number; now?: Date; scriptTimeoutMs?: number; attempts?: number },
 ) {
   const now = opts.now ?? new Date()
+  // Everything here ends well inside the 60-second function limit (a cut-off function leaves the call
+  // with nothing, and its lease blocks a retry for minutes): sorting mail gets what the script can spare.
+  const finishBy = Date.now() + BRIEFING_BUDGET_MS
   const ws = buildWorkspace(session, opts.timeZone)
   const day = opts.callAt.slice(0, 10)
   // Mail and calendar are always read fresh, and new mail is sorted first (urgent, needs a reply, phishing,
@@ -119,8 +127,9 @@ export async function buildBriefing(
   // falls back to the code's own rules in the facts, so phishing and bulk mail are never read as news.
   if (opts.triage !== false) {
     const quick = opts.model === null
-    const deadline = Date.now() + (quick ? 4_000 : 25_000)
-    const triage = triageSession(db, session, { now, deadline, max: quick ? 4 : 10 }).catch((err) => {
+    const triageMs = opts.triageMs ?? (quick ? 4_000 : 15_000)
+    const deadline = Math.min(Date.now() + triageMs, finishBy - SCRIPT_RESERVE_MS)
+    const triage = triageSession(db, session, { now, deadline, max: triageMs <= 5_000 ? 4 : 10, workspace: ws }).catch((err) => {
       console.warn("[vaani] call triage skipped:", err instanceof Error ? err.message : err)
     })
     // Never wait past the deadline for the email being sorted when time ran out.
@@ -163,12 +172,13 @@ export async function buildBriefing(
   let model = reconnect ? null : opts.model
   if (model === undefined) {
     try {
-      model = getModel({ privateData: Boolean(session.google) })
+      // A model that hangs is left after 12 s, so the next one still fits in the script's time.
+      model = getModel({ privateData: Boolean(session.google), generateMs: 12_000 })
     } catch {
       model = null
     }
   }
-  const script = await writeScript(model, facts, { timeoutMs: opts.scriptTimeoutMs, attempts: opts.attempts })
+  const script = await writeScript(model, facts, { timeoutMs: opts.scriptTimeoutMs, attempts: opts.attempts, deadline: finishBy })
   // How many problems, never what they were: they quote names and subjects from the user's mail.
   if (script.by === "template" && script.problems.length) console.warn(`[vaani] call script fell back to the template (${script.problems.length} problem${script.problems.length === 1 ? "" : "s"})`)
   // What to do after the call: the emails worth acting on, and the next meetings.
@@ -201,7 +211,7 @@ export async function prepareCall(
   session: SessionDoc,
   settings: Pick<CallSettingsDoc, "timeZone" | "city">,
   call: { date: string; callAt: string },
-  opts: { model?: LanguageModel | null; now?: Date; id?: string; triage?: boolean; scriptTimeoutMs?: number; attempts?: number } = {},
+  opts: { model?: LanguageModel | null; now?: Date; id?: string; triage?: boolean; triageMs?: number; scriptTimeoutMs?: number; attempts?: number } = {},
 ): Promise<CallBriefingDoc | null> {
   const now = opts.now ?? new Date()
   const c = collections(db).callBriefings
@@ -238,7 +248,7 @@ export async function prepareCall(
     if (takeover.modifiedCount === 0) return null
   }
   try {
-    const b = await buildBriefing(db, session, { timeZone: settings.timeZone, callAt: call.callAt, city: settings.city, model: opts.model, now, triage: opts.triage, scriptTimeoutMs: opts.scriptTimeoutMs, attempts: opts.attempts })
+    const b = await buildBriefing(db, session, { timeZone: settings.timeZone, callAt: call.callAt, city: settings.city, model: opts.model, now, triage: opts.triage, triageMs: opts.triageMs, scriptTimeoutMs: opts.scriptTimeoutMs, attempts: opts.attempts })
     // Only while this worker still holds the lease: a slower one never overwrites a newer result.
     const done = await c.findOneAndUpdate(
       { _id, status: "preparing", leaseUntil: lease },
@@ -247,7 +257,15 @@ export async function prepareCall(
     )
     const ready = done ?? (await c.findOne({ _id, status: "ready" }))
     // The realistic voice, made now so the call starts without a wait (its sentences are then cached).
-    if (ready && session.google) void warmVoice(db, session, ready).catch((err) => console.warn("[vaani] voice warm-up skipped:", err instanceof Error ? err.message : err))
+    if (ready && session.google) {
+      const warm = () => warmVoice(db, session, ready).catch((err) => console.warn("[vaani] voice warm-up skipped:", err instanceof Error ? err.message : err))
+      // After the response, but still within this function's life: a plain promise is frozen with it.
+      try {
+        after(warm)
+      } catch {
+        void warm() // outside a request (tests, scripts)
+      }
+    }
     return ready
   } catch (err) {
     // Let the next minute's pass retry straight away.
@@ -266,20 +284,25 @@ export async function warmVoice(db: Db, session: SessionDoc, b: CallBriefingDoc)
   if (!s?.voice) return 0
   const { splitForSynthesis, takeSentences } = await import("@/lib/voice/speech")
   const { speakRealistic, TtsUnavailable } = await import("./tts")
-  const texts = b.sections.flatMap((sec) => [sec.text, sec.quick ?? "", sec.more ?? ""]).filter(Boolean)
-  const sentences = texts.flatMap((t) => takeSentences(t, true).sentences).flatMap((sentence) => splitForSynthesis(sentence))
+  // What every call plays. The shorter and longer versions are asked for rarely, and made then:
+  // warming them too tripled the credits a day costs.
+  const texts = b.sections.map((sec) => sec.text).filter(Boolean)
+  const sentences = [...new Set(texts.flatMap((t) => takeSentences(t, true).sentences).flatMap((sentence) => splitForSynthesis(sentence)))]
   let made = 0
-  for (const text of [...new Set(sentences)]) {
-    try {
-      await speakRealistic(db, session, { text, purpose: "call", voice: s.voice })
-      made++
-    } catch (err) {
-      if (err instanceof TtsUnavailable) break // no credits or not allowed: stop, don't keep asking
-      throw err
+  let stopped = false
+  // A few at a time: one by one took longer than the function lives.
+  for (let i = 0; i < sentences.length && !stopped; i += WARM_AT_ONCE) {
+    const results = await Promise.allSettled(sentences.slice(i, i + WARM_AT_ONCE).map((text) => speakRealistic(db, session, { text, purpose: "call", voice: s.voice })))
+    for (const r of results) {
+      if (r.status === "fulfilled") made++
+      else if (r.reason instanceof TtsUnavailable) stopped = true // no credits or not allowed: stop, don't keep asking
+      else throw r.reason
     }
   }
   return made
 }
+
+const WARM_AT_ONCE = 3
 
 // ---- The scheduler pass (every minute) ----
 
@@ -528,7 +551,8 @@ export async function briefingForCaller(db: Db, session: SessionDoc, opts: { tim
       const id = `${sid}:${today}~${local.slice(11, 16).replace(":", "")}`
       await c.deleteOne({ _id: id })
       await budget()
-      b = await prepareOrWait(db, session, place, { date: today, callAt: local }, { now, id, scriptTimeoutMs: 8000, attempts: 1 })
+      // Someone is waiting on it (the phone gives up after 20 s): a few seconds of mail sorting, then the script.
+      b = await prepareOrWait(db, session, place, { date: today, callAt: local }, { now, id, triageMs: 5_000, scriptTimeoutMs: 8000, attempts: 1 })
       asOfNow = true
     } else {
       throw new CallError("Tomorrow's briefing is prepared shortly before the call.", 404)
@@ -712,16 +736,22 @@ export async function redeemPairCode(db: Db, code: string, name: string, now = n
 /** The session behind a device token, sliding both expiries; null if revoked or expired. */
 export async function redeemDeviceToken(db: Db, token: string, now = new Date()): Promise<SessionDoc | null> {
   if (!/^vdev_[A-Za-z0-9_-]{43}$/.test(token)) return null
-  const device = await collections(db).deviceTokens.findOneAndUpdate(
-    { _id: hash(token), expiresAt: { $gt: now } },
-    { $set: { lastUsedAt: now, expiresAt: new Date(now.getTime() + DEVICE_TTL_MS) } },
-    { returnDocument: "after" },
-  )
+  const c = collections(db)
+  const device = await c.deviceTokens.findOne({ _id: hash(token), expiresAt: { $gt: now } })
   if (!device) return null
-  // A paired phone keeps its session from expiring.
-  await collections(db).sessions.updateOne({ _id: device.sessionId, expiresAt: { $gt: now } }, { $max: { expiresAt: new Date(now.getTime() + SESSION_TTL_MS) } })
+  // Every request from the phone (each poll, each spoken sentence) comes through here: the expiries
+  // slide at most once a minute, not on every one.
+  if (!device.lastUsedAt || now.getTime() - device.lastUsedAt.getTime() >= DEVICE_TOUCH_EVERY_MS) {
+    await Promise.all([
+      c.deviceTokens.updateOne({ _id: device._id }, { $set: { lastUsedAt: now, expiresAt: new Date(now.getTime() + DEVICE_TTL_MS) } }),
+      // A paired phone keeps its session from expiring.
+      c.sessions.updateOne({ _id: device.sessionId, expiresAt: { $gt: now } }, { $max: { expiresAt: new Date(now.getTime() + SESSION_TTL_MS) } }),
+    ])
+  }
   return touchSession(db, device.sessionId, undefined, now)
 }
+
+const DEVICE_TOUCH_EVERY_MS = 60_000
 
 export async function listDevices(db: Db, session: SessionDoc) {
   const devices = await collections(db).deviceTokens.find({ sessionId: session._id }).sort({ createdAt: 1 }).toArray()

@@ -1,4 +1,5 @@
 import {
+  asSchema,
   convertToModelMessages,
   createUIMessageStream,
   getToolName,
@@ -12,7 +13,7 @@ import {
   type ModelMessage,
   type Tool,
 } from "ai"
-import { fitHistory, historyDigest } from "./budget"
+import { estimateTokens, fitHistory, historyBudget, historyDigest } from "./budget"
 import { currentTask } from "./task"
 import { leakGuard } from "./leak-guard"
 import { selectTools } from "./router"
@@ -34,6 +35,25 @@ type RunWorkspace = Workspace & { snapshot?: () => DemoState }
 
 const MAX_STEPS = 6
 const HISTORY_MESSAGES = 20
+const MAX_OUTPUT_TOKENS = 800
+/** The digest of trimmed history is at most ~1.4K characters. */
+const DIGEST_TOKENS = 350
+
+/** What the offered tools' schemas cost on every model call (measured once per tool). */
+const schemaSizes = new Map<string, number>()
+async function schemaTokens(tools: Record<string, Tool>, names: string[]) {
+  let total = 0
+  for (const name of names) {
+    let size = schemaSizes.get(name)
+    if (size === undefined) {
+      const t = tools[name]
+      size = t ? estimateTokens({ name, description: t.description, parameters: await asSchema(t.inputSchema).jsonSchema }) : 0
+      schemaSizes.set(name, size)
+    }
+    total += size
+  }
+  return total
+}
 
 /**
  * Puts the per-request context in front of the latest user message, so the
@@ -330,15 +350,19 @@ export async function runVaani(opts: {
 
   // Keep free-tier token usage bounded: recent history only, no old reasoning or tool chatter.
   // What no longer fits is kept as a short digest, so the conversation doesn't lose its thread.
-  const recent = fitHistory(opts.messages.slice(-HISTORY_MESSAGES))
-  const digest = historyDigest(opts.messages.slice(0, opts.messages.length - recent.length))
+  // Zero-token tool selection: optional tools only when the request is about them.
+  const offered = selectTools(opts.messages, Object.keys(tools))
   const lastUserMessage = opts.messages.findLast((m) => m.role === "user")
-  const notes = [
+  const fixedNotes = [
     ...(opts.contextNotes ?? []),
-    ...(digest ? [`[Earlier in this chat, trimmed from history; oldest first]\n${digest}`] : []),
     ...[currentTask(opts.messages)].filter(Boolean),
     ...(lastUserMessage?.metadata?.voice === true ? [voiceNote(lastUserMessage, opts.messages, [owner.name, ...(opts.contextNotes ?? [])], opts.people)] : []),
   ]
+  // History gets what the request has left: Groq's free tier refuses one over 8K tokens.
+  const fixed = estimateTokens(INSTRUCTIONS) + (await schemaTokens(tools, offered)) + estimateTokens(fixedNotes.join(" ")) + DIGEST_TOKENS
+  const recent = fitHistory(opts.messages.slice(-HISTORY_MESSAGES), historyBudget(fixed, MAX_OUTPUT_TOKENS))
+  const digest = historyDigest(opts.messages.slice(0, opts.messages.length - recent.length))
+  const notes = [...fixedNotes, ...(digest ? [`[Earlier in this chat, trimmed from history; oldest first]\n${digest}`] : [])]
   const modelMessages = pruneMessages({
     messages: repairToolInputs(await convertToModelMessages(recent, { tools, ignoreIncompleteToolCalls: true })),
     reasoning: "all",
@@ -361,8 +385,6 @@ export async function runVaani(opts: {
     // The route that matters is the one chosen for the user's request, not the resume.
     route: prior?.route ?? opts.route,
   }
-  // Zero-token tool selection: optional tools only when the request is about them.
-  const offered = selectTools(opts.messages, Object.keys(tools))
   trace.tools = { offered: offered.length, total: Object.keys(tools).length }
   const priorSteps = trace.steps.length
   let stepStarted = startedAt
@@ -545,7 +567,7 @@ export async function runVaani(opts: {
         streamRetries: 1,
         // Voice replies are short. Without a cap Groq assumes a large output and
         // rejects requests up front against small per-minute output limits (Qwen: 1K).
-        maxOutputTokens: 800,
+        maxOutputTokens: MAX_OUTPUT_TOKENS,
         onStepStart() {
           stepStarted = Date.now()
         },

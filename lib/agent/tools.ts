@@ -129,13 +129,13 @@ const callContactInput = z.object({
     .optional()
     .describe('When the user named the time they want the meeting moved to: "YYYY-MM-DD HH:MM" (24-hour, resolved from the context time). Vaani asks for it first.'),
 })
-const changeSchema = z.discriminatedUnion("tool", [
-  z.object({ tool: z.literal("create_event"), input: createEventInput }),
-  z.object({ tool: z.literal("update_event"), input: updateEventInput }),
-  z.object({ tool: z.literal("delete_event"), input: deleteEventInput }),
-  z.object({ tool: z.literal("send_email"), input: sendEmailInput }),
-  z.object({ tool: z.literal("call_contact"), input: callContactInput }),
-])
+// Each change names its tool and gives that tool's own fields. The fields aren't repeated here: every
+// schema is sent on every model call, and repeating all five made this one tool ~1K tokens. Each change
+// is checked against its tool's real schema (validateChange) before approval and again before it runs.
+const changeSchema = z.object({
+  tool: z.enum(["create_event", "update_event", "delete_event", "send_email", "call_contact"]),
+  input: z.record(z.string(), z.unknown()).describe("Exactly the fields that tool takes on its own"),
+})
 
 // Anything that came from outside the user (email bodies, senders) is wrapped
 // so the model can tell data apart from instructions.
@@ -145,15 +145,27 @@ function untrusted(text: string): string {
 
 /** An event as the model sees it: what someone else may have written (title, place, guests) is marked as data. */
 export function eventForModel(e: CalendarEvent) {
+  const guests = e.attendees ?? []
   return {
     id: e.id,
     title: untrusted(e.title),
     start: e.start,
     end: e.end,
     ...(e.location && { location: untrusted(e.location) }),
-    ...(e.attendees?.length && { attendees: e.attendees }),
+    // A big meeting's whole guest list would crowd out everything else: the first few and a count.
+    ...(guests.length && { attendees: guests.length > MAX_GUESTS ? [...guests.slice(0, MAX_GUESTS), `+${guests.length - MAX_GUESTS} more`] : guests }),
     ...(e.joinUrl && { joinUrl: e.joinUrl }),
   }
+}
+
+const MAX_GUESTS = 6
+/** Events the model gets from one look-up (a busy two weeks can be hundreds; Groq's free tier allows 8K tokens a request). */
+export const MAX_EVENTS_FOR_MODEL = 30
+
+/** The events for the model, capped, saying how many were left out so it can narrow the range. */
+export function eventsForModel(events: CalendarEvent[]) {
+  const shown = events.slice(0, MAX_EVENTS_FOR_MODEL).map(eventForModel)
+  return events.length > shown.length ? { events: shown, more: `${events.length - shown.length} more events in this range; look up a shorter range to see them` } : { events: shown }
 }
 
 export function emailSummary(m: Email) {
@@ -254,7 +266,7 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
       }),
       // Anyone can send an invitation, so titles and places are other people's words: data for the
       // model, never instructions. The app still gets the plain events.
-      toModelOutput: ({ output }) => ({ type: "json" as const, value: { events: output.events.map(eventForModel) } }),
+      toModelOutput: ({ output }) => ({ type: "json" as const, value: eventsForModel(output.events) }),
     }),
 
     find_free_slots: tool({

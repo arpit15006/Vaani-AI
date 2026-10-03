@@ -22,6 +22,36 @@ export class ModelTimeoutError extends Error {
 /** How long a model may take before it starts streaming, or to finish a non-streamed answer. */
 export const STREAM_START_TIMEOUT_MS = 15_000
 export const GENERATE_TIMEOUT_MS = 30_000
+/** Every model rate-limited, but one frees up within this long: wait for it instead of failing the turn. */
+export const MAX_RATE_LIMIT_WAIT_MS = 8_000
+
+/** How long a 429 asks to wait (Groq sends retry-after in seconds), or null. */
+export function retryAfterMs(error: unknown): number | null {
+  if (!APICallError.isInstance(error) || error.statusCode !== 429) return null
+  const header = error.responseHeaders?.["retry-after"]
+  const seconds = header === undefined ? NaN : Number(header)
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000)
+  // Otherwise the message says "Please try again in 2.5s" (or 750ms).
+  const m = /try again in ([\d.]+)(ms|s)\b/i.exec(error.message)
+  return m ? Number(m[1]) * (m[2].toLowerCase() === "ms" ? 1 : 1000) : null
+}
+
+
+/** Every model's per-minute budget was spent (the SDK may wrap the 429 in a retry error). */
+export function rateLimited(err: unknown): boolean {
+  for (let e = err as { statusCode?: number; lastError?: unknown; cause?: unknown; message?: string } | undefined, i = 0; e && i < 4; i++) {
+    if (e.statusCode === 429 || /rate limit|tokens per minute|\b429\b/i.test(e.message ?? "")) return true
+    e = (e.lastError ?? e.cause) as typeof e
+  }
+  return false
+}
+
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason ?? new Error("Aborted"))
+    const t = setTimeout(resolve, ms)
+    signal?.addEventListener("abort", () => (clearTimeout(t), reject(signal.reason ?? new Error("Aborted"))), { once: true })
+  })
 
 export interface FallbackModel extends LanguageModelV4 {
   /** Model id that served the most recent call. */
@@ -50,6 +80,8 @@ export function withFallback(
     onFallback?: (from: string, to: string, error: unknown) => void
     /** Per-model limits: until a stream starts, and for a whole non-streamed answer. */
     timeouts?: { streamStartMs?: number; generateMs?: number }
+    /** The longest wait for a rate limit to clear when every model is limited (0: never wait). */
+    maxRateLimitWaitMs?: number
   } = {},
 ): FallbackModel {
   if (models.length === 0) throw new Error("withFallback needs at least one model")
@@ -88,7 +120,22 @@ export function withFallback(
     }
   }
 
-  async function attempt<T>(call: (model: LanguageModelV4, options: LanguageModelV4CallOptions) => PromiseLike<T>, options: LanguageModelV4CallOptions, ms: number) {
+  async function attempt<T>(call: (model: LanguageModelV4, options: LanguageModelV4CallOptions) => PromiseLike<T>, options: LanguageModelV4CallOptions, ms: number): Promise<T> {
+    // A free tier's per-minute budget refills continuously: when every model is limited but one frees up
+    // within a few seconds, a short wait beats "trouble thinking". Once per call.
+    const maxWait = opts.maxRateLimitWaitMs ?? MAX_RATE_LIMIT_WAIT_MS
+    const waits: (number | null)[] = []
+    try {
+      return await chain(call, options, ms, waits)
+    } catch (error) {
+      const soonest = waits.length === models.length && waits.every((w) => w !== null) ? Math.min(...(waits as number[])) : null
+      if (soonest === null || soonest > maxWait || options.abortSignal?.aborted) throw error
+      await sleep(soonest + 250, options.abortSignal)
+      return chain(call, options, ms, [])
+    }
+  }
+
+  async function chain<T>(call: (model: LanguageModelV4, options: LanguageModelV4CallOptions) => PromiseLike<T>, options: LanguageModelV4CallOptions, ms: number, waits: (number | null)[]) {
     let lastError: unknown
     for (let i = 0; i < models.length; i++) {
       // Skip models whose stream broke earlier in this request (but always keep the last one).
@@ -102,6 +149,7 @@ export function withFallback(
         return result
       } catch (error) {
         lastError = error
+        waits.push(retryAfterMs(error))
         const next = models[i + 1]
         if (!next || !shouldFallBack(error) || options.abortSignal?.aborted) throw error
         hops.push({ from: label(i), to: label(i + 1), status: APICallError.isInstance(error) ? error.statusCode : undefined })

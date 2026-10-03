@@ -1,13 +1,26 @@
 import { isToolUIPart } from "ai"
 import type { VaaniUIMessage } from "./types"
 
-// Groq's free tier rejects any single request over ~7K input tokens (Qwen) or
-// 8K (gpt-oss), no matter how the minute's budget looks. Instructions + tool
-// schemas take ~1.4K, so history must fit in what's left.
-export const HISTORY_TOKEN_BUDGET = 3700
+// Groq's free tier rejects any single request over 8K tokens (gpt-oss), and allows 8K a minute per
+// model. Instructions and the offered tools' schemas take 2.5-4K of that, so the history budget is
+// worked out per request (historyBudget); this is the default when nothing else is known.
+export const HISTORY_TOKEN_BUDGET = 2500
+/** What one request may use in all, kept under Groq's 8K cap with room for estimate error. */
+export const REQUEST_TOKEN_LIMIT = 7000
 
 /** Rough token estimate: ~4 characters per token for English/JSON. */
-export const estimateTokens = (value: unknown) => Math.ceil(JSON.stringify(value).length / 4)
+export const estimateTokens = (value: unknown) => Math.ceil((typeof value === "string" ? value.length : JSON.stringify(value).length) / 4)
+
+/** A message as the model is charged for it: the trace and other metadata never reach the model. */
+const charged = (m: VaaniUIMessage) => ({ role: m.role, parts: m.parts })
+
+/**
+ * The history budget for one request: what's left of REQUEST_TOKEN_LIMIT after the fixed part
+ * (instructions, tool schemas, notes), the reply, and the tool calls and results of this turn.
+ */
+export function historyBudget(fixedTokens: number, maxOutputTokens: number, turnReserve = 1200) {
+  return Math.max(800, REQUEST_TOKEN_LIMIT - fixedTokens - maxOutputTokens - turnReserve)
+}
 
 const EMAIL_BODY_CHARS = 1500
 
@@ -61,7 +74,7 @@ export function fitHistory(messages: VaaniUIMessage[], budget = HISTORY_TOKEN_BU
   })
 
   let start = 0
-  while (start < currentFrom && estimateTokens(compacted.slice(start)) > budget) start++
+  while (start < currentFrom && estimateTokens(compacted.slice(start).map(charged)) > budget) start++
   // Never start on an assistant message: history should open with the user speaking.
   while (start < currentFrom && compacted[start].role !== "user") start++
   return compacted.slice(start)

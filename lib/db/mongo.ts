@@ -108,6 +108,8 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.outboundCalls.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.outboundCalls.createIndex({ sessionId: 1, createdAt: -1 }),
     c.outboundCalls.createIndex({ status: 1, startedAt: 1 }),
+    // The sweep (running calls by age) and this month's minutes (every call since the 1st, by status).
+    c.outboundCalls.createIndex({ status: 1, createdAt: 1 }),
     c.outboundCalls.createIndex({ conversationId: 1 }),
     c.outboundCalls.createIndex({ "talk.token": 1 }, { sparse: true }),
     c.outboundCalls.createIndex({ followLease: 1 }, { sparse: true }),

@@ -48,6 +48,12 @@ describe("selectTools", () => {
     expect(pick("Har subah weather batao")).toContain("create_routine")
     expect(pick("Prep me for my design review")).toContain("meeting_prep")
   })
+  it("offers reaching someone when the request is about telling, asking or reminding them", () => {
+    const all = [...ALL, "call_contact"]
+    for (const text of ["Tell Priya I'm running late", "Remind him about the meeting", "WhatsApp Rahul the address", "Utkarsh se puchho kal free hai kya"])
+      expect(selectTools(user(text), all), text).toContain("call_contact")
+    expect(selectTools(user("What's on my calendar tomorrow?"), all)).not.toContain("call_contact")
+  })
   it("keeps tools the conversation already used, and offers everything for Indic scripts", () => {
     const msgs: VaaniUIMessage[] = [...user("ok"), { id: "a", role: "assistant", parts: [{ type: "tool-meeting_prep", toolCallId: "c", state: "output-available", input: {}, output: {} } as never] }, ...user("thanks")]
     expect(selectTools(msgs, ALL)).toContain("meeting_prep")

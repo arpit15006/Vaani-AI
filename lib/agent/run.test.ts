@@ -221,11 +221,12 @@ describe("Vaani agent loop", () => {
         { text: "Let me fix that." },
       ],
     })
-    // Rejected by the schema before any approval step: the model sees the error and fixes it.
-    // Invalid input surfaces as a dynamic tool part with an error (hidden in the chat UI).
-    const batch = assistant.parts.find((p) => p.type === "dynamic-tool" && p.toolName === "propose_changes") as { state: string; approval?: unknown }
-    expect(batch.state).toBe("output-error")
-    expect(batch.approval).toBeUndefined()
+    // Each change is checked against its own tool's schema before any card: denied automatically,
+    // with the reason going back to the model, which fixes it.
+    const batch = assistant.parts.find((p) => p.type === "tool-propose_changes") as { state: string; approval?: { isAutomatic?: boolean; approved?: boolean; reason?: string } }
+    expect(batch.state).toBe("output-denied")
+    expect(batch.approval).toMatchObject({ isAutomatic: true, approved: false })
+    expect(batch.approval?.reason).toContain("Change 1 (create_event) is invalid")
   })
 
   it("a reply reciting the instructions is cut off before it reaches the user or the saved chat", async () => {

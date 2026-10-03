@@ -253,16 +253,26 @@ export function CallsPanel({ version = 0 }: { version?: number }) {
   useEffect(() => {
     if (!runningKey) return
     const ids = runningKey.split(",")
+    // A talk link nobody has opened yet changes slowly: asked about every fifth tick (15 s), not every 3 s.
+    const unopened = new Set<string>()
+    let ticks = 0
     const tick = async () => {
       if (document.visibilityState !== "visible" || reloading.current) return
+      ticks++
+      const due = ids.filter((id) => !unopened.has(id) || ticks % 5 === 0)
+      if (!due.length) return
       const fresh = await Promise.all(
-        ids.map((id) =>
+        due.map((id) =>
           fetch(`/api/voice/calls/${encodeURIComponent(id)}`)
             .then((r) => (r.ok ? (r.json() as Promise<PublicCall>) : null))
             .catch(() => null),
         ),
       )
       const updates = fresh.filter((c): c is PublicCall => c !== null)
+      for (const c of updates) {
+        if (c.via === "link" && !c.openedAt) unopened.add(c.id)
+        else unopened.delete(c.id)
+      }
       if (!updates.length) return
       setOverview((prev) => (prev ? { ...prev, calls: prev.calls.map((c) => updates.find((u) => u.id === c.id) ?? c) } : prev))
       if (updates.some((c) => !isRunning(c))) {

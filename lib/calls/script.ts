@@ -268,11 +268,14 @@ function factsForModel(f: CallFacts) {
  * The model's script if it passes the checks (one retry with the problems
  * spelled out), otherwise the template. Never throws.
  */
-export async function writeScript(model: LanguageModel | null, f: CallFacts, opts: { timeoutMs?: number; attempts?: number } = {}): Promise<{ sections: CallSection[]; by: "model" | "template"; problems: string[] }> {
+export async function writeScript(model: LanguageModel | null, f: CallFacts, opts: { timeoutMs?: number; attempts?: number; deadline?: number } = {}): Promise<{ sections: CallSection[]; by: "model" | "template"; problems: string[] }> {
   if (!model) return { sections: templateScript(f), by: "template", problems: [] }
   const prompt = `Facts (JSON):\n${JSON.stringify(factsForModel(f))}`
   let problems: string[] = []
   for (let attempt = 0; attempt < (opts.attempts ?? 2); attempt++) {
+    // Only the time that's left: past the function's limit the whole call would fall to the template anyway.
+    const timeoutMs = Math.min(opts.timeoutMs ?? 25_000, opts.deadline ? opts.deadline - Date.now() : Infinity)
+    if (timeoutMs < 5_000) break
     try {
       const { output } = await generateText({
         model,
@@ -281,7 +284,7 @@ export async function writeScript(model: LanguageModel | null, f: CallFacts, opt
         output: Output.object({ schema: scriptSchema }),
         maxOutputTokens: 900,
         maxRetries: opts.attempts === 1 ? 0 : 1,
-        abortSignal: AbortSignal.timeout(opts.timeoutMs ?? 25_000),
+        abortSignal: AbortSignal.timeout(timeoutMs),
       })
       const sections = output.sections.map((s) => ({ id: s.id, title: titleFor(s.id, f), text: s.text.replace(/\s+/g, " ").trim() }))
       problems = checkScript(sections, f)

@@ -149,12 +149,16 @@ async function turn(req: Request, db: Db, sessionId: string, body: z.infer<typeo
     const route = routerEnabled() ? routeTurn(messages) : undefined
     const lastUser = messages.findLast((m) => m.role === "user")
     const lastText = lastUser?.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ") ?? ""
-    const notes = await contextNotes(db, session, body.language, lastText)
-    // Undone changes, cancelled emails and failed sends are marked in the history itself.
-    messages = await annotateReversals(db, sessionId, messages)
     // A spoken message: the user's people and learned mishearings sharpen the voice hints.
     const spoken = lastUser?.metadata?.voice === true ? lastText : null
-    const directory = spoken ? await ctx.people().catch(() => null) : null
+    // Independent reads, together: each is a round trip to the database before the first word.
+    const [notes, annotated, directory] = await Promise.all([
+      contextNotes(db, session, body.language, lastText),
+      // Undone changes, cancelled emails and failed sends are marked in the history itself.
+      annotateReversals(db, sessionId, messages),
+      spoken ? ctx.people().catch(() => null) : null,
+    ])
+    messages = annotated
     let model
     try {
       model = getModel({ privateData: Boolean(google), route: route?.route })

@@ -39,7 +39,7 @@ export async function prepSession(db: Db, session: SessionDoc, timeZone: string,
     if (claim.upsertedCount === 0 || !(await backgroundBudget(db, session._id))) continue
     try {
       const prep = await gatherPrep(ctx.workspace, event, ctx.deps.search)
-      const bullets = await summarizePrep(opts.model ?? getModel({ privateData: Boolean(session.google), route: "light" }), prep)
+      const bullets = await summarizePrep(opts.model ?? getModel({ privateData: Boolean(session.google), route: "light", background: true }), prep)
       await collections(db).briefs.updateOne({ _id }, { $set: { bullets, sources: prep.web.map((w) => w.url) } })
       if (opts.send) await sendToSession(db, session._id, { title: `Prep: ${event.title} at ${event.start.slice(11)}`, body: bullets.map((b) => `• ${b}`).join("\n").slice(0, 300), url: "/chat", tag: `prep-${event.id}` }, opts.send)
       briefed++

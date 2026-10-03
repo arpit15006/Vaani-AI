@@ -113,6 +113,37 @@ describe("the live agent on the call", () => {
   })
 })
 
+describe("one conversation, several turns", () => {
+  it("an answer to her question reuses what she looked up, and gets the tool it was about", async () => {
+    const session = await createSession(db, TZ)
+    const first = scriptedStreamModel([
+      { toolCalls: [{ name: "find_contact", input: { name: "Priya" } }] },
+      { text: "How would you like me to reach Priya: by email, WhatsApp, or both?" },
+    ])
+    const events = await run(session, "Remind Priya about the meeting", first.model)
+    // A reminder to someone: the reach-out tool is offered from the start.
+    expect(first.toolNames[0]).toContain("call_contact")
+    const said = (events.at(-1) as { text: string }).text
+
+    const second = scriptedStreamModel([{ text: "On it." }])
+    await run(session, "Both", second.model, { history: [{ role: "user", text: "Remind Priya about the meeting" }, { role: "assistant", text: said }] })
+    // No second look-up needed: the address is already in the history, and the tool is still on offer.
+    expect(second.calls()).toBe(1)
+    expect(JSON.stringify(second.prompts[0])).toContain("priya@acme.example")
+    expect(JSON.stringify(second.prompts[0])).toContain("lookedUpMinutesAgo")
+    expect(second.toolNames[0]).toContain("call_contact")
+  })
+
+  it("a plain question doesn't carry every tool's schema", async () => {
+    const session = await createSession(db, TZ)
+    const { model, toolNames } = scriptedStreamModel([{ text: "You're free all afternoon." }])
+    await run(session, "What's on tomorrow?", model)
+    expect(toolNames[0]).toContain("list_events")
+    expect(toolNames[0]).not.toContain("propose_changes")
+    expect(toolNames[0]).not.toContain("call_contact")
+  })
+})
+
 describe("where she's talking", () => {
   it("speaks on the call and in the Talk tab, writes in the chat", () => {
     expect(modeInstructions("call")).toContain("live phone call")

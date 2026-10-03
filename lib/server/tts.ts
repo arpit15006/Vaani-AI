@@ -89,14 +89,25 @@ export async function speakRealistic(db: Db, session: SessionDoc, opts: { text: 
     if (opts.purpose === "call" && text.length <= MAX_CALL_TTS_CHARS) return speakInParts(db, session, { ...opts, text })
     throw new TtsUnavailable("That's too long for one request.")
   }
+  const c = collections(db)
+  if (!isOwner(session)) throw new TtsUnavailable("The realistic voice is for connected Google accounts.")
+  const clipId = (v: string) => createHash("sha256").update(`${v}|${ELEVEN_MODEL}|${text}`).digest("base64url")
+  const fromCache = async (v: string) => {
+    const hit = await c.ttsAudio.findOne({ _id: clipId(v) })
+    return hit ? { audio: Buffer.from(hit.mp3.buffer).toString("base64"), words: hit.words, duration: hit.duration, voice: v, cached: true } : null
+  }
+  // The cache first, in the voice asked for: a clip there was checked when it was made. Asking ElevenLabs
+  // which voices are allowed first made every cached sentence wait on it, and a blip there switched voices.
+  const early = await fromCache(opts.voice ?? DEFAULT_VOICE)
+  if (early) return early
+
   const list = await allowedVoices(db).catch(() => [] as VoiceInfo[])
   const voice = opts.voice && list.some((v) => v.id === opts.voice) ? opts.voice : DEFAULT_VOICE
-  const _id = createHash("sha256").update(`${voice}|${ELEVEN_MODEL}|${text}`).digest("base64url")
-  const c = collections(db)
-
-  if (!isOwner(session)) throw new TtsUnavailable("The realistic voice is for connected Google accounts.")
-  const hit = await c.ttsAudio.findOne({ _id })
-  if (hit) return { audio: Buffer.from(hit.mp3.buffer).toString("base64"), words: hit.words, duration: hit.duration, voice, cached: true }
+  const _id = clipId(voice)
+  if (voice !== (opts.voice ?? DEFAULT_VOICE)) {
+    const hit = await fromCache(voice)
+    if (hit) return hit
+  }
 
   const cost = creditCost(text)
   const why = await refusal(db, session, opts.purpose, cost)
@@ -149,9 +160,14 @@ async function speakInParts(db: Db, session: SessionDoc, opts: { text: string; p
   let cursor = 0
   let allCached = true
   let voice = opts.voice ?? DEFAULT_VOICE
-  for (const part of parts) {
+  // All parts at once (the phone waits seconds, not a part at a time), joined in order.
+  // Each distinct sentence made once (the same words twice would both miss the cache and cost twice).
+  const made = new Map<string, ReturnType<typeof speakRealistic>>()
+  for (const part of parts) if (!made.has(part)) made.set(part, speakRealistic(db, session, { ...opts, text: part }))
+  const clips = await Promise.all(parts.map((part) => made.get(part)!))
+  for (const [k, part] of parts.entries()) {
     const at = Math.max(cursor, opts.text.indexOf(part, cursor))
-    const clip = await speakRealistic(db, session, { ...opts, text: part })
+    const clip = clips[k]
     audio.push(Buffer.from(clip.audio, "base64"))
     for (const w of clip.words) words.push({ t: Math.round((w.t + duration) * 1000) / 1000, i: w.i + at, n: w.n })
     duration += clip.duration
