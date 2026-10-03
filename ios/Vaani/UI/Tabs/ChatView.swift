@@ -341,7 +341,9 @@ struct ChatView: View {
                     .transition(.opacity)
             }
             HStack(alignment: .bottom, spacing: 2) {
-                TextField(dictating ? "Listening…" : "Message Vaani", text: $draft, axis: .vertical)
+                TextField(text: $draft, prompt: Text(dictating ? "Listening…" : "Message Vaani").foregroundStyle(Theme.placeholder), axis: .vertical) {
+                    Text("Message Vaani")
+                }
                     .font(Theme.sans(16))
                     .foregroundStyle(Theme.text)
                     .tint(Theme.live)

@@ -486,7 +486,9 @@ struct NewContactSheet: View {
     private func field(_ title: String, _ placeholder: String, text: Binding<String>, field: Field) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(Theme.sans(13)).foregroundStyle(Theme.tertiary)
-            TextField(placeholder, text: text)
+            TextField(text: text, prompt: Text(placeholder).foregroundStyle(Theme.placeholder)) {
+                Text(title)
+            }
                 .font(Theme.sans(17, .medium))
                 .foregroundStyle(Theme.text)
                 .focused($focus, equals: field)

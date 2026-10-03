@@ -61,6 +61,7 @@ struct TodayView: View {
             .presentationDragIndicator(.visible)
             // The system sheet background: it keeps text legible whatever is underneath (ultra-thin let a white button show through).
             .presentationCornerRadius(32)
+            .vaaniSheetBackground()
         }
         .task {
             while !Task.isCancelled {

@@ -15,7 +15,10 @@ The HIG pass is complete. Every change traces to a finding in `HIG_AUDIT_REPORT.
 | 6 · Low | L-01 to L-11, L-13 | `ab0f4b8` |
 | Final | Text-only segments on Rings As (4.45), this report | `11c73e5` |
 | 7 · Follow-up | F-01 Bold Text, F-02 to F-04 contrast on non-solid backgrounds | `a9eb11b` |
-| 8 · Simulator review | S-01 to S-07 (below), UI test target, screenshot script | (this commit) |
+| 8 · Simulator review | S-01 to S-07 (below), UI test target, screenshot script | `ae1ebef` |
+| 9 · Light mode (H-01 b), branch `light-mode` | Phase 1 inventory, Phase 2 proposal (`LIGHT_MODE_INVENTORY.md`, `LIGHT_MODE_PROPOSAL.md`) | `83a5e70`, `a641be3` |
+| 9.1 · Light: launch and text | C1 launch colour; C2 list text (`VaaniListSecondary`); C4 placeholder (`VaaniPlaceholder`) | (this commit) |
+| 9.2 · Light: sheets | C3 solid system background in Light, glass kept in Dark | (this commit) |
 
 ---
 

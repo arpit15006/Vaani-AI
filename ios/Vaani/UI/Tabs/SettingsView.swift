@@ -17,18 +17,20 @@ struct SettingsView: View {
               Group {
                 RingSection()
 
-                Section("Briefing") {
+                Section {
                     NavigationLink {
                         BriefingOptionsView()
                     } label: {
-                        LabeledContent("Briefing Options", value: (BriefingLength(rawValue: length) ?? .standard).name)
+                        LabeledContent { Text((BriefingLength(rawValue: length) ?? .standard).name).foregroundStyle(Theme.listSecondary) } label: { Text("Briefing Options") }
                     }
                     .accessibilityIdentifier("briefing-options-row")
+                } header: {
+                    Text("Briefing").foregroundStyle(Theme.listSecondary)
                 }
 
                 VoiceSection(choosing: $choosingVoice)
 
-                Section("This iPhone") {
+                Section {
                     account
                     Link(destination: app.server) {
                         LabeledContent {
@@ -43,6 +45,8 @@ struct SettingsView: View {
                         Label("Unpair This iPhone", systemImage: "iphone.slash")
                     }
                     .foregroundStyle(Theme.hangUp)
+                } header: {
+                    Text("This iPhone").foregroundStyle(Theme.listSecondary)
                 }
 
                 Section {
@@ -77,6 +81,7 @@ struct SettingsView: View {
                 VoicePickerView()
                     .presentationDetents([.medium, .large])
                     .presentationCornerRadius(32)
+                    .vaaniSheetBackground()
             }
             .navigationDestination(isPresented: $showAbout) { AboutView() }
             #if DEBUG
@@ -204,10 +209,10 @@ struct VoiceSection: View {
                 }
             }
         } header: {
-            Text("Voice")
+            Text("Voice").foregroundStyle(Theme.listSecondary)
         } footer: {
             if !VoiceCatalog.hasPremium && realistic == nil {
-                Text("For the most natural voice, download a Premium one: Settings › Accessibility › Spoken Content › Voices › English.")
+                Text("For the most natural voice, download a Premium one: Settings › Accessibility › Spoken Content › Voices › English.").foregroundStyle(Theme.listSecondary)
             }
         }
         .onChange(of: phase) { _, now in if now == .active { voicesSeen += 1 } }

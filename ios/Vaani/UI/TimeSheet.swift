@@ -20,11 +20,11 @@ struct TimeSheet: View {
                         .labelsHidden()
                         .frame(maxWidth: .infinity)
                 } header: {
-                    Text(perDayOn ? "Usually call me at" : "Call me at")
+                    Text(perDayOn ? "Usually call me at" : "Call me at").foregroundStyle(Theme.listSecondary)
                         .contentTransition(.opacity)
                 }
 
-                Section("Days") {
+                Section {
                     HStack(spacing: 8) {
                         ForEach(["Weekdays": [1, 2, 3, 4, 5], "Every day": Array(0...6), "Weekends": [0, 6]].sorted { $0.value.count > $1.value.count }, id: \.key) { name, preset in
                             Button(name) { withAnimation(.snappy) { days = preset } }
@@ -79,6 +79,8 @@ struct TimeSheet: View {
                             .frame(minHeight: 44)
                         }
                     }
+                } header: {
+                    Text("Days").foregroundStyle(Theme.listSecondary)
                 }
               }
               .vaaniRows()

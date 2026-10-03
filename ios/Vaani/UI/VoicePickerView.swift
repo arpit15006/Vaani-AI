@@ -24,10 +24,12 @@ struct VoicePickerView: View {
                 ForEach([3, 2, 1], id: \.self) { quality in
                     let group = voices.filter { $0.quality == quality }
                     if !group.isEmpty {
-                        Section(quality == 3 ? "Premium · on this iPhone" : quality == 2 ? "Enhanced · on this iPhone" : "Standard · on this iPhone") {
+                        Section {
                             ForEach(group) { v in
                                 row(v)
                             }
+                        } header: {
+                            Text(quality == 3 ? "Premium · on this iPhone" : quality == 2 ? "Enhanced · on this iPhone" : "Standard · on this iPhone").foregroundStyle(Theme.listSecondary)
                         }
                     }
                 }
@@ -60,12 +62,14 @@ struct VoicePickerView: View {
 
     @ViewBuilder private var realisticSection: some View {
         if loadingRealistic {
-            Section("Realistic · ElevenLabs") {
+            Section {
                 HStack(spacing: 10) {
                     ProgressView()
                     Text("Checking the realistic voices…").font(Theme.sans(15)).foregroundStyle(Theme.secondary)
                 }
                 .listRowBackground(Theme.rowFill)
+            } header: {
+                Text("Realistic · ElevenLabs").foregroundStyle(Theme.listSecondary)
             }
         } else if let realistic, !realistic.voices.isEmpty {
             Section {
@@ -74,15 +78,17 @@ struct VoicePickerView: View {
                     realisticRow(v, usable: realistic.available && realistic.forCalls != false)
                 }
             } header: {
-                Text("Realistic · ElevenLabs")
+                Text("Realistic · ElevenLabs").foregroundStyle(Theme.listSecondary)
             } footer: {
-                Text(realisticFooter(realistic))
+                Text(realisticFooter(realistic)).foregroundStyle(Theme.listSecondary)
                     .font(Theme.sans(12))
             }
         } else if let reason = realistic?.reason ?? realisticProblem {
-            Section("Realistic · ElevenLabs") {
+            Section {
                 Text(reason).font(Theme.sans(14)).foregroundStyle(Theme.secondary)
                     .listRowBackground(Theme.rowFill)
+            } header: {
+                Text("Realistic · ElevenLabs").foregroundStyle(Theme.listSecondary)
             }
         }
     }

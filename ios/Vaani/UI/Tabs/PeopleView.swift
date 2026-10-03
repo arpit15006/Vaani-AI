@@ -30,7 +30,7 @@ struct PeopleView: View {
                 if let call = conversations.first(where: { $0.id == id }) {
                     OutboundCallDetail(call: call)
                 } else {
-                    ContentUnavailableView("This conversation is gone", systemImage: "person.2", description: Text("It's no longer kept."))
+                    ContentUnavailableView("This conversation is gone", systemImage: "person.2", description: Text("It's no longer kept.").foregroundStyle(Theme.listSecondary))
                 }
             }
         }
@@ -44,6 +44,7 @@ struct PeopleView: View {
                 .presentationDetents([.height(380), .large])
                 // The system sheet background: it keeps text legible whatever is underneath (ultra-thin let a white button show through).
                 .presentationCornerRadius(32)
+                .vaaniSheetBackground()
         }
     }
 
@@ -52,7 +53,7 @@ struct PeopleView: View {
         ContentUnavailableView {
             Label("No one yet", systemImage: "person.2")
         } description: {
-            Text("On a paired iPhone, Vaani reaches out to people for you: she sends them a link by email or WhatsApp, and they talk to her in their browser. Add the people she may reach, then ask her: “reach out to Priya about tomorrow”.")
+            Text("On a paired iPhone, Vaani reaches out to people for you: she sends them a link by email or WhatsApp, and they talk to her in their browser. Add the people she may reach, then ask her: “reach out to Priya about tomorrow”.").foregroundStyle(Theme.listSecondary)
         }
     }
 
@@ -111,10 +112,10 @@ struct PeopleView: View {
                     .listRowBackground(Theme.rowFill)
                 }
             } header: {
-                Text("Conversations")
+                Text("Conversations").foregroundStyle(Theme.listSecondary)
             } footer: {
                 if let voice = app.voice, voice.available {
-                    Text("\(voice.minutesLeft) of \(voice.minutesPerMonth) conversation minutes left this month. Each conversation ends after three minutes at most. What was said is kept for a month.")
+                    Text("\(voice.minutesLeft) of \(voice.minutesPerMonth) conversation minutes left this month. Each conversation ends after three minutes at most. What was said is kept for a month.").foregroundStyle(Theme.listSecondary)
                         .font(Theme.sans(12))
                         .monospacedDigit()
                 }
@@ -171,7 +172,7 @@ struct PeopleView: View {
                 }
             } header: {
                 HStack {
-                    Text("Contacts she can reach")
+                    Text("Contacts she can reach").foregroundStyle(Theme.listSecondary)
                     Spacer()
                     if !app.contacts.isEmpty {
                         Button(editingContacts ? "Done" : "Edit") { withAnimation(.smooth) { editingContacts.toggle() } }
@@ -181,7 +182,7 @@ struct PeopleView: View {
                     }
                 }
             } footer: {
-                Text("She only reaches people on this list, and only when you ask. Tap Edit to remove someone.")
+                Text("She only reaches people on this list, and only when you ask. Tap Edit to remove someone.").foregroundStyle(Theme.listSecondary)
                     .font(Theme.sans(12))
             }
         }

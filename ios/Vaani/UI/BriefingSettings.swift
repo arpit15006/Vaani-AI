@@ -23,13 +23,13 @@ struct BriefingOptionsSections: View {
                 .pickerStyle(.segmented)
                 .listRowSeparator(.hidden)
             } header: {
-                Text("Length")
+                Text("Length").foregroundStyle(Theme.listSecondary)
             } footer: {
-                Text(askLength ? "\(length.detail). She'll still ask on the call, and this is what you get if you don't answer." : "\(length.detail).")
+                Text(askLength ? "\(length.detail). She'll still ask on the call, and this is what you get if you don't answer." : "\(length.detail).").foregroundStyle(Theme.listSecondary)
                     .contentTransition(.opacity)
             }
 
-            Section("Sections") {
+            Section {
                 LabeledContent {
                     Text("Always")
                 } label: {
@@ -42,6 +42,8 @@ struct BriefingOptionsSections: View {
                         Label(section.name, systemImage: section.symbol)
                     }
                 }
+            } header: {
+                Text("Sections").foregroundStyle(Theme.listSecondary)
             }
 
             Section {
@@ -92,7 +94,7 @@ struct BriefingOptionsSections: View {
                     }
                 }
             } header: {
-                Text("On the Call")
+                Text("On the Call").foregroundStyle(Theme.listSecondary)
             }
         }
         .vaaniRows()

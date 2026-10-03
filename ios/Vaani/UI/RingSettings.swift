@@ -29,20 +29,22 @@ struct RingSection: View {
                 .pickerStyle(.segmented)
                 .listRowSeparator(.hidden)
             } else {
-                LabeledContent("Rings As", value: "Alarm")
+                LabeledContent { Text("Alarm").foregroundStyle(Theme.listSecondary) } label: { Text("Rings As") }
             }
 
             NavigationLink {
                 RingSoundPicker(selected: $sound)
             } label: {
-                LabeledContent("Sound", value: sound.name)
+                LabeledContent { Text(sound.name).foregroundStyle(Theme.listSecondary) } label: { Text("Sound") }
             }
             .accessibilityIdentifier("sound-row")
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Message on the Alarm").font(Theme.sans(13)).foregroundStyle(Theme.secondary)
                 HStack {
-                    TextField(RingPreferences.defaultMessage, text: $message)
+                    TextField(text: $message, prompt: Text(RingPreferences.defaultMessage).foregroundStyle(Theme.placeholder)) {
+                        Text("Message on the Alarm")
+                    }
                         .font(Theme.sans(17, .medium))
                         .foregroundStyle(Theme.text)
                         .focused($editing)
@@ -60,9 +62,9 @@ struct RingSection: View {
             }
             .padding(.vertical, 4)
         } header: {
-            Text("Ring")
+            Text("Ring").foregroundStyle(Theme.listSecondary)
         } footer: {
-            Text(footer)
+            Text(footer).foregroundStyle(Theme.listSecondary)
         }
         .sensoryFeedback(.selection, trigger: settings.ringStyle)
         .onChange(of: editing) { _, now in if !now { save() } }
@@ -104,7 +106,7 @@ struct RingSoundPicker: View {
                     row(sound)
                 }
             } footer: {
-                Text("iOS doesn't let apps use the iPhone's built-in ringtones for alarms, apart from its default sound. In Call mode, “iPhone default” is your own ringtone.")
+                Text("iOS doesn't let apps use the iPhone's built-in ringtones for alarms, apart from its default sound. In Call mode, “iPhone default” is your own ringtone.").foregroundStyle(Theme.listSecondary)
             }
             .vaaniRows()
         }

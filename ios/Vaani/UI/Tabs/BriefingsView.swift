@@ -20,7 +20,7 @@ struct BriefingsView: View {
 
                 Section {
                     if store.calls.isEmpty {
-                        ContentUnavailableView("No briefings yet", systemImage: "text.bubble", description: Text("After each morning call, what she said is kept here, on your iPhone."))
+                        ContentUnavailableView("No briefings yet", systemImage: "text.bubble", description: Text("After each morning call, what she said is kept here, on your iPhone.").foregroundStyle(Theme.listSecondary))
                             .font(Theme.sans(15))
                             .padding(.vertical, 8)
                             .listRowBackground(Theme.rowFill)
@@ -67,7 +67,7 @@ struct BriefingsView: View {
                             .frame(minHeight: 44)
                             .listRowBackground(Theme.rowFill)
                     } footer: {
-                        Text("Briefings are downloaded before each call so it starts instantly, even offline. Downloads you never played go after three days, and history after two months. Deleting only affects this iPhone.")
+                        Text("Briefings are downloaded before each call so it starts instantly, even offline. Downloads you never played go after three days, and history after two months. Deleting only affects this iPhone.").foregroundStyle(Theme.listSecondary)
                             .font(Theme.sans(12))
                     }
                 }
@@ -89,7 +89,7 @@ struct BriefingsView: View {
                 if let call = store.calls.first(where: { $0.id == id }) {
                     CallDetailView(call: call) { app.replay(call) }
                 } else {
-                    ContentUnavailableView("This briefing is gone", systemImage: "text.bubble", description: Text("It was deleted from this iPhone."))
+                    ContentUnavailableView("This briefing is gone", systemImage: "text.bubble", description: Text("It was deleted from this iPhone.").foregroundStyle(Theme.listSecondary))
                 }
             }
             .refreshable { store.reload() }

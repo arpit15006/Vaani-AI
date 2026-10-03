@@ -30,6 +30,11 @@ nonisolated enum Theme {
     /// Your messages in chat: a raised bubble with a slight fall-off.
     static let bubble = Color("VaaniBubble")
     static let bubbleEdge = Color("VaaniBubbleEdge")
+    /// Secondary text in lists and empty states (headers, footers, values). iOS's own secondary grey is
+    /// 3.4:1 on white; this is Vaani's Secondary in Light (7.5:1) and the system's grey in Dark.
+    static let listSecondary = Color("VaaniListSecondary")
+    /// Placeholder text in fields: 6:1 in Light and in Dark (the system's was 1.7:1 and 2.5:1).
+    static let placeholder = Color("VaaniPlaceholder")
 
     /// Geist at the given default size. It scales with Dynamic Type along the curve of the text style
     /// that size matches (a 34 pt title grows like Large Title, 13 pt like Footnote), not all like Body.
@@ -249,6 +254,13 @@ extension View {
     /// List rows on Vaani's backdrop: a faint lift instead of the system's opaque grouped fill.
     func vaaniRows() -> some View { listRowBackground(Theme.rowFill) }
 
+    /// A sheet's background: in Light the system background (solid; iOS elevates it), so a busy page
+    /// behind doesn't show through the glass; in Dark the system's own glass, unchanged (HIG 2.5, 2.11).
+    /// Set from an empty background view, so the sheet's content (and an edit in progress) is untouched
+    /// when the appearance changes while it's open.
+    func vaaniSheetBackground() -> some View { background(SheetBackground()) }
+
+
     /// A content card: a flat raised surface, optionally tinted. Liquid Glass is for the controls that
     /// float above content, not for content itself (HIG 2.11), so cards are solid.
     func cardBackground(cornerRadius: CGFloat, tint: Color? = nil) -> some View {
@@ -276,5 +288,18 @@ struct PressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(.spring(response: 0.28, dampingFraction: 0.7), value: configuration.isPressed)
+    }
+}
+
+/// See `vaaniSheetBackground()`.
+private struct SheetBackground: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        if scheme == .light {
+            Color.clear.presentationBackground(.background)
+        } else {
+            Color.clear
+        }
     }
 }
