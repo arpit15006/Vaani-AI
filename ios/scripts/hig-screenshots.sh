@@ -5,7 +5,8 @@
 #   ios/scripts/hig-screenshots.sh [output folder]
 #
 # Configurations: light, light-contrast (Light + Increase Contrast), dark, dark-contrast, and in Dark:
-# ax5 (largest accessibility size), rtl (right-to-left pseudolanguage), bold (Bold Text).
+# ax5 (largest accessibility size), rtl (right-to-left pseudolanguage), bold (Bold Text); and switch
+# (the appearance changing while the app is open).
 # The app follows the system appearance, so each run sets the simulator's.
 set -euo pipefail
 setopt null_glob
@@ -35,10 +36,11 @@ run() { # config test
     | grep -E "error:|failed|passed|Test Suite .* (passed|failed)|XCTAssert" || true
 }
 # CONFIGS="light dark" runs only those.
-for config in ${=CONFIGS:-light light-contrast dark dark-contrast ax5 rtl bold}; do
+for config in ${=CONFIGS:-light light-contrast dark dark-contrast ax5 rtl bold switch}; do
   rm -rf "$DERIVED/result-$config.xcresult"
   case $config in
     ax5) run ax5 testMainScreensAX5 ;;
+    switch) run switch testAppearanceChangesWhileOpen ;;
     *) run "$config" testConfiguredScreenshots ;;
   esac
 done

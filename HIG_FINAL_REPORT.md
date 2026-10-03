@@ -17,8 +17,10 @@ The HIG pass is complete. Every change traces to a finding in `HIG_AUDIT_REPORT.
 | 7 · Follow-up | F-01 Bold Text, F-02 to F-04 contrast on non-solid backgrounds | `a9eb11b` |
 | 8 · Simulator review | S-01 to S-07 (below), UI test target, screenshot script | `ae1ebef` |
 | 9 · Light mode (H-01 b), branch `light-mode` | Phase 1 inventory, Phase 2 proposal (`LIGHT_MODE_INVENTORY.md`, `LIGHT_MODE_PROPOSAL.md`) | `83a5e70`, `a641be3` |
-| 9.1 · Light: launch and text | C1 launch colour; C2 list text (`VaaniListSecondary`); C4 placeholder (`VaaniPlaceholder`) | (this commit) |
-| 9.2 · Light: sheets | C3 solid system background in Light, glass kept in Dark | (this commit) |
+| 9.1 · Light: launch and text | C1 launch colour; C2 list text (`VaaniListSecondary`); C4 placeholder (`VaaniPlaceholder`) | `940cc62` |
+| 9.2 · Light: sheets | C3 solid system background in Light, glass kept in Dark | `940cc62` |
+| 9.3 · Light: artwork | Pearl orb, chat avatar, About portrait and credit dot; softer call-button glows; blue top light and intro studio light; "working" shimmer, scanner, call glyphs and widget glow into colour sets; the temporary switch removed; appearance-switch UI test | (this commit) |
+| 9.4 · Light: call screen | Incoming and live call stay dark in both appearances | (this commit) |
 
 ---
 
@@ -159,12 +161,36 @@ Worst cases computed against WCAG AA (4.5:1 for text under 18 pt), with the colo
 - **Result:** all five configurations pass: `testMainScreensDefaultSize`, `testMainScreensAX5`, and `testConfiguredScreenshots` for contrast, rtl and bold. Each captures 15 screens.
 - Pixel-by-pixel image comparison isn't used: the orb animates, and the time and date change, so it would fail at random. The screenshots are for review.
 
+## Light mode (H-01 option b): done
+
+The app now follows the system appearance. There is no in-app setting (2.5). Details are in `LIGHT_MODE_INVENTORY.md` (Phase 1) and `LIGHT_MODE_PROPOSAL.md` (Phase 2, with the choices made).
+
+- **Dark lock removed** from the root view, Info.plist and `project.yml`.
+- **Launch screen:** white in Light and near-black in Dark, matching the first screen, so there's no flash (3.8).
+- **List text:** headers, footers, values and empty states use `VaaniListSecondary`. In Light that's 7.5:1, where iOS's grey was 3.4:1. In Dark it's the same grey as before (2.5).
+- **Placeholders:** `VaaniPlaceholder`, 6:1 in Light. In Dark it went from 2.45:1 (failing) to about 6:1: **the one change to the Dark look**, approved in the proposal.
+- **Sheets:** solid system background in Light, so the page behind no longer shows through. Dark keeps the system glass. It's set from an empty background view, so an open sheet keeps its content when the appearance changes (2.5, 2.11).
+- **Artwork:**
+  - Light gets a pearl orb, chat avatar, About portrait and credit dot.
+  - Call-button glows are softer.
+  - A faint blue light sits at the top of the page and behind the intro robot.
+  - All of these use asset-catalog colour sets with light, light + IC, dark and dark + IC values, so Dark is unchanged.
+- **The "Checking…" shimmer** is darker in Light, where white would have hidden the text.
+- **No hard-coded colours left,** except AlarmKit's button labels, which the system draws in its own process.
+- **Call screen:** stays dark in both appearances (2.5's rare case: it often rings in a dark room, and like the system call screen it's one immersive view).
+- **Verified:**
+  - Every main screen was screenshotted in light, light-contrast, dark, dark-contrast, AX5, right-to-left and Bold Text, and all of those walks passed.
+  - Dark matches the approved screenshots pixel for pixel on every static screen.
+  - Light text measures at least 4.5:1 everywhere: 5.96:1 for the placeholder, 7.54:1 for list text.
+- **Not verified after the final changes:**
+  - **The call-screen batch (9.4)** was built but not run through the screenshot tests.
+  - **The new appearance-switch UI test** passed for Today, Settings and an open sheet. Its Talk check failed on the first run because the test swiped on a screen that doesn't scroll. The test was corrected but **not re-run**. Run `CONFIGS="switch light dark" ios/scripts/hig-screenshots.sh` to confirm.
+
 ## Remaining open items, and why
 
 | Item | Why it's open |
 |---|---|
 | **L-12** Layered Icon Composer app icon with clear variants | Needs new layered artwork (foreground and background layers) from you. The current flat icon has default, dark and tinted PNGs. |
-| **H-01 option (b)**: the app follows the system light/dark setting | Planned follow-up, as agreed. The light palette is already in the assets; the app needs a light-mode design pass (orb, backdrop glow, launch colour) before the dark lock comes off. |
 | Decorative artwork colours (orb, glows, About art, scanner dimming, intro gradients) | Intentionally fixed: they're artwork, not interface colour, and look the same in every appearance. |
 | Translations | The String Catalog is in place; translating it is a separate piece of work. |
 | Assistive Access | Optional (2.1); not in scope. |
@@ -283,6 +309,16 @@ Use two wallpapers in turn: a bright one (white or pale sky) and a busy one (a p
 - [ ] Sheets (Call Time, New Contact, Voice) opened over the white Test Call button: text in the sheet readable
 - [ ] Talk and the call screen: the small labels at the top readable over the glow
 - [ ] Intro, page 1: "Tilt your phone" hint readable over the robot; Skip readable on its glass
+
+### 12. Light mode
+- [ ] **Light:** every main screen (Today, Briefings, Talk, Chat, People, Settings, About, intro). No grey smudges, and all text readable.
+- [ ] **Light + Increase Contrast:** the same screens. Text darker, and borders and separators stronger.
+- [ ] **Control Center:** toggle Dark Mode with the app open, on every main screen. It redraws at once with no stale colours, and an open Call Time sheet keeps your edit.
+- [ ] **Auto at the switch time:** set Appearance to Auto with a custom schedule a minute ahead and keep the app open. It switches by itself without glitches.
+- [ ] **Light with Reduce Transparency on:** glass buttons, the tab bar and sheets are solid and readable.
+- [ ] **Launch in Light:** a cold launch shows white straight away, with no black flash before the first screen.
+- [ ] **The morning call in Light:** the incoming and live call screens are dark, with a light status bar, and the app returns to Light after hanging up.
+- [ ] **Widget and Live Activity:** the Home Screen widget in Light, and the Live Activity on a light Lock Screen (see 6 and 7).
 
 ### Not applicable
 - iPad split view and window resizing: the app is **iPhone-only** (`TARGETED_DEVICE_FAMILY = 1`).

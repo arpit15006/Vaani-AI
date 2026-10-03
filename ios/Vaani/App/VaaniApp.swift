@@ -70,6 +70,9 @@ struct RootView: View {
         .onChange(of: app.call) { _, call in if call != nil { showIntro = false } }
         .fullScreenCover(item: $app.call) { request in
             CallView(request: request)
+                // The call stays dark in both appearances (HIG 2.5, "in rare cases, use only a dark appearance"):
+                // it often rings in a dark room, and like the system's own call screen it's one immersive view.
+                .preferredColorScheme(.dark)
         }
         // Tapping "Vaani" in the Phone app's Recents: today's briefing.
         .onContinueUserActivity("INStartCallIntent") { _ in app.startCall(test: false) }

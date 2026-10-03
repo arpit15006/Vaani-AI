@@ -33,6 +33,50 @@ final class MainScreensTests: XCTestCase {
         try walk(config: config, arguments: Self.arguments(for: config))
     }
 
+    /// The appearance changing while the app is open (Control Center, or Auto at sunset): every main
+    /// screen redraws with its controls in place, and a sheet that's open stays open with its content.
+    func testAppearanceChangesWhileOpen() throws {
+        config = "switch"
+        let start = XCUIDevice.shared.appearance
+        defer { XCUIDevice.shared.appearance = start }
+        XCUIDevice.shared.appearance = .light
+        let app = launch([])
+
+        let checks: [(tab: String, element: XCUIElement, what: String, scrolls: Bool)] = [
+            ("Today", app.buttons["call-time"], "Today › call time", true),
+            // Talk doesn't scroll: no swiping there, as in the walk.
+            ("Talk", app.buttons["Tap to Talk"], "Talk › Tap to Talk", false),
+            ("Settings", app.buttons["sound-row"], "Settings › Sound", true),
+        ]
+        for appearance in [XCUIDevice.Appearance.dark, .light, .dark] {
+            XCUIDevice.shared.appearance = appearance
+            sleep(1)
+            for c in checks {
+                tab(app, c.tab)
+                if c.scrolls { scrollToTop(app) }
+                expectReachable(app, c.element, "\(c.what) after switching to \(appearance == .dark ? "Dark" : "Light")")
+            }
+        }
+        shot(app, "switch-settings")
+
+        // A sheet open while the appearance changes keeps its content (its background is set from an
+        // empty view, so the sheet itself isn't rebuilt).
+        tab(app, "Today")
+        scrollToTop(app)
+        if reach(app, app.buttons["call-time"]) {
+            app.buttons["call-time"].tap()
+            expect(app.buttons["Cancel"].waitForExistence(timeout: 5), "Call Time › Cancel")
+            XCUIDevice.shared.appearance = .light
+            sleep(1)
+            XCUIDevice.shared.appearance = .dark
+            sleep(1)
+            expect(app.buttons["Cancel"].exists && app.buttons["Save"].exists, "Call Time sheet still open after switching")
+            shot(app, "switch-sheet")
+            tapIfThere(app.buttons["Cancel"])
+        }
+        app.terminate()
+    }
+
     // MARK: Configurations
 
     static let ax5 = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
@@ -43,9 +87,6 @@ final class MainScreensTests: XCTestCase {
         // The right-to-left pseudolanguage: English text, mirrored layout.
         case "rtl": ["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"]
         case "bold": ["-boldText", "YES"]
-        // TEMPORARY (H-01 b, Phase 2): the two light-mode artwork options.
-        case "light-a": ["-lightArt", "a"]
-        case "light-b": ["-lightArt", "b"]
         // Light, Dark and Increase Contrast are device settings: the script sets them with `simctl ui`.
         default: []
         }

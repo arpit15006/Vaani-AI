@@ -36,6 +36,39 @@ nonisolated enum Theme {
     /// Placeholder text in fields: 6:1 in Light and in Dark (the system's was 1.7:1 and 2.5:1).
     static let placeholder = Color("VaaniPlaceholder")
 
+    // Artwork (H-01 b). Dark is the approved look; Light is the chosen treatment: a pearl orb and portrait,
+    // a faint blue light at the top of the page and behind the intro robot.
+    static let orbStops: [Gradient.Stop] = [
+        .init(color: Color("VaaniOrbStop1"), location: 0),
+        .init(color: Color("VaaniOrbStop2"), location: 0.42),
+        .init(color: Color("VaaniOrbStop3"), location: 0.78),
+        .init(color: Color("VaaniOrbStop4"), location: 1),
+    ]
+    static let orbHighlight = Color("VaaniOrbHighlight")
+    static let orbRim = Color("VaaniOrbRim")
+    static let orbShadow = Color("VaaniOrbShadow")
+    /// The orb's halo at rest (her voice and yours light it Live blue and Answer green).
+    static let orbHalo = Color("VaaniOrbHalo")
+    static let orbRing = Color("VaaniOrbRing")
+    static let orbSheen = Color("VaaniOrbSheen")
+    /// The pass of light over "Checking your calendar…" (darker in Light, where white would vanish).
+    static let shimmer = Color("VaaniShimmer")
+    /// The dimming over the camera (the QR scanner), and what's drawn on it: the same in both appearances.
+    static let scrim = Color("VaaniScrim")
+    static let onScrim = Color("VaaniOnScrim")
+    /// Glyphs on Live, Answer and Hang Up fills (at least 6.4:1 in every appearance).
+    static let onAccent = Color("VaaniOnAccent")
+    static let widgetGlow = Color("VaaniWidgetGlow")
+    static let avatarGlow = Color("VaaniAvatarGlow")
+    static let avatarRim = Color("VaaniAvatarRim")
+    static let dotColors = [Color("VaaniDotStop1"), Color("VaaniDotStop2"), Color("VaaniDotStop3")]
+    static let portraitColors = [Color("VaaniPortraitStop1"), Color("VaaniPortraitStop2"), Color("VaaniPortraitStop3")]
+    static let portraitText = Color("VaaniPortraitText")
+    static let portraitShadow = Color("VaaniPortraitShadow")
+    static let backdropLight = Color("VaaniBackdropLight")
+    static let introAccent = Color("VaaniIntroAccent")
+    static let studioLight = Color("VaaniStudioLight")
+
     /// Geist at the given default size. It scales with Dynamic Type along the curve of the text style
     /// that size matches (a 34 pt title grows like Large Title, 13 pt like Footnote), not all like Body.
     static func sans(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
@@ -84,29 +117,18 @@ nonisolated enum Theme {
     }
 }
 
-/// TEMPORARY (H-01 option b, Phase 2): two light-mode treatments for the artwork, to compare
-/// side by side. Launch with "-lightArt b" for option B; option A otherwise. Removed once one is chosen.
-enum LightArt {
-    case a, b
-    static var current: LightArt { UserDefaults.standard.string(forKey: "lightArt") == "b" ? .b : .a }
-}
-
-/// The app's backdrop: near-black ink with a soft light at the top, like the website (no grid).
-/// In Light: option A is flat; option B keeps a faint wash of the site's blue at the top.
+/// The app's backdrop: the page colour with a soft light at the top, like the website (no grid):
+/// white light on near-black in Dark, a faint wash of the site's blue on white in Light.
 struct Backdrop: View {
     var glow: Double = 1
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ZStack {
             Theme.ink
-            RadialGradient(colors: [topLight.opacity(topStrength * glow), .clear], center: UnitPoint(x: 0.5, y: -0.05), startRadius: 0, endRadius: 460)
+            RadialGradient(colors: [Theme.backdropLight.opacity(glow), .clear], center: UnitPoint(x: 0.5, y: -0.05), startRadius: 0, endRadius: 460)
         }
         .ignoresSafeArea()
     }
-
-    private var topLight: Color { scheme == .dark ? .white : Theme.live }
-    private var topStrength: Double { scheme == .dark ? 0.10 : LightArt.current == .b ? 0.07 : 0 }
 }
 
 /// The Vaani mark (the "V" and two voice bars), drawn from the same geometry as the web logo.

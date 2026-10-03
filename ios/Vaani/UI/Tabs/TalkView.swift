@@ -376,10 +376,11 @@ struct TalkView: View {
                     Image(systemName: "xmark")
                         // A call control: fixed size, like the Phone app's.
                         .font(.system(size: 22, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.onAccent)
                         .frame(width: 64, height: 64)
                         .background(Circle().fill(Theme.hangUp))
-                        .shadow(color: scheme == .dark ? Theme.hangUp.opacity(0.4) : LightArt.current == .a ? Theme.hangUp.opacity(0.2) : .black.opacity(0.16), radius: scheme == .dark ? 14 : 8, y: scheme == .dark ? 6 : 4)
+                        // A glow on black; fainter on white, where it would read as a stain.
+                        .shadow(color: Theme.hangUp.opacity(scheme == .dark ? 0.4 : 0.2), radius: scheme == .dark ? 14 : 8, y: scheme == .dark ? 6 : 4)
                 }
                 .pressable()
                 .accessibilityLabel("End conversation")

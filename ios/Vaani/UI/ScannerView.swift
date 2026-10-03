@@ -39,7 +39,7 @@ struct ScannerView: View {
 
                 // The veil, with the scan window cut out.
                 Rectangle()
-                    .fill(.black.opacity(0.62))
+                    .fill(Theme.scrim)
                     .mask {
                         Rectangle()
                             .overlay(RoundedRectangle(cornerRadius: 30).frame(width: side, height: side).position(x: rect.midX, y: rect.midY).blendMode(.destinationOut))
@@ -50,7 +50,7 @@ struct ScannerView: View {
                 // Brackets and the sweeping line.
                 ZStack {
                     Brackets()
-                        .stroke(found ? Theme.answer : .white, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+                        .stroke(found ? Theme.answer : Theme.onScrim, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
                         .shadow(color: (found ? Theme.answer : Theme.live).opacity(0.6), radius: 10)
                         .scaleEffect(found ? 0.94 : (sweep ? 1.0 : 1.03))
                     if !found {
@@ -128,7 +128,7 @@ struct ScannerView: View {
             .padding(.vertical, 16)
             // A dimming layer under the words: the camera behind them can be bright (HIG 2.11). Over a
             // white scene the grey line is then 5.9:1 (it was 2.5:1 on the veil alone).
-            .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(.black.opacity(0.6)))
+            .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Theme.scrim))
             .padding(.horizontal, 16)
             .padding(.bottom, 40)
         }

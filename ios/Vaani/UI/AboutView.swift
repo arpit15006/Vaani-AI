@@ -154,21 +154,19 @@ struct CreatorCard: View {
         } else {
             ZStack {
                 Circle()
-                    .fill(RadialGradient(colors: pearlPortrait ? [Color(white: 1.0), Color(white: 0.88), Color(white: 0.72)] : [Color(white: 0.55), Color(white: 0.18), Color(white: 0.05)], center: UnitPoint(x: 0.3, y: 0.3), startRadius: 2, endRadius: 70))
+                    .fill(RadialGradient(colors: Theme.portraitColors, center: UnitPoint(x: 0.3, y: 0.3), startRadius: 2, endRadius: 70))
                 Circle().strokeBorder(Theme.live.opacity(0.35), lineWidth: 1)
                 Text("AKP")
                     .font(Theme.sans(26, .semibold))
                     .tracking(1)
-                    .foregroundStyle(pearlPortrait ? Theme.text : .white)
+                    .foregroundStyle(Theme.portraitText)
             }
             .frame(width: 96, height: 96)
-            .shadow(color: scheme == .dark ? Theme.live.opacity(0.25) : .black.opacity(0.14), radius: scheme == .dark ? 18 : 12, y: scheme == .dark ? 0 : 6)
+            // A blue glow on black; a soft shadow on white.
+            .shadow(color: Theme.portraitShadow, radius: scheme == .dark ? 18 : 12, y: scheme == .dark ? 0 : 6)
             .accessibilityLabel("Arpit Kumar Patel")
         }
     }
-
-    /// Light, option A: a pearl portrait with dark initials; option B keeps the dark one.
-    private var pearlPortrait: Bool { scheme == .light && LightArt.current == .a }
 
     private func link(_ title: String, _ symbol: String, _ url: String) -> some View {
         Link(destination: URL(string: url)!) {
@@ -197,8 +195,9 @@ struct AboutCredit: View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
                 Circle()
-                    .fill(RadialGradient(stops: OrbArt.current(scheme).stops, center: UnitPoint(x: 0.3, y: 0.3), startRadius: 0, endRadius: 6))
-                    .overlay(Circle().strokeBorder(scheme == .dark ? .clear : OrbArt.current(scheme).rim, lineWidth: 0.5))
+                    .fill(RadialGradient(colors: Theme.dotColors, center: UnitPoint(x: 0.3, y: 0.3), startRadius: 0, endRadius: 6))
+                    // On white the pearl dot needs an edge; on black it has none.
+                    .overlay(Circle().strokeBorder(Theme.orbRim, lineWidth: 0.5).opacity(scheme == .dark ? 0 : 1))
                     .frame(width: 8, height: 8)
                 Text(Self.version).font(Theme.sans(12, .semibold)).foregroundStyle(Theme.secondary)
             }

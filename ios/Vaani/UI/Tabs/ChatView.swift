@@ -603,22 +603,20 @@ private struct RichText: View {
 /// The orb, small and still, beside her messages (one moving orb per message would be busy, and costly).
 private struct OrbAvatar: View {
     var size: CGFloat = 24
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let art = OrbArt.current(scheme)
         Circle()
             .fill(
                 RadialGradient(
-                    stops: art.stops,
+                    stops: Theme.orbStops,
                     center: UnitPoint(x: 0.3, y: 0.3),
                     startRadius: 0,
                     endRadius: size * 0.78
                 )
             )
-            .overlay(Circle().strokeBorder(scheme == .dark ? .white.opacity(0.14) : art.rim, lineWidth: 0.5))
+            .overlay(Circle().strokeBorder(Theme.avatarRim, lineWidth: 0.5))
             .frame(width: size, height: size)
-            .background(Circle().fill(scheme == .dark ? .white.opacity(0.10) : .clear).blur(radius: 6))
+            .background(Circle().fill(Theme.avatarGlow).blur(radius: 6))
             .accessibilityHidden(true)
     }
 }
@@ -678,7 +676,7 @@ private struct WorkingLabel: View {
                     TimelineView(.animation) { t in
                         let phase = t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
                         GeometryReader { g in
-                            LinearGradient(colors: [.clear, .white.opacity(0.85), .clear], startPoint: .leading, endPoint: .trailing)
+                            LinearGradient(colors: [.clear, Theme.shimmer, .clear], startPoint: .leading, endPoint: .trailing)
                                 .frame(width: g.size.width * 0.45)
                                 .offset(x: (g.size.width * 1.45) * phase - g.size.width * 0.45)
                         }

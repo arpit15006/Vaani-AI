@@ -920,9 +920,8 @@ private struct CallButton: View {
 
     @Environment(\.colorScheme) private var scheme
 
-    /// Light that glows on black reads as a stain on white: in Light, option A keeps a faint glow
-    /// of the button's colour, option B a plain shadow.
-    private var glow: Color { scheme == .dark ? color.opacity(0.45) : LightArt.current == .a ? color.opacity(0.22) : .black.opacity(0.16) }
+    /// Light that glows on black reads as a stain on white: in Light, a fainter glow of the button's colour.
+    private var glow: Color { color.opacity(scheme == .dark ? 0.45 : 0.22) }
 
     var body: some View {
         Button(action: action) {
@@ -930,7 +929,7 @@ private struct CallButton: View {
                 Image(systemName: symbol)
                     // Call controls keep their size, like the Phone app's (the labels beside them scale).
                     .font(.system(size: compact ? 22 : 28, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
                     .frame(width: compact ? 64 : 78, height: compact ? 64 : 78)
                     .background(Circle().fill(color))
                     .background(
@@ -939,7 +938,7 @@ private struct CallButton: View {
                             .scaleEffect(pulse ? 1.45 : 1)
                             .opacity(pulse ? 0 : 1)
                     )
-                    .shadow(color: glow, radius: scheme == .dark ? 16 : LightArt.current == .a ? 10 : 8, y: scheme == .dark ? 6 : 4)
+                    .shadow(color: glow, radius: scheme == .dark ? 16 : 10, y: scheme == .dark ? 6 : 4)
                 if !compact {
                     Text(label).font(Theme.sans(14, .medium)).foregroundStyle(Theme.secondary)
                 }

@@ -244,7 +244,7 @@ struct WidgetBackdrop: View {
     var body: some View {
         ZStack {
             Theme.ink
-            RadialGradient(colors: [.white.opacity(0.12), .clear], center: UnitPoint(x: 0.5, y: -0.1), startRadius: 0, endRadius: 220)
+            RadialGradient(colors: [Theme.widgetGlow, .clear], center: UnitPoint(x: 0.5, y: -0.1), startRadius: 0, endRadius: 220)
         }
     }
 }
