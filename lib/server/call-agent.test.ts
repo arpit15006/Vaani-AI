@@ -134,6 +134,25 @@ describe("one conversation, several turns", () => {
     expect(second.toolNames[0]).toContain("call_contact")
   })
 
+  it("a calendar question is answered in one model call: the look-up is done first, by code", async () => {
+    const session = await createSession(db, TZ)
+    const { model, prompts, calls } = scriptedStreamModel([{ text: "Tomorrow is clear apart from dinner." }])
+    const events = await run(session, "What's on my calendar tomorrow?", model, { mode: "chat" })
+    expect(calls()).toBe(1)
+    expect(JSON.stringify(prompts[0])).toContain("tool-result")
+    expect(events.at(-1)).toMatchObject({ type: "done", via: "model" })
+    // Kept for the next turn like any look-up.
+    expect(await collections(db).toolCache.countDocuments({ _id: { $regex: "^turn:" } } as never)).toBe(1)
+  })
+
+  it("thanks needs no model at all", async () => {
+    const session = await createSession(db, TZ)
+    const { model, calls } = scriptedStreamModel([])
+    const events = await run(session, "thank you", model, { mode: "chat" })
+    expect(calls()).toBe(0)
+    expect(events.at(-1)).toMatchObject({ type: "done", via: "offline" })
+  })
+
   it("a plain question doesn't carry every tool's schema", async () => {
     const session = await createSession(db, TZ)
     const { model, toolNames } = scriptedStreamModel([{ text: "You're free all afternoon." }])

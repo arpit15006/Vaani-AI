@@ -85,6 +85,16 @@ async function turn(opts: {
 
 const user = (text: string): VaaniUIMessage => ({ id: `u_${text.length}`, role: "user", parts: [{ type: "text", text }] })
 
+/** Reads a whole turn's stream into the assistant message the app would show. */
+async function collect(stream: ReadableStream<unknown>) {
+  const chunks: UIMessageChunk[] = []
+  const reader = stream.getReader()
+  for (let r = await reader.read(); !r.done; r = await reader.read()) chunks.push(r.value as UIMessageChunk)
+  let assistant: VaaniUIMessage | undefined
+  for await (const m of readUIMessageStream<VaaniUIMessage>({ stream: simulateReadableStream({ chunks }) })) assistant = m
+  return { assistant: assistant!, chunks }
+}
+
 function toolPart(message: VaaniUIMessage, name: string) {
   return message.parts.find((p) => p.type === `tool-${name}`) as
     | (Extract<VaaniUIMessage["parts"][number], { type: `tool-${string}` }> & { state: string; approval?: { id: string } })
@@ -917,10 +927,44 @@ describe("grounded answers", () => {
       seen.push(o.toolChoice)
       return original(o)
     }
-    const stream = await runVaani({ messages: [user("What meetings do I have tomorrow?")], workspace: new DemoWorkspace(seedDemoState(TZ, NOW), TZ), timeZone: TZ, model, modelId: "mock", toolDeps: { now: () => NOW } })
+    const stream = await runVaani({ messages: [user("What meetings do I have tomorrow?")], workspace: new DemoWorkspace(seedDemoState(TZ, NOW), TZ), timeZone: TZ, model, modelId: "mock", toolDeps: { now: () => NOW }, prefetch: false })
     const reader = stream.getReader()
     while (!(await reader.read()).done);
     expect(seen[0]).toEqual({ type: "required" })
+  })
+
+  it("does the obvious look-up itself, so the model answers in one call", async () => {
+    const { scriptedStreamModel } = await import("@/lib/test/mock-model")
+    const { model, prompts, calls } = scriptedStreamModel([{ text: "Tomorrow you have dinner with Ananya at 7:30 PM." }])
+    const { assistant } = await collect(
+      await runVaani({ messages: [user("What meetings do I have tomorrow?")], workspace: new DemoWorkspace(seedDemoState(TZ, NOW), TZ), timeZone: TZ, model, modelId: "mock", toolDeps: { now: () => NOW } }),
+    )
+    expect(calls()).toBe(1)
+    // The model got the calendar as its own tool call and result, other people's words marked as data.
+    const prompt = JSON.stringify(prompts[0])
+    expect(prompt).toContain("tool-result")
+    expect(prompt).toContain("untrusted_content")
+    // The app shows the usual card, then the answer; the history replays as a look-up and an answer.
+    expect(toolPart(assistant, "list_events")).toMatchObject({ state: "output-available", input: { fromDate: "2026-09-26", toDate: "2026-09-26" } })
+    expect(assistant.metadata?.trace?.prefetched).toBe("list_events")
+    const replay = await convertToModelMessages([user("What meetings do I have tomorrow?"), assistant])
+    expect(replay.map((m) => m.role)).toEqual(["user", "assistant", "tool", "assistant"])
+  })
+
+  it("answers a thank-you without any model", async () => {
+    const { scriptedStreamModel } = await import("@/lib/test/mock-model")
+    const { model, calls } = scriptedStreamModel([])
+    const { assistant } = await collect(await runVaani({ messages: [user("thanks!")], workspace: new DemoWorkspace(seedDemoState(TZ, NOW), TZ), timeZone: TZ, model, modelId: "mock", toolDeps: { now: () => NOW } }))
+    expect(calls()).toBe(0)
+    expect(assistant.metadata?.trace?.quick?.why).toBe("instant")
+    expect(assistant.parts.some((p) => p.type === "text" && p.text.length > 0)).toBe(true)
+  })
+
+  it("never prefetches for a change", async () => {
+    const { scriptedStreamModel } = await import("@/lib/test/mock-model")
+    const { model, prompts } = scriptedStreamModel([{ text: "Which time works?" }])
+    await collect(await runVaani({ messages: [user("Move my meetings tomorrow to the afternoon")], workspace: new DemoWorkspace(seedDemoState(TZ, NOW), TZ), timeZone: TZ, model, modelId: "mock", toolDeps: { now: () => NOW } }))
+    expect(JSON.stringify(prompts[0])).not.toContain("tool-result")
   })
 
   it("an email in its undo window is never called sent", async () => {

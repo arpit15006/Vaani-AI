@@ -4,12 +4,13 @@
 // and a change (an email, a meeting) is never made until the user says yes:
 // it becomes a proposal she reads back, and the phone confirms it by voice.
 
-import { isStepCount, streamText, type LanguageModel, type ToolSet } from "ai"
+import { isStepCount, streamText, type LanguageModel, type Tool, type ToolSet } from "ai"
 import type { Db } from "mongodb"
 import { contextNote, INSTRUCTIONS } from "@/lib/agent/instructions"
 import { leakGuard } from "@/lib/agent/leak-guard"
 import { rateLimited } from "@/lib/agent/fallback"
 import { getModel } from "@/lib/agent/model"
+import { instantAnswer, modelOutput, prefetchLookup, prefetchMessages } from "@/lib/agent/prefetch"
 import { proposingTools } from "@/lib/agent/proposals"
 import { routeTurn, selectToolsForText } from "@/lib/agent/router"
 import { claimsUnperformedAction, withContext } from "@/lib/agent/run"
@@ -130,7 +131,7 @@ export async function precheckTurn(db: Db, session: SessionDoc, raw: string, mod
 export async function* callAgentTurn(
   db: Db,
   session: SessionDoc,
-  opts: { text: string; history: CallTurn[]; callId?: string; timeZone: string; pending?: { ids: string[]; summary: string }; mode?: AgentMode; model?: LanguageModel; now?: Date; signal?: AbortSignal; timeoutMs?: number; prechecked?: boolean },
+  opts: { text: string; history: CallTurn[]; callId?: string; timeZone: string; pending?: { ids: string[]; summary: string }; mode?: AgentMode; model?: LanguageModel; now?: Date; signal?: AbortSignal; timeoutMs?: number; prechecked?: boolean; prefetch?: boolean },
 ): AsyncGenerator<CallAgentEvent> {
   const mode: AgentMode = opts.mode ?? "call"
   const text = opts.prechecked ? cleanTurnText(opts.text, mode) : await precheckTurn(db, session, opts.text, mode)
@@ -174,7 +175,30 @@ export async function* callAgentTurn(
   // Simple look-ups go to the small model first, so both models' per-minute budgets get used.
   const route = routeTurn([{ id: "turn", role: "user", parts: [{ type: "text", text }] }] as Parameters<typeof routeTurn>[0]).route
   const lookups: Lookup[] = []
-  const messages = withContext([...recalled.messages, { role: "user", content: text }], [contextNote({ timeZone: opts.timeZone, ownerName: owner.name, ownerEmail: owner.email, demo: ctx.workspace.kind === "demo" }, opts.now), ...notes].join(" "))
+  // Hi, thanks, a sum, the date: answered exactly by code, with no model call at all.
+  // Not during the briefing (its questions are about what she read) or while a change waits for a yes.
+  const instant =
+    heard || opts.pending?.ids.length || opts.prefetch === false
+      ? null
+      : await instantAnswer({ text, workspace: ctx.workspace, timeZone: opts.timeZone, now: opts.now, lastAssistant: turns.findLast((t) => t.role === "assistant")?.text })
+  if (instant) {
+    const line = mode === "chat" ? instant.text : cleanForSpeech(instant.text)
+    for (const s of takeSentences(line, true).sentences) yield { type: "say", text: s }
+    yield { type: "done", text: line, via: "offline" }
+    return
+  }
+  // The look-up the question obviously needs, done by code: the model answers in one call, not two.
+  // Not when a briefing is in play (a follow-up about it may not be a calendar question at all).
+  const pre = heard || opts.prefetch === false ? null : await prefetchLookup({ text, workspace: ctx.workspace, timeZone: opts.timeZone, now: opts.now })
+  const preMessages = pre ? await prefetchMessages(pre, tools as Record<string, Tool>) : []
+  if (pre) {
+    lookups.push({ id: pre.toolCallId, tool: pre.toolName, input: pre.input, output: await modelOutput(pre, tools as Record<string, Tool>), at: Date.now() })
+    if (UNTRUSTED_READS.has(pre.toolName)) await markUntrusted(db, session._id, now)
+  }
+  const messages = [
+    ...withContext([...recalled.messages, { role: "user", content: text }], [contextNote({ timeZone: opts.timeZone, ownerName: owner.name, ownerEmail: owner.email, demo: ctx.workspace.kind === "demo" }, opts.now), ...notes].join(" ")),
+    ...preMessages,
+  ]
 
   const guard = leakGuard()
   // The whole turn ends well inside the route's time limit: a model that hangs gets the offline answer, not silence.
@@ -199,7 +223,7 @@ export async function* callAgentTurn(
       tools,
       stopWhen: isStepCount(MAX_STEPS),
       prepareStep: ({ steps }) => {
-        const readUntrusted = steps.some((s) => s.toolCalls.some((c) => UNTRUSTED_READS.has(c.toolName)))
+        const readUntrusted = (pre && UNTRUSTED_READS.has(pre.toolName)) || steps.some((s) => s.toolCalls.some((c) => UNTRUSTED_READS.has(c.toolName)))
         return { activeTools: readUntrusted ? offered.filter((n) => n !== "remember" && n !== "forget") : offered }
       },
       maxOutputTokens: mode === "chat" ? 1200 : 600,

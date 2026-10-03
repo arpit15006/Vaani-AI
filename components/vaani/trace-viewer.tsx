@@ -45,7 +45,7 @@ export function TraceViewer({ message }: { message: VaaniUIMessage }) {
             Answered by Vaani&apos;s offline intent model, no LLM:{" "}
             <span className="font-medium text-foreground">{trace.quick.intent.replace("_", " ")}</span> ({Math.round(trace.quick.confidence * 100)}% sure).{" "}
             <span className="text-muted-foreground">
-              {trace.quick.why === "rate-limited" ? "Every model was rate limited." : "Today's model budget is used up."} The reply is built from your data by code.
+              {trace.quick.why === "instant" ? "A question code answers exactly, so no model was needed." : trace.quick.why === "rate-limited" ? "Every model was rate limited." : "Today's model budget is used up."} The reply is built from your data by code.
             </span>
           </span>
         </p>

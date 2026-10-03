@@ -24,7 +24,9 @@ export interface VaaniTrace {
   /** How many tool schemas were sent to the model, of how many exist. */
   tools?: { offered: number; total: number }
   /** Answered by the offline intent model instead of an LLM, and why. */
-  quick?: { intent: string; confidence: number; why: "rate-limited" | "daily-budget" }
+  quick?: { intent: string; confidence: number; why: "rate-limited" | "daily-budget" | "instant" }
+  /** The look-up done by code before the model was asked (one model call instead of two). */
+  prefetched?: string
 }
 
 export interface VaaniMetadata {

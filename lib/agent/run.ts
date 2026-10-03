@@ -29,6 +29,7 @@ import { misheardNames } from "@/lib/voice/names"
 import { vocabularyFrom } from "@/lib/voice/streaming"
 import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
 import { quickAnswer, type QuickAnswer } from "@/lib/offline/answer"
+import { instantAnswer, prefetchLookup, prefetchMessages, type Prefetched } from "./prefetch"
 
 /** Demo workspaces can snapshot their state for the client; real accounts can't. */
 type RunWorkspace = Workspace & { snapshot?: () => DemoState }
@@ -339,6 +340,8 @@ export async function runVaani(opts: {
   abortSignal?: AbortSignal
   /** When every model is rate limited, answer simple read-only questions offline instead of failing. */
   quickAnswers?: boolean
+  /** Do the look-up an obvious question needs before asking the model (default on). */
+  prefetch?: boolean
   /** An offline answer to give without calling any model (the day's model budget is spent). */
   quick?: QuickAnswer
   onEnd?: (end: RunEnd) => Promise<void> | void
@@ -455,13 +458,29 @@ export async function runVaani(opts: {
         return
       }
 
+      // Hi, thanks, a sum, the date: answered exactly by code, with no model call at all.
+      const lastAssistant = opts.messages.at(-2)?.role === "assistant" ? opts.messages.at(-2)!.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ") : undefined
+      const instant = lastText && opts.prefetch !== false ? await instantAnswer({ text: lastText, workspace, timeZone, now: opts.toolDeps?.now?.(), lastAssistant }) : null
+      if (instant) {
+        writer.write({ type: "start", messageMetadata: metadata })
+        writer.write({ type: "start-step" })
+        writeQuick(instant, "instant")
+        writer.write({ type: "finish-step" })
+        writer.write({ type: "finish", finishReason: "stop", messageMetadata: metadata })
+        return
+      }
+
+      // The look-up the question obviously needs, done by code: the model answers in one call, not two.
+      const pre: Prefetched | null = lastText && opts.prefetch !== false ? await prefetchLookup({ text: lastText, workspace, timeZone, now: opts.toolDeps?.now?.() }) : null
+      if (pre) trace.prefetched = pre.toolName
+
       const result = streamText({
         model: opts.model,
         instructions: INSTRUCTIONS,
-        messages: withContext(
-          modelMessages,
-          [contextNote({ timeZone, ownerName: owner.name, ownerEmail: owner.email, demo: workspace.kind === "demo" }), ...notes].join(" "),
-        ),
+        messages: [
+          ...withContext(modelMessages, [contextNote({ timeZone, ownerName: owner.name, ownerEmail: owner.email, demo: workspace.kind === "demo" }), ...notes].join(" ")),
+          ...(pre ? await prefetchMessages(pre, tools as unknown as Record<string, Tool>) : []),
+        ],
         tools,
         toolApproval: {
           ...Object.fromEntries(APPROVAL_REQUIRED.map((name) => [name, "user-approval" as const])),
@@ -555,7 +574,7 @@ export async function runVaani(opts: {
         prepareStep: ({ steps }) => ({
           activeTools: (plannedChanges(steps) >= 2 ? offered.filter((n) => !SINGLE_WRITES.has(n)) : offered) as (keyof typeof tools)[],
           // A question about their calendar or mail starts with a look-up: the first step must call a tool.
-          ...(steps.length === 0 && mustLookUp && { toolChoice: "required" as const }),
+          ...(steps.length === 0 && mustLookUp && !pre && { toolChoice: "required" as const }),
         }),
         stopWhen: isStepCount(MAX_STEPS),
         abortSignal: opts.abortSignal,
@@ -611,14 +630,23 @@ export async function runVaani(opts: {
       // Every text part passes through the leak guard (short hold-back, instruction fingerprints).
       const guards = new Map<string, ReturnType<typeof leakGuard>>()
       let spoke = false
+      let preShown = false
       for (let r = await reader.read(); !r.done; r = await reader.read()) {
         const chunk = r.value
+        // The prefetched look-up shows as the usual card, before the answer, and is kept in the history.
+        if (pre && !preShown && chunk.type !== "start") {
+          preShown = true
+          writer.write({ type: "tool-input-available", toolCallId: pre.toolCallId, toolName: pre.toolName, input: pre.input })
+          writer.write({ type: "tool-output-available", toolCallId: pre.toolCallId, output: pre.output })
+        }
         // Every model is rate limited and nothing was said yet: a simple look-up can still be answered offline.
         if (chunk.type === "error" && chunk.errorText === RATE_LIMITED && opts.quickAnswers && !spoke && lastText) {
           const q = await quickAnswer({ text: lastText, workspace, timeZone, now: opts.toolDeps?.now?.() }).catch(() => null)
           if (q) {
             failed = false
-            writeQuick(q, "rate-limited")
+            // Its look-up is already on screen when it was prefetched: the answer is the next step.
+            if (pre && preShown) writer.write({ type: "start-step" })
+            writeQuick(pre && preShown ? { ...q, tool: undefined } : q, "rate-limited")
             continue
           }
         }
