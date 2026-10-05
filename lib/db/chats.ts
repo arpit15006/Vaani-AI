@@ -1,3 +1,4 @@
+import { isToolUIPart } from "ai"
 import type { Db } from "mongodb"
 import { collections } from "./mongo"
 import type { ChatDoc, WorkspaceMode } from "./schema"
@@ -46,7 +47,7 @@ export async function claimApprovals(
 ): Promise<boolean> {
   if (approvalIds.length === 0) return false
   const waiting = approvalIds.map((id) => ({ messages: { $elemMatch: { id: messageId, parts: { $elemMatch: { "approval.id": id, state: "approval-requested" } } } } }))
-  const res = await collections(db).chats.updateOne({ _id: chatId, sessionId, ...(turnId && { turnId }), $and: waiting }, { $set: { messages, updatedAt: now } })
+  const res = await collections(db).chats.updateOne({ _id: chatId, sessionId, ...(turnId && { turnId }), $and: waiting }, { $set: { messages: forStorage(messages), updatedAt: now } })
   return res.modifiedCount === 1
 }
 
@@ -63,7 +64,7 @@ export async function saveChat(
       // sessionId in the filter: an upsert can never write into someone else's chat.
       { _id: chatId, sessionId },
       {
-        $set: { messages, updatedAt: now, expiresAt: new Date(now.getTime() + SESSION_TTL_MS) },
+        $set: { messages: forStorage(messages), updatedAt: now, expiresAt: new Date(now.getTime() + SESSION_TTL_MS) },
         $setOnInsert: { title: titleFrom(messages), createdAt: now, mode },
       },
       { upsert: true },
@@ -126,7 +127,7 @@ export async function saveTurn(db: Db, p: { sessionId: string; chatId: string; t
   const r = await collections(db).chats.updateOne(
     { _id: p.chatId, sessionId: p.sessionId, turnId: p.turnId },
     {
-      $set: { messages: p.messages, updatedAt: now, expiresAt: new Date(now.getTime() + SESSION_TTL_MS) },
+      $set: { messages: forStorage(p.messages), updatedAt: now, expiresAt: new Date(now.getTime() + SESSION_TTL_MS) },
       ...(p.done && { $unset: { turnUntil: "" } }),
     },
   )
@@ -136,4 +137,37 @@ export async function saveTurn(db: Db, p: { sessionId: string; chatId: string; t
 /** Lets go of the chat without saving (the turn ended before it ran, e.g. a refused message). */
 export async function releaseTurn(db: Db, sessionId: string, chatId: string, turnId: string): Promise<void> {
   await collections(db).chats.updateOne({ _id: chatId, sessionId, turnId }, { $unset: { turnUntil: "" } })
+}
+
+/** Messages a chat keeps (the model only ever sees the last 20; the rest is for scrolling back). */
+export const KEPT_MESSAGES = 300
+/** The newest messages keep everything: their "Why?" trace and full tool results. */
+const FULL_DETAIL = 20
+/** A tool result longer than this, in an older message, keeps what the card and the history need. */
+const LONG_OUTPUT = 3_000
+
+/**
+ * A chat as it's stored: the newest KEPT_MESSAGES, and in all but the last FULL_DETAIL of them no
+ * trace and no long email bodies or search snippets. Every turn reads, validates and writes the whole
+ * chat, and a long one (with whole emails in it) grew without end towards MongoDB's 16 MB limit.
+ * Action ids stay, so undo and the reversal notes keep working.
+ */
+export function forStorage(messages: VaaniUIMessage[]): VaaniUIMessage[] {
+  const kept = messages.slice(-KEPT_MESSAGES)
+  const detailFrom = kept.length - FULL_DETAIL
+  return kept.map((m, i) => (i >= detailFrom ? m : lighten(m)))
+}
+
+function lighten(m: VaaniUIMessage): VaaniUIMessage {
+  const metadata = m.metadata?.trace ? { ...m.metadata, trace: undefined } : m.metadata
+  const parts = m.parts.map((part) => {
+    if (!isToolUIPart(part) || part.state !== "output-available" || !part.output || typeof part.output !== "object") return part
+    if (JSON.stringify(part.output).length <= LONG_OUTPUT) return part
+    const out = part.output as Record<string, unknown>
+    const email = out.email as Record<string, unknown> | undefined
+    if (email && typeof email.body === "string") return { ...part, output: { ...out, email: { ...email, body: `${email.body.slice(0, 600)}…` } } } as typeof part
+    if (Array.isArray(out.results)) return { ...part, output: { ...out, results: (out.results as Record<string, unknown>[]).map(({ title, url }) => ({ title, url })) } } as typeof part
+    return part
+  })
+  return { ...m, ...(metadata !== m.metadata && { metadata }), parts }
 }
