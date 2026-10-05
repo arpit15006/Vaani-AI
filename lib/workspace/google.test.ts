@@ -126,6 +126,106 @@ describe("GoogleWorkspace calendar", () => {
     })
   })
 
+  it("asks Google for a Meet link and to email the guests their invitations, when told to", async () => {
+    const { f, calls } = fakeGoogle({
+      "POST /calendar/v3/calendars/primary/events": (init) => {
+        const body = JSON.parse(String(init.body))
+        return {
+          id: "new",
+          summary: body.summary,
+          start: { dateTime: "2026-09-27T12:30:00Z" },
+          end: { dateTime: "2026-09-27T13:00:00Z" },
+          attendees: body.attendees,
+          hangoutLink: "https://meet.google.com/abc-defg-hij",
+          iCalUID: "new@google.com",
+          extendedProperties: body.extendedProperties,
+        }
+      },
+    })
+    const w = ws(f)
+    const e = await w.createEvent({ title: "Call with Priya", start: "2026-09-27T18:00", end: "2026-09-27T18:30", attendees: ["priya@x.example", "not an email"], meet: true, invite: true })
+    expect(e).toMatchObject({ id: "new", joinUrl: "https://meet.google.com/abc-defg-hij", attendees: ["priya@x.example"], invited: true, ical: { uid: "new@google.com", sequence: 0 } })
+    const q = calls[0].url.searchParams
+    expect(q.get("sendUpdates")).toBe("all")
+    expect(q.get("conferenceDataVersion")).toBe("1")
+    const body = calls[0].body as { conferenceData: { createRequest: { requestId: string; conferenceSolutionKey: { type: string } } }; attendees: unknown; extendedProperties: unknown }
+    expect(body.conferenceData.createRequest.conferenceSolutionKey).toEqual({ type: "hangoutsMeet" })
+    expect(body.attendees).toEqual([{ email: "priya@x.example" }])
+    expect(body.extendedProperties).toEqual({ private: { vaaniInvites: "sent" } })
+    // Every create asks for a new conference: Google ignores a requestId it has already seen.
+    await w.createEvent({ title: "Again", start: "2026-09-27T19:00", end: "2026-09-27T19:30", meet: true })
+    const again = calls[1].body as typeof body
+    expect(again.conferenceData.createRequest.requestId).not.toBe(body.conferenceData.createRequest.requestId)
+    // A Meet link alone emails no one, and the event isn't marked as invited.
+    expect(calls[1].url.searchParams.get("sendUpdates")).toBe("none")
+    expect(again.extendedProperties).toBeUndefined()
+  })
+
+  it("invites no one without attendees, and adds no conference unless asked", async () => {
+    const { f, calls } = fakeGoogle({
+      "POST /calendar/v3/calendars/primary/events": () => ({ id: "new", summary: "Gym", start: { dateTime: "2026-09-27T12:30:00Z" }, end: { dateTime: "2026-09-27T13:00:00Z" } }),
+    })
+    const e = await ws(f).createEvent({ title: "Gym", start: "2026-09-27T18:00", end: "2026-09-27T18:30", invite: true })
+    expect(e.invited).toBeUndefined()
+    expect(e.joinUrl).toBeUndefined()
+    expect(calls[0].url.searchParams.get("sendUpdates")).toBe("none")
+    expect(calls[0].url.searchParams.has("conferenceDataVersion")).toBe(false)
+    expect(calls[0].body).not.toHaveProperty("conferenceData")
+  })
+
+  it("looks once more for the Meet link when Google is still making it", async () => {
+    const { f, calls } = fakeGoogle({
+      "GET /calendar/v3/calendars/primary/events/new": () => ({ id: "new", summary: "Sync", start: { dateTime: "2026-09-27T12:30:00Z" }, end: { dateTime: "2026-09-27T13:00:00Z" }, hangoutLink: "https://meet.google.com/abc-defg-hij" }),
+      "POST /calendar/v3/calendars/primary/events": () => ({
+        id: "new",
+        summary: "Sync",
+        start: { dateTime: "2026-09-27T12:30:00Z" },
+        end: { dateTime: "2026-09-27T13:00:00Z" },
+        conferenceData: { createRequest: { status: { statusCode: "pending" } } },
+      }),
+    })
+    const e = await ws(f).createEvent({ title: "Sync", start: "2026-09-27T18:00", end: "2026-09-27T18:30", meet: true })
+    expect(e.joinUrl).toBe("https://meet.google.com/abc-defg-hij")
+    expect(calls.map((c) => c.method)).toEqual(["POST", "GET"])
+  })
+
+  it("emails a change or a cancellation only to guests Google invited", async () => {
+    const event = (id: string, invited: boolean) => ({
+      id,
+      summary: "Design review",
+      start: { dateTime: "2026-09-27T12:30:00Z" },
+      end: { dateTime: "2026-09-27T13:00:00Z" },
+      attendees: [{ email: "priya@x.example" }],
+      ...(invited && { extendedProperties: { private: { vaaniInvites: "sent" } } }),
+    })
+    const { f, calls } = fakeGoogle({
+      "GET /calendar/v3/calendars/primary/events/invited": () => event("invited", true),
+      "GET /calendar/v3/calendars/primary/events/quiet": () => event("quiet", false),
+      "PATCH /calendar/v3/calendars/primary/events/": (_init, url) => event(url.pathname.split("/").at(-1)!, url.pathname.endsWith("invited")),
+      "DELETE /calendar/v3/calendars/primary/events/": () => undefined,
+    })
+    const w = ws(f)
+    expect(await w.getEvent("invited")).toMatchObject({ invited: true })
+    expect(calls[0].url.searchParams.get("fields")).toContain("extendedProperties(private)")
+    expect((await w.getEvent("quiet")).invited).toBeUndefined()
+
+    await w.updateEvent("invited", { start: "2026-09-27T19:00", end: "2026-09-27T19:30" })
+    await w.updateEvent("quiet", { start: "2026-09-27T19:00", end: "2026-09-27T19:30" })
+    const patches = calls.filter((c) => c.method === "PATCH")
+    expect(patches.map((c) => [c.url.pathname.split("/").at(-1), c.url.searchParams.get("sendUpdates")])).toEqual([
+      ["invited", "all"],
+      ["quiet", "none"],
+    ])
+
+    await w.deleteEvent("invited")
+    await w.deleteEvent("quiet")
+    const deletes = calls.filter((c) => c.method === "DELETE")
+    expect(deletes.map((c) => [c.url.pathname.split("/").at(-1), c.url.searchParams.get("sendUpdates")])).toEqual([
+      ["invited", "all"],
+      ["quiet", "none"],
+    ])
+  })
+
   it("treats a deleted event (Google still returns it, cancelled) as gone", async () => {
     const { f } = fakeGoogle({
       "GET /calendar/v3/calendars/primary/events/gone": () => ({ id: "gone", status: "cancelled", summary: "Meeting with Utkarsh", start: { dateTime: "2026-10-02T04:30:00Z" }, end: { dateTime: "2026-10-02T05:30:00Z" } }),
@@ -202,6 +302,63 @@ describe("GoogleWorkspace gmail", () => {
     expect(part("image/png").subarray(1, 4).toString()).toBe("PNG")
     // MIME lines stay short.
     expect(raw.split("\r\n").every((l) => l.length <= 998)).toBe(true)
+  })
+
+  it("wraps the email and an attachment in multipart/mixed", () => {
+    const ics = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nEND:VCALENDAR\r\n"
+    const attachment = { filename: "invite.ics", contentType: 'text/calendar; charset="UTF-8"; method=REQUEST', content: ics }
+    const raw = Buffer.from(buildRawEmail({ to: "priya@x.example", subject: "Design review", body: "See you there" }, { name: "Arpit", email: "arpit@x.example" }, undefined, [attachment]), "base64url").toString()
+    // CRLF line endings only, and every line within the limit.
+    expect(raw.replace(/\r\n/g, "")).not.toMatch(/[\r\n]/)
+    expect(raw.split("\r\n").every((l) => l.length <= 998)).toBe(true)
+    const headers = raw.slice(0, raw.indexOf("\r\n\r\n"))
+    const mixed = headers.match(/^Content-Type: multipart\/mixed; boundary="([^"]+)"$/m)?.[1]
+    expect(mixed).toBeTruthy()
+    // Two parts (the email, then the file), and the closing boundary at the end.
+    const parts = raw.split(`--${mixed}`)
+    expect(parts).toHaveLength(4)
+    expect(parts[3]).toBe("--\r\n")
+    expect(parts[1]).toMatch(/^\r\nContent-Type: multipart\/alternative; boundary="vaani-alt-/)
+    const alt = parts[1].match(/boundary="([^"]+)"/)![1]
+    expect(parts[1]).toContain(`--${alt}--`)
+    expect(parts[1]).toContain("Content-Type: text/plain")
+    expect(parts[1]).toContain("Content-Type: text/html")
+    const file = parts[2]
+    expect(file).toContain('Content-Type: text/calendar; charset="UTF-8"; method=REQUEST; name="invite.ics"')
+    expect(file).toContain('Content-Disposition: attachment; filename="invite.ics"')
+    expect(file).toContain("Content-Transfer-Encoding: base64")
+    const content = file.slice(file.indexOf("\r\n\r\n") + 4)
+    expect(Buffer.from(content.replace(/\r\n/g, ""), "base64").toString()).toBe(ics)
+  })
+
+  it("attaches to a plain email too, and keeps a file name from adding headers", () => {
+    const attachment = { filename: 'x.ics"\r\nBcc: evil@y.example', contentType: "text/calendar\r\nBcc: evil@y.example", content: "BEGIN:VCALENDAR" }
+    const raw = Buffer.from(buildRawEmail({ to: "a@x.example", subject: "s", body: "b" }, undefined, undefined, [attachment]), "base64url").toString()
+    expect(raw).not.toMatch(/^Bcc:/m)
+    expect(raw).toMatch(/^Content-Type: multipart\/mixed; boundary="vaani-mixed-/m)
+    expect(raw).toMatch(/^Content-Disposition: attachment; filename="x\.ics_Bcc_evil_y\.example"$/m)
+  })
+
+  it("sends an email about a meeting with its invitation attached", async () => {
+    let raw = ""
+    const { f } = fakeGoogle({
+      "POST /gmail/v1/users/me/messages/send": (init) => {
+        raw = Buffer.from(JSON.parse(String(init.body)).raw, "base64url").toString()
+        return { id: "m1" }
+      },
+    })
+    const event = { id: "ev1", title: "Design review", start: "2026-10-06T16:00", end: "2026-10-06T16:45", attendees: ["priya@x.example"], joinUrl: "https://meet.google.com/abc-defg-hij", ical: { uid: "ev1@google.com", sequence: 0 } }
+    const sent = await ws(f).sendEmail({ to: "priya@x.example, rahul@y.example", subject: "Design review", body: "Agenda inside", event })
+    expect(sent).toMatchObject({ id: "m1", to: "priya@x.example, rahul@y.example", subject: "Design review", body: "Agenda inside" })
+    expect(sent).not.toHaveProperty("event")
+    const file = raw.slice(raw.indexOf('filename="invite.ics"'))
+    // Unfolded: a long ATTENDEE line is folded at 75 octets.
+    const ics = Buffer.from(file.slice(file.indexOf("\r\n\r\n") + 4, file.indexOf("\r\n--")).replace(/\r\n/g, ""), "base64").toString().replace(/\r\n /g, "")
+    expect(ics).toContain("UID:ev1@google.com")
+    expect(ics).toContain("DTSTART:20261006T103000Z")
+    expect(ics).toContain("ORGANIZER;CN=\"Arpit\":mailto:arpit@gmail.example")
+    expect(ics).toContain("ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:rahul@y.example")
+    expect(ics).toContain("DESCRIPTION:Join with Google Meet: https://meet.google.com/abc-defg-hij")
   })
 
   it("keeps a hostile sender name from adding headers", () => {

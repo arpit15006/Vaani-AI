@@ -3,13 +3,14 @@ import { z } from "zod"
 import { getWeather, summarizeWeather } from "@/lib/weather"
 import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
 import { findFreeSlots, startsInPast } from "@/lib/scheduling"
-import { WorkspaceError, type CalendarEvent, type Email, type Workspace } from "@/lib/workspace/types"
+import { WorkspaceError, type CalendarEvent, type Email, type OutgoingEmail, type Workspace } from "@/lib/workspace/types"
 import { webSearch, type SearchOptions, type SearchResponse } from "@/lib/search"
 import { compactEmailBody } from "./budget"
 import { gatherPrep } from "./prep"
 import { DAYS, describeSchedule, type Schedule } from "@/lib/routines"
-import { APPROVAL_REQUIRED, unescapeNewlines } from "./describe"
-import { recipientProblem, splitRecipients } from "@/lib/email/recipients"
+import { APPROVAL_REQUIRED, guestsOf, unescapeNewlines, wantsMeet } from "./describe"
+import { EMAIL_RE, recipientProblem, splitRecipients } from "@/lib/email/recipients"
+import { ICS_FILENAME } from "@/lib/email/ics"
 import { buildDirectory, findPeople, type PersonMatch } from "@/lib/people/directory"
 
 export type CallContactInput = { name: string; phone?: string; email?: string; channels?: ("email" | "whatsapp")[]; purpose: "remind" | "message" | "reschedule" | "ask"; message: string; meetingId?: string; mayReschedule?: boolean; wantedTime?: string }
@@ -20,7 +21,7 @@ export interface ToolDeps {
   /** Logs a calendar change so it can be undone; returns the action id shown on the Undo button. */
   recordAction?: (a: { tool: "create_event" | "update_event" | "delete_event"; before?: CalendarEvent; after?: CalendarEvent }) => Promise<string>
   /** Queues an email behind a short undo window instead of sending immediately. */
-  scheduleEmail?: (email: { to: string; subject: string; body: string }) => Promise<{ actionId: string; sendAt: Date }>
+  scheduleEmail?: (email: OutgoingEmail) => Promise<{ actionId: string; sendAt: Date }>
   /** Long-term memory the user controls; see lib/db/memories.ts. */
   memory?: {
     add: (text: string) => Promise<{ id: string; text: string }>
@@ -80,7 +81,13 @@ const createEventInput = z.object({
   startTime: time,
   durationMinutes: z.number().int().min(5).max(24 * 60).default(60),
   location: z.string().max(200).optional(),
-  attendees: z.array(z.string().max(200)).max(20).optional(),
+  // Checked here: Google invites every address, so a name instead of one goes back to the model.
+  attendees: z
+    .array(z.string().max(200).regex(EMAIL_RE, "Attendees must be email addresses (from find_contact)"))
+    .max(20)
+    .optional()
+    .describe("Guests' email addresses; Google emails each an invitation"),
+  meet: z.boolean().optional().describe("Google Meet link; default on with attendees, false for in person"),
 })
 const updateEventInput = z.object({
   eventId: z.string(),
@@ -104,6 +111,7 @@ const sendEmailInput = z.object({
     }),
   subject: z.string().min(1).max(300),
   body: z.string().min(1).max(5000),
+  eventId: z.string().max(200).optional().describe("The meeting it's about (id from list_events or create_event): attaches its invite (.ics) and Meet link"),
 })
 const callContactInput = z.object({
   name: z.string().min(1).max(80).describe("Who to reach, as the user knows them"),
@@ -287,13 +295,20 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
     }),
 
     create_event: tool({
-      description: "Create an event (user approves first).",
+      description: "Create an event (user approves first). With attendees, Google emails them invites with a Meet link; meet: true adds a link without attendees.",
       inputSchema: createEventInput,
-      execute: async ({ title, date, startTime, durationMinutes, location, attendees }) => {
+      execute: async (input) => {
+        const { title, date, startTime, durationMinutes, location, attendees } = input
         const start = `${date}T${startTime}`
         assertFuture(start)
-        const created = await workspace.createEvent({ title, start, end: addMinutes(start, durationMinutes), location, attendees })
-        return { created, actionId: await deps.recordAction?.({ tool: "create_event", after: created }) }
+        // The same rule the approval card states (describe.ts), so what runs is what the user approved.
+        const created = await workspace.createEvent({ title, start, end: addMinutes(start, durationMinutes), location, attendees, meet: wantsMeet(input), invite: guestsOf(input).length > 0 })
+        return {
+          created,
+          ...(created.joinUrl && { joinUrl: created.joinUrl }),
+          ...(created.invited && { invitesSent: created.attendees }),
+          actionId: await deps.recordAction?.({ tool: "create_event", after: created }),
+        }
       },
     }),
 
@@ -371,14 +386,22 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
     send_email: tool({
       description: 'Send an email; to="me" emails the user (user approves first).',
       inputSchema: sendEmailInput,
-      execute: async ({ to, subject, body }) => {
+      execute: async ({ to, subject, body, eventId }) => {
         const owner = workspace.owner().email
         const recipient = [...new Set(splitRecipients(to).valid.map((a) => (a === "me" ? owner : a)))].join(", ")
+        // The meeting as it is now: its invite goes with the email, and its Meet link into the text unless already there.
+        const event = eventId ? await workspace.getEvent(eventId) : undefined
+        const text = event?.joinUrl && !body.includes(event.joinUrl) ? `${body}\n\nJoin with Google Meet: ${event.joinUrl}` : body
+        const email = { to: recipient, subject, body: text, ...(event && { event }) }
+        // The event's title is someone else's words, so the model hears only that a file and link went.
+        const attached = event && { invite: ICS_FILENAME, ...(event.joinUrl && { joinUrl: event.joinUrl }) }
         if (deps.scheduleEmail) {
-          const { actionId, sendAt } = await deps.scheduleEmail({ to: recipient, subject, body })
-          return { scheduled: { actionId, to: recipient, subject, sendAt: sendAt.toISOString(), undoSeconds: Math.round((sendAt.getTime() - Date.now()) / 1000) } }
+          const { actionId, sendAt } = await deps.scheduleEmail(email)
+          return { scheduled: { actionId, to: recipient, subject, sendAt: sendAt.toISOString(), undoSeconds: Math.round((sendAt.getTime() - Date.now()) / 1000), ...attached } }
         }
-        return { sent: await workspace.sendEmail({ to: recipient, subject, body }) }
+        // The .ics itself stays out of the model's context.
+        const sent = await workspace.sendEmail(email)
+        return { sent: { id: sent.id, to: sent.to, subject: sent.subject, body: sent.body, sentAt: sent.sentAt }, ...attached }
       },
     }),
 

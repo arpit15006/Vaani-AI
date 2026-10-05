@@ -7,17 +7,43 @@ export const APPROVAL_REQUIRED = ["create_event", "update_event", "delete_event"
 
 const s = (v: unknown) => (typeof v === "string" ? v : "")
 
+/** The guests create_event invites: the addresses it was given. */
+export const guestsOf = (input: Record<string, unknown>) => (Array.isArray(input.attendees) ? input.attendees.map(s).filter(Boolean) : [])
+
+/** Whether create_event adds a Google Meet link: as asked, else whenever it invites someone. */
+export const wantsMeet = (input: Record<string, unknown>) => (typeof input.meet === "boolean" ? input.meet : guestsOf(input).length > 0)
+
+/** What Google emails the guests of an event it invited them to, when it's changed or deleted (else nothing). */
+export function guestNotice(tool: ActionTool, event?: { attendees?: string[]; invited?: boolean }): string {
+  if (!event?.invited || !event.attendees?.length) return ""
+  if (tool === "update_event") return `Google emails the change to ${event.attendees.join(", ")}`
+  if (tool === "delete_event") return `Google emails a cancellation to ${event.attendees.join(", ")}`
+  return ""
+}
+
 /**
  * The one-line description on an approval card. Built by code from the exact
  * input that will run, so a model (or an MCP client) can't word its way past it.
  * With the event's start, an update or delete names the occurrence (a weekly
- * standup has one per week).
+ * standup has one per week). With the event itself, it also says what Google
+ * emails its guests, and what an email about it carries.
  */
-export function describeProposal(tool: ActionTool, input: Record<string, unknown>, eventTitle?: string, eventStart?: string): string {
+export function describeProposal(
+  tool: ActionTool,
+  input: Record<string, unknown>,
+  eventTitle?: string,
+  eventStart?: string,
+  event?: { attendees?: string[]; invited?: boolean; joinUrl?: string },
+): string {
   const when = eventStart ? ` (${eventStart.slice(0, 10)} ${eventStart.slice(11, 16)})` : ""
+  const notice = guestNotice(tool, event)
   switch (tool) {
-    case "create_event":
-      return `Create "${s(input.title)}" on ${s(input.date)} at ${s(input.startTime)} (${Number(input.durationMinutes ?? 60)} min)${input.location ? ` at ${s(input.location)}` : ""}`
+    case "create_event": {
+      const guests = guestsOf(input)
+      const meet = wantsMeet(input)
+      const invites = guests.length ? `; Google sends invites to ${guests.join(", ")}${meet ? " with a Meet link" : ""}` : meet ? " with a Google Meet link" : ""
+      return `Create "${s(input.title)}" on ${s(input.date)} at ${s(input.startTime)} (${Number(input.durationMinutes ?? 60)} min)${input.location ? ` at ${s(input.location)}` : ""}${invites}`
+    }
     case "update_event": {
       const changes = [
         input.newTitle && `rename to "${s(input.newTitle)}"`,
@@ -25,12 +51,16 @@ export function describeProposal(tool: ActionTool, input: Record<string, unknown
         input.newDurationMinutes && `make it ${Number(input.newDurationMinutes)} min`,
         input.newLocation && `set location to ${s(input.newLocation)}`,
       ].filter(Boolean)
-      return `Change "${eventTitle ?? s(input.eventId)}"${when}: ${changes.join(", ") || "no changes"}`
+      return `Change "${eventTitle ?? s(input.eventId)}"${when}: ${changes.join(", ") || "no changes"}${notice ? `; ${notice}` : ""}`
     }
     case "delete_event":
-      return `Delete "${eventTitle ?? s(input.eventId)}"${when}`
-    case "send_email":
-      return `Email ${s(input.to)}: "${s(input.subject)}"`
+      return `Delete "${eventTitle ?? s(input.eventId)}"${when}${notice ? `; ${notice}` : ""}`
+    case "send_email": {
+      // Without the event at hand (the chat's card), the server's note on the card names it.
+      const meeting = eventTitle ? ` for "${eventTitle}"${when}` : " for the meeting"
+      const invite = input.eventId ? ` with a calendar invite (.ics)${meeting}${event?.joinUrl ? " and its Meet link" : ""}` : ""
+      return `Email ${s(input.to)}: "${s(input.subject)}"${invite}`
+    }
     case "call_contact":
     {
       const by = Array.isArray(input.channels) && input.channels.length ? (input.channels as string[]).map((c) => (c === "email" ? "email" : "WhatsApp")).join(" and ") : null
@@ -71,7 +101,12 @@ export function spokenSummary(summary: string, opts: { voice: boolean }): string
     .replace(/\bat (\d{2}:\d{2})\b/g, (_m, t: string) => `at ${spokenClock(t)}`)
     .replace(/ \((\d+) min\)/g, (_m, n: string) => (n === "60" ? " for an hour" : ` for ${n} minutes`))
     .replace(/\((\w+day \d+ \w+ at [^)]+)\)/g, "on $1")
-  if (opts.voice) out = out.replace(/ \([^)]*(@|\+?\d{6,})[^)]*\)/g, "").replace(/^Email \S+@\S+:/, (m) => `Email ${m.slice(6, m.indexOf("@"))}:`)
+  if (opts.voice)
+    out = out
+      .replace(/ \([^)]*(@|\+?\d{6,})[^)]*\)/g, "")
+      .replace(/ \(\.ics\)/g, "")
+      // "priya@acme.example" said as "priya".
+      .replace(/\b([A-Za-z0-9._%+-]+)@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "$1")
   return out
 }
 

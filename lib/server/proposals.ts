@@ -92,7 +92,8 @@ export async function propose(
   const { workspace, mode, account, deps } = agentContext(db, session)
   let input = await validInput(workspace, p.tool, p.input)
   const existing = "eventId" in input ? await workspace.getEvent(String(input.eventId)).catch(() => null) : null
-  if ((p.tool === "update_event" || p.tool === "delete_event") && !existing) throw new ProposalError(`No event with id ${String(input.eventId)}`, 404)
+  // An email about a meeting needs the meeting too: its invite is attached.
+  if ((p.tool === "update_event" || p.tool === "delete_event" || (p.tool === "send_email" && input.eventId)) && !existing) throw new ProposalError(`No event with id ${String(input.eventId)}`, 404)
   // Reaching someone: what can't work goes back now (no address, the wrong meeting), not after the user approved it;
   // and the card shows the number and address that will be used, even ones filled in from contacts.
   let reachNote: string | undefined
@@ -112,7 +113,7 @@ export async function propose(
     sourceLabel: p.sourceLabel,
     tool: p.tool,
     input,
-    summary: describeProposal(p.tool, input, (existing ?? meeting)?.title, (existing ?? meeting)?.start),
+    summary: describeProposal(p.tool, input, (existing ?? meeting)?.title, (existing ?? meeting)?.start, existing ?? meeting ?? undefined),
     warning,
   })
   if (p.notify !== false && pushConfigured()) {

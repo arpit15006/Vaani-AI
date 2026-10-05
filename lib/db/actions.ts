@@ -3,7 +3,7 @@ import type { Db } from "mongodb"
 import { collections } from "./mongo"
 import type { ActionDoc, ActionStatus, ActionTool, WorkspaceMode } from "./schema"
 import { SESSION_TTL_MS } from "./sessions"
-import type { CalendarEvent } from "@/lib/workspace/types"
+import type { CalendarEvent, OutgoingEmail } from "@/lib/workspace/types"
 
 export const SEND_DELAY_MS = 10_000
 /** A scheduled email this overdue (nothing came back to send it) is dropped, not sent out of the blue. */
@@ -28,7 +28,7 @@ export async function recordAction(
 
 export async function scheduleEmail(
   db: Db,
-  a: { sessionId: string; mode: WorkspaceMode; account?: string; email: { to: string; subject: string; body: string }; delayMs?: number },
+  a: { sessionId: string; mode: WorkspaceMode; account?: string; email: OutgoingEmail; delayMs?: number },
   now = new Date(),
 ): Promise<{ actionId: string; sendAt: Date }> {
   const _id = `act_${randomUUID()}`

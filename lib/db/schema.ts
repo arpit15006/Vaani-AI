@@ -1,6 +1,6 @@
 import type { Binary, ObjectId } from "mongodb"
 import type { VaaniUIMessage } from "@/lib/agent/types"
-import type { CalendarEvent, Contact, DemoState } from "@/lib/workspace/types"
+import type { CalendarEvent, Contact, DemoState, OutgoingEmail } from "@/lib/workspace/types"
 import type { GoogleLink } from "@/lib/google/oauth"
 import type { Schedule } from "@/lib/routines"
 
@@ -92,7 +92,8 @@ export interface ActionDoc {
   account?: string
   before?: CalendarEvent
   after?: CalendarEvent
-  email?: { to: string; subject: string; body: string }
+  /** With `event`, the meeting as it was when approved: its invitation (.ics) is attached. */
+  email?: OutgoingEmail
   sendAt?: Date
   error?: string
   createdAt: Date
