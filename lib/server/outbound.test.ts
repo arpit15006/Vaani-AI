@@ -615,6 +615,23 @@ describe("a talk link by email or WhatsApp, talked through in the browser (free)
     expect(done?.outcome?.proposedEnd).toBe("2026-10-02T13:30")
   })
 
+  it("a reminder about a meeting carries its Meet link, but only to someone it invites", async () => {
+    const me = await owner()
+    const { ws, sent } = mailbox(me)
+    const meeting = { id: "evt_sync", title: "Design sync", start: "2026-10-02T16:00", end: "2026-10-02T16:30", attendees: ["priya@example.com"], joinUrl: "https://meet.google.com/abc-defg-hij" }
+    ws.getEvent = async (id: string) => {
+      if (id !== meeting.id) throw new Error("Not found")
+      return meeting
+    }
+    // A guest: the link to join comes with the reminder, by email and on WhatsApp.
+    const guest = await startCall(db, me, { name: "Priya", email: "Priya@Example.com", phone: "+919876543210", purpose: "remind", message: "Reminder about the design sync.", meetingId: meeting.id }, { workspace: ws, timeZone: TZ, now: ist("10:00"), place })
+    expect(sent.at(-1)!.body).toContain("https://meet.google.com/abc-defg-hij")
+    expect(decodeURIComponent(guest.talk!.whatsappUrl!)).toContain("https://meet.google.com/abc-defg-hij")
+    // Not a guest: no link, however the meeting is mentioned.
+    await startCall(db, me, { name: "Rahul", email: "rahul@example.com", channels: ["email"], purpose: "remind", message: "Reminder about the design sync.", meetingId: meeting.id }, { workspace: ws, timeZone: TZ, now: ist("10:01"), place })
+    expect(sent.at(-1)!.body).not.toContain("meet.google.com")
+  })
+
   it("sends a link at night too: nobody's phone rings", async () => {
     const me = await owner()
     const call = await startCall(db, me, { name: "Utkarsh", phone: "+919202773152", channels: ["whatsapp"], purpose: "remind", message: "Reminder about tomorrow." }, { workspace: mailbox(me).ws, timeZone: TZ, now: ist("23:40"), place })

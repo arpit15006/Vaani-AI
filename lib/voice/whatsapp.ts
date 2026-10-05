@@ -66,7 +66,7 @@ export const isTalkToken = (t: unknown): t is string => typeof t === "string" &&
  * the one thing to do. WhatsApp's own formatting (*bold*, _italic_); the link
  * unfurls into the talk page's card.
  */
-export function talkMessage(p: { userName: string; contactName: string; about: string; url: string; hours: number }): string {
+export function talkMessage(p: { userName: string; contactName: string; about: string; url: string; hours: number; joinUrl?: string }): string {
   const user = p.userName.trim().split(/\s+/)[0] || p.userName
   const contact = p.contactName.trim().split(/\s+/)[0] || p.contactName
   return [
@@ -77,6 +77,7 @@ export function talkMessage(p: { userName: string; contactName: string; about: s
     "It takes a minute. Tap the link and talk to me in your browser, in English or Hindi, no app needed:",
     p.url,
     "",
+    ...(p.joinUrl ? [`The meeting's Google Meet link: ${p.joinUrl}`, ""] : []),
     `_This link works for ${p.hours} hours. Vaani is an AI assistant; ${user} sees a summary of what we talk about._`,
   ].join("\n")
 }
@@ -93,7 +94,7 @@ export function waLink(phone: string, text: string): string {
 }
 
 /** The email that carries a talk link: same words as the WhatsApp message, with a button. */
-export function talkEmail(p: { userName: string; contactName: string; about: string; url: string; hours: number }): { subject: string; body: string } {
+export function talkEmail(p: { userName: string; contactName: string; about: string; url: string; hours: number; joinUrl?: string }): { subject: string; body: string } {
   const user = p.userName.trim().split(/\s+/)[0] || p.userName
   const contact = p.contactName.trim().split(/\s+/)[0] || p.contactName
   return {
@@ -102,6 +103,7 @@ export function talkEmail(p: { userName: string; contactName: string; about: str
       `Hi ${contact},`,
       `${user} asked me to get in touch about ${p.about}. It takes a minute: tap below and talk to me in your browser, in English or Hindi, no app needed.`,
       `[Talk to Vaani](${p.url})`,
+      ...(p.joinUrl ? [`To join the meeting itself: [Google Meet](${p.joinUrl})`] : []),
       `The link works for ${p.hours} hours. I'm Vaani, ${user}'s AI assistant; ${user} gets a short summary of what we talk about.`,
     ].join("\n\n"),
   }

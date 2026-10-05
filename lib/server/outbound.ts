@@ -477,12 +477,25 @@ function aboutLine(call: Pick<OutboundCallDoc, "meeting" | "purpose">, today: st
   return call.purpose === "ask" ? "a quick question" : call.purpose === "reschedule" ? "moving a meeting" : "a quick message"
 }
 
+/**
+ * The meeting's Meet link, for someone the meeting already invites: a reminder then carries the link to
+ * join. Anyone else (not a guest, or no address to check against) never gets it.
+ */
+async function meetLinkFor(doc: OutboundCallDoc, workspace: Workspace): Promise<string | undefined> {
+  const email = doc.contact.email?.trim().toLowerCase()
+  if (!doc.meeting || !email) return undefined
+  const event = await workspace.getEvent(doc.meeting.id).catch(() => null)
+  if (!event?.joinUrl || !event.attendees?.some((a) => a.trim().toLowerCase() === email)) return undefined
+  return event.joinUrl
+}
+
 async function sendTalkLink(db: Db, doc: OutboundCallDoc, p: { userName: string; today: string; baseUrl: string; now: Date; channels: TalkChannel[]; note?: string; workspace: Workspace }): Promise<OutboundCallDoc> {
   const col = collections(db).outboundCalls
   const token = talkToken()
   const url = `${p.baseUrl}/talk/${token}`
   const expiresAt = new Date(p.now.getTime() + TALK_HOURS * 60 * 60_000)
-  const words = { userName: p.userName, contactName: doc.contact.name, about: aboutLine(doc, p.today), url, hours: TALK_HOURS }
+  const joinUrl = await meetLinkFor(doc, p.workspace)
+  const words = { userName: p.userName, contactName: doc.contact.name, about: aboutLine(doc, p.today), url, hours: TALK_HOURS, ...(joinUrl && { joinUrl }) }
   // WhatsApp can't be sent for the user: it opens with the message filled in, and they tap Send.
   const whatsappUrl = p.channels.includes("whatsapp") && doc.contact.phone ? waLink(doc.contact.phone, talkMessage(words)) : undefined
   let emailedAt: Date | undefined
