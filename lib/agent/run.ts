@@ -18,6 +18,7 @@ import { currentTask } from "./task"
 import { leakGuard } from "./leak-guard"
 import { contextNote, INSTRUCTIONS, VOICE_NOTE } from "./instructions"
 import { APPROVAL_REQUIRED, createTools, validateChange, type CallContactInput, type ToolDeps } from "./tools"
+import { guestNotice } from "./describe"
 import type { VaaniMetadata, VaaniTrace, VaaniUIMessage } from "./types"
 import { WorkspaceError, type CalendarEvent, type DemoState, type Workspace } from "@/lib/workspace/types"
 import { findConflicts, startsInPast } from "@/lib/scheduling"
@@ -113,6 +114,17 @@ const at = (local: string) => local.replace("T", " ")
 
 /** Which occurrence an update or delete is about, e.g. "Daily standup" on 2026-10-01 at 10:00. */
 export const occurrence = (e: Pick<CalendarEvent, "title" | "start">) => `"${e.title}" on ${e.start.slice(0, 10)} at ${e.start.slice(11)}`
+
+/**
+ * For the card of an email about a meeting: which meeting's invite (.ics) goes with it, and whether
+ * its Meet link is added. An id that isn't in the calendar goes back to the model before any card.
+ */
+async function attachmentNote(workspace: Workspace, eventId?: string): Promise<{ denied?: string; note?: string }> {
+  if (!eventId) return {}
+  const event = await workspace.getEvent(eventId).catch(() => null)
+  if (!event) return { denied: `No event with id ${eventId}: get the meeting's id from list_events.` }
+  return { note: `Attaches a calendar invite (.ics) for ${occurrence(event)}${event.joinUrl ? " and adds its Meet link to the email" : ""}.` }
+}
 
 type Slot = Pick<CalendarEvent, "title" | "start" | "end">
 
@@ -501,10 +513,15 @@ export async function runVaani(opts: {
         tools,
         toolApproval: {
           ...Object.fromEntries(APPROVAL_REQUIRED.map((name) => [name, "user-approval" as const])),
-          send_email: (input: { to: string }, { messages }: { messages: ModelMessage[] }) =>
-            unverifiedRecipient(input.to, messages, owner.email)
-              ? { type: "user-approval" as const, reason: `${input.to} doesn't appear in your inbox, calendar or this chat. Check the address before sending.` }
-              : ("user-approval" as const),
+          send_email: async (input: { to: string; eventId?: string }, { messages }: { messages: ModelMessage[] }) => {
+            const attached = await attachmentNote(workspace, input.eventId)
+            if (attached.denied) return { type: "denied" as const, reason: `${attached.denied} Then call send_email again.` }
+            const reasons = [
+              unverifiedRecipient(input.to, messages, owner.email) && `${input.to} doesn't appear in your inbox, calendar or this chat. Check the address before sending.`,
+              attached.note,
+            ].filter(Boolean)
+            return reasons.length ? { type: "user-approval" as const, reason: reasons.join(" ") } : ("user-approval" as const)
+          },
           remember: memoryApproval,
           forget: memoryApproval,
           // One card for a whole plan. Every change is validated against its tool's schema
@@ -527,7 +544,8 @@ export async function runVaani(opts: {
               if (change.tool === "update_event" || change.tool === "delete_event") {
                 const existing = await workspace.getEvent(String(v.eventId)).catch(() => null)
                 if (existing) {
-                  warnings.push(`Change ${i + 1} is about ${occurrence(existing)}`)
+                  const notice = guestNotice(change.tool, existing)
+                  warnings.push(`Change ${i + 1} is about ${occurrence(existing)}${notice ? `; ${notice}` : ""}`)
                   moved.push(existing.id)
                 }
                 if (existing && change.tool === "update_event" && (v.newDate || v.newStartTime || v.newDurationMinutes)) {
@@ -543,6 +561,11 @@ export async function runVaani(opts: {
                 planned.push(slot)
               }
               if (change.tool === "send_email" && unverifiedRecipient(String(v.to), messages, owner.email)) warnings.push(`${v.to} doesn't appear in your inbox, calendar or this chat`)
+              if (change.tool === "send_email" && v.eventId) {
+                const attached = await attachmentNote(workspace, String(v.eventId))
+                if (attached.denied) return { type: "denied" as const, reason: `Change ${i + 1} (send_email): ${attached.denied} Then call propose_changes again.` }
+                if (attached.note) warnings.push(`Change ${i + 1}: ${attached.note.replace(/\.$/, "")}`)
+              }
             }
             return warnings.length ? { type: "user-approval" as const, reason: [...new Set(warnings)].join(". ") } : ("user-approval" as const)
           },
@@ -556,7 +579,8 @@ export async function runVaani(opts: {
           update_event: async (input: { eventId: string; newDate?: string; newStartTime?: string; newDurationMinutes?: number }) => {
             const existing = await workspace.getEvent(input.eventId).catch(() => null)
             if (!existing) return "user-approval" as const
-            const which = `Changes ${occurrence(existing)}`
+            const notice = guestNotice("update_event", existing)
+            const which = `Changes ${occurrence(existing)}${notice ? `; ${notice}` : ""}`
             if (!input.newDate && !input.newStartTime && !input.newDurationMinutes) return { type: "user-approval" as const, reason: which }
             const start = `${input.newDate ?? existing.start.slice(0, 10)}T${input.newStartTime ?? existing.start.slice(11)}`
             const duration = input.newDurationMinutes ?? minutesBetween(existing.start, existing.end)
@@ -584,7 +608,8 @@ export async function runVaani(opts: {
           },
           delete_event: async (input: { eventId: string }) => {
             const existing = await workspace.getEvent(input.eventId).catch(() => null)
-            return existing ? { type: "user-approval" as const, reason: `Deletes ${occurrence(existing)}` } : ("user-approval" as const)
+            const notice = existing ? guestNotice("delete_event", existing) : ""
+            return existing ? { type: "user-approval" as const, reason: `Deletes ${occurrence(existing)}${notice ? `; ${notice}` : ""}` } : ("user-approval" as const)
           },
         },
         experimental_toolApprovalSecret: opts.approvalSecret,

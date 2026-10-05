@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { MongoMemoryServer } from "mongodb-memory-server"
 import { MongoClient, type Db } from "mongodb"
 import { CLIENT_OPTIONS, collections, ensureIndexes } from "@/lib/db/mongo"
@@ -6,7 +6,15 @@ import { recordAction, scheduleEmail, TOO_LATE } from "@/lib/db/actions"
 import { createSession, saveWorkspace, touchSession } from "@/lib/db/sessions"
 import type { SessionDoc } from "@/lib/db/schema"
 import { DemoWorkspace } from "@/lib/workspace/demo"
+import type { CalendarEvent } from "@/lib/workspace/types"
 import { ActionError, cancelEmail, commitEmail, sendAllDueEmails, sendDueEmails, undoAction } from "./actions"
+
+// A connected account's undo talks to a fake Google (see the "undo on a connected account" tests), never the real one.
+vi.mock("@/lib/google/oauth", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/google/oauth")>()), googleAccessToken: async () => "token" }))
+vi.mock("./calendar-cache", () => ({ calendarCache: () => ({ get: async () => null, set: async () => {}, invalidate: async () => {} }) }))
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 let server: MongoMemoryServer
 let client: MongoClient
@@ -69,6 +77,92 @@ describe("undo", () => {
   })
 })
 
+describe("undo of a meeting with invited guests", () => {
+  it("in the sandbox, brings a deleted meeting back invited and with a Meet link", async () => {
+    const s = await createSession(db, "UTC")
+    const id = await act(s, async (ws) => {
+      const made = await ws.createEvent({ title: "Sync", start: "2026-10-01T10:00", end: "2026-10-01T11:00", attendees: ["priya@acme.example"], meet: true, invite: true })
+      return { tool: "delete_event", before: await ws.deleteEvent(made.id) }
+    })
+    await undoAction(db, await fresh(s._id), id)
+    const back = (await fresh(s._id)).workspace.events.find((e) => e.title === "Sync")
+    expect(back).toMatchObject({ attendees: ["priya@acme.example"], invited: true })
+    expect(back?.joinUrl).toMatch(/^https:\/\/meet\.google\.com\//)
+  })
+})
+
+describe("undo on a connected account", () => {
+  const google = { sub: "sub-a", email: "arpit@gmail.example", name: "Arpit", refreshToken: "sealed", scopes: [], connectedAt: new Date() }
+  const meeting = (invited: boolean) => ({
+    id: "ev1",
+    summary: "Sync",
+    start: { dateTime: "2026-10-01T10:00:00Z" },
+    end: { dateTime: "2026-10-01T11:00:00Z" },
+    attendees: [{ email: "priya@acme.example" }],
+    ...(invited && { extendedProperties: { private: { vaaniInvites: "sent" } } }),
+  })
+
+  /** A fake Google Calendar: records every request, answers with `event`. */
+  function fakeGoogle(event: object) {
+    const calls: { method: string; url: URL; body?: Record<string, unknown> }[] = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL, init: RequestInit = {}) => {
+        const method = init.method ?? "GET"
+        calls.push({ method, url: new URL(String(input)), ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) })
+        if (method === "DELETE") return new Response(null, { status: 204 })
+        return Response.json(method === "POST" ? { ...event, id: "ev2", ...(calls.at(-1)!.body!.conferenceData ? { hangoutLink: "https://meet.google.com/new-link-abc" } : {}) } : event)
+      }),
+    )
+    return calls
+  }
+
+  async function connected(tool: "create_event" | "delete_event", event: CalendarEvent) {
+    const s = await createSession(db, "UTC")
+    await collections(db).sessions.updateOne({ _id: s._id }, { $set: { google } })
+    const id = await recordAction(db, { sessionId: s._id, mode: "google", account: google.sub, tool, ...(tool === "create_event" ? { after: event } : { before: event }) })
+    return { session: await fresh(s._id), id }
+  }
+
+  const event: CalendarEvent = { id: "ev1", title: "Sync", start: "2026-10-01T10:00", end: "2026-10-01T11:00", attendees: ["priya@acme.example"] }
+
+  it("undoing a meeting Google invited guests to cancels it for them", async () => {
+    const calls = fakeGoogle(meeting(true))
+    const { session, id } = await connected("create_event", { ...event, invited: true })
+    expect((await undoAction(db, session, id)).status).toBe("undone")
+    const del = calls.find((c) => c.method === "DELETE")!
+    expect(del.url.pathname).toMatch(/\/events\/ev1$/)
+    expect(del.url.searchParams.get("sendUpdates")).toBe("all")
+  })
+
+  it("undoing one without invitations emails no one", async () => {
+    const calls = fakeGoogle(meeting(false))
+    const { session, id } = await connected("create_event", event)
+    await undoAction(db, session, id)
+    expect(calls.find((c) => c.method === "DELETE")!.url.searchParams.get("sendUpdates")).toBe("none")
+  })
+
+  it("bringing back a deleted invited meeting invites the guests again, with a new Meet link", async () => {
+    const calls = fakeGoogle(meeting(true))
+    const { session, id } = await connected("delete_event", { ...event, invited: true, joinUrl: "https://meet.google.com/old-link-xyz" })
+    await undoAction(db, session, id)
+    const post = calls.find((c) => c.method === "POST")!
+    expect(post.url.searchParams.get("sendUpdates")).toBe("all")
+    expect(post.url.searchParams.get("conferenceDataVersion")).toBe("1")
+    expect(post.body).toMatchObject({ attendees: [{ email: "priya@acme.example" }], conferenceData: { createRequest: { conferenceSolutionKey: { type: "hangoutsMeet" } } } })
+  })
+
+  it("bringing back one that had no invitations stays quiet, as before", async () => {
+    const calls = fakeGoogle(meeting(false))
+    const { session, id } = await connected("delete_event", event)
+    await undoAction(db, session, id)
+    const post = calls.find((c) => c.method === "POST")!
+    expect(post.url.searchParams.get("sendUpdates")).toBe("none")
+    expect(post.body).not.toHaveProperty("conferenceData")
+    expect(post.body).toMatchObject({ attendees: [{ email: "priya@acme.example" }] })
+  })
+})
+
 describe("undo racing a turn", () => {
   it("a turn that finishes after an Undo doesn't bring the undone event back", async () => {
     const s = await createSession(db, "UTC")
@@ -120,6 +214,17 @@ describe("delayed send", () => {
     await commitEmail(db, s._id, actionId)
     await saveWorkspace(db, s._id, s.workspace) // stale snapshot with no sent mail
     expect((await fresh(s._id)).workspace.sent).toHaveLength(1)
+  })
+
+  it("an email about a meeting goes out with the meeting's invite, as it was when approved", async () => {
+    const s = await createSession(db, "UTC")
+    const meeting = s.workspace.events.find((e) => e.id === "evt_design")!
+    const { actionId } = await scheduleEmail(db, { sessionId: s._id, mode: "demo", email: { to: "priya@acme.example", subject: "Agenda", body: "Hi", event: meeting }, delayMs: 0 })
+    expect((await commitEmail(db, s._id, actionId)).status).toBe("sent")
+    const [sent] = (await fresh(s._id)).workspace.sent
+    expect(sent).not.toHaveProperty("event")
+    expect(sent.invite?.ics).toContain("UID:evt_design@vaani")
+    expect(sent.invite?.ics).toContain("SUMMARY:Design review with Priya")
   })
 })
 

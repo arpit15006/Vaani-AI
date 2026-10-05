@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { buildIcs, ICS_CONTENT_TYPE, ICS_FILENAME } from "@/lib/email/ics"
 import { LOGO } from "@/lib/email/logo"
 import { EMAIL_RE, recipientProblem, splitRecipients } from "@/lib/email/recipients"
 import { renderEmail, type EmailSender } from "@/lib/email/template"
@@ -10,6 +11,7 @@ import {
   type Email,
   type EventPatch,
   type NewEvent,
+  type OutgoingEmail,
   type SentEmail,
   type Contact,
   type Workspace,
@@ -33,7 +35,11 @@ export class GoogleAuthExpiredError extends WorkspaceError {}
 
 /** The event fields Vaani uses (GoogleEvent), asked for by name. */
 const EVENT_FIELDS = "id,summary,location,start,end,attendees(email,self,responseStatus),hangoutLink,htmlLink,status"
+/** One event also brings what a change, a deletion or an attached invitation needs: whether Google invited its guests, and its UID. */
+const ONE_EVENT_FIELDS = `${EVENT_FIELDS},iCalUID,sequence,recurringEventId,extendedProperties(private)`
 const READ_MEMO_MS = 60_000
+/** Marks an event whose guests Google emailed an invitation (private to the user's own calendar). */
+const INVITED_PROPERTY = "vaaniInvites"
 
 interface GoogleEvent {
   id: string
@@ -46,6 +52,19 @@ interface GoogleEvent {
   htmlLink?: string
   /** "cancelled" for a deleted event: Google still returns it by id. */
   status?: string
+  iCalUID?: string
+  sequence?: number
+  /** Set on one occurrence of a repeating event; its iCalUID is the whole series'. */
+  recurringEventId?: string
+  extendedProperties?: { private?: Record<string, string> }
+  conferenceData?: { createRequest?: { status?: { statusCode?: string } } }
+}
+
+/** A file attached to an email. */
+export interface Attachment {
+  filename: string
+  contentType: string
+  content: string
 }
 
 interface GmailPart {
@@ -102,13 +121,48 @@ function base64Lines(data: string | Buffer): string {
   return (typeof data === "string" ? Buffer.from(data, "utf8") : data).toString("base64").replace(/.{76}(?=.)/g, "$&\r\n")
 }
 
+/** A safe quoted file name for a MIME header: ASCII letters, digits, dots, dashes and underscores only. */
+function fileName(name: string): string {
+  return `"${name.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 60) || "attachment"}"`
+}
+
+/**
+ * Puts a message's body part (its own Content-Type header and content) and the
+ * attachments into one multipart/mixed message, each attachment in base64.
+ * Returns the lines that follow the message headers.
+ */
+function withAttachments(body: { contentType: string; lines: string[] }, attachments: Attachment[]): { contentType: string; lines: string[] } {
+  if (!attachments.length) return body
+  const mixed = `vaani-mixed-${randomUUID()}`
+  return {
+    contentType: `multipart/mixed; boundary="${mixed}"`,
+    lines: [
+      "",
+      `--${mixed}`,
+      `Content-Type: ${body.contentType}`,
+      ...body.lines,
+      ...attachments.flatMap((a) => [
+        `--${mixed}`,
+        `Content-Type: ${a.contentType.replace(/[\r\n]+/g, " ")}; name=${fileName(a.filename)}`,
+        "Content-Transfer-Encoding: base64",
+        `Content-Disposition: attachment; filename=${fileName(a.filename)}`,
+        "",
+        base64Lines(a.content),
+      ]),
+      `--${mixed}--`,
+      "",
+    ],
+  }
+}
+
 /**
  * RFC 2822 message for Gmail's send endpoint: the designed HTML email (logo
  * embedded by Content-ID so it shows even when remote images are blocked) with
- * a plain-text alternative. Recipient, subject and sender name are validated
- * so a model-written value can't smuggle in extra headers (Bcc...).
+ * a plain-text alternative, and any attachments (a meeting's .ics) after it.
+ * Recipient, subject and sender name are validated so a model-written value
+ * can't smuggle in extra headers (Bcc...).
  */
-export function buildRawEmail(msg: { to: string; subject: string; body: string }, sender?: EmailSender, appUrl?: string): string {
+export function buildRawEmail(msg: { to: string; subject: string; body: string }, sender?: EmailSender, appUrl?: string, attachments: Attachment[] = []): string {
   const problem = recipientProblem(msg.to)
   const recipients = splitRecipients(msg.to).valid
   if (problem || recipients.includes("me")) throw new WorkspaceError(problem ?? 'Resolve "me" to an address before sending')
@@ -117,7 +171,8 @@ export function buildRawEmail(msg: { to: string; subject: string; body: string }
   const subject = msg.subject.replace(/[\r\n]+/g, " ").trim()
   const from = sender && EMAIL_RE.test(sender.email) ? { name: sender.name.replace(/[\r\n"\\<>]+/g, " ").trim(), email: sender.email } : undefined
   if (!from) {
-    const plain = [`To: ${to}`, `Subject: ${encodeHeader(subject)}`, "MIME-Version: 1.0", 'Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", base64Lines(msg.body)]
+    const part = withAttachments({ contentType: 'text/plain; charset="UTF-8"', lines: ["Content-Transfer-Encoding: base64", "", base64Lines(msg.body)] }, attachments)
+    const plain = [`To: ${to}`, `Subject: ${encodeHeader(subject)}`, "MIME-Version: 1.0", `Content-Type: ${part.contentType}`, ...part.lines]
     return Buffer.from(plain.join("\r\n"), "utf8").toString("base64url")
   }
   const { html, text } = renderEmail({
@@ -130,12 +185,7 @@ export function buildRawEmail(msg: { to: string; subject: string; body: string }
   })
   const alt = `vaani-alt-${randomUUID()}`
   const rel = `vaani-rel-${randomUUID()}`
-  const mime = [
-    `From: ${displayName(`${from.name || from.email} via Vaani`)} <${from.email}>`,
-    `To: ${to}`,
-    `Subject: ${encodeHeader(subject)}`,
-    "MIME-Version: 1.0",
-    `Content-Type: multipart/alternative; boundary="${alt}"`,
+  const alternative = [
     "",
     `--${alt}`,
     'Content-Type: text/plain; charset="UTF-8"',
@@ -159,7 +209,15 @@ export function buildRawEmail(msg: { to: string; subject: string; body: string }
     base64Lines(Buffer.from(LOGO.png, "base64")),
     `--${rel}--`,
     `--${alt}--`,
-    "",
+  ]
+  const body = withAttachments({ contentType: `multipart/alternative; boundary="${alt}"`, lines: attachments.length ? alternative : [...alternative, ""] }, attachments)
+  const mime = [
+    `From: ${displayName(`${from.name || from.email} via Vaani`)} <${from.email}>`,
+    `To: ${to}`,
+    `Subject: ${encodeHeader(subject)}`,
+    "MIME-Version: 1.0",
+    `Content-Type: ${body.contentType}`,
+    ...body.lines,
   ].join("\r\n")
   return Buffer.from(mime, "utf8").toString("base64url")
 }
@@ -256,6 +314,9 @@ export class GoogleWorkspace implements Workspace {
       ...(e.attendees?.length && { attendees: e.attendees.map((a) => a.email) }),
       ...(e.hangoutLink?.startsWith("https://") && { joinUrl: e.hangoutLink }),
       ...(e.htmlLink?.startsWith("https://") && { url: e.htmlLink }),
+      ...(e.attendees?.length && e.extendedProperties?.private?.[INVITED_PROPERTY] === "sent" && { invited: true }),
+      // One occurrence of a repeating event shares the series' UID; an .ics with it would replace the whole series.
+      ...(e.iCalUID && !e.recurringEventId && { ical: { uid: e.iCalUID.slice(0, 300), sequence: e.sequence ?? 0 } }),
     }
   }
 
@@ -293,16 +354,23 @@ export class GoogleWorkspace implements Workspace {
   }
 
   async getEvent(id: string): Promise<CalendarEvent> {
-    const e = await this.call<GoogleEvent>(`${CAL}/${encodeURIComponent(id)}?fields=${encodeURIComponent(EVENT_FIELDS)}`)
+    const e = await this.call<GoogleEvent>(`${CAL}/${encodeURIComponent(id)}?fields=${encodeURIComponent(ONE_EVENT_FIELDS)}`)
     // A deleted event is still returned by id, marked cancelled: to everything here it's gone.
     if (e.status === "cancelled") throw new WorkspaceError("Not found in your Google account")
     return this.toEvent(e)
   }
 
+  /**
+   * With `invite` and attendees, Google emails each of them a real invitation (with the .ics and
+   * the Meet link), and the event is marked so a later change or deletion reaches them too. With
+   * `meet`, Google adds a Meet conference.
+   */
   async createEvent(event: NewEvent): Promise<CalendarEvent> {
     if (event.end <= event.start) throw new WorkspaceError("Event must end after it starts")
     const attendees = (event.attendees ?? []).filter((a) => EMAIL_RE.test(a)).map((email) => ({ email }))
-    const created = await this.call<GoogleEvent>(`${CAL}?sendUpdates=none`, {
+    const invite = Boolean(event.invite && attendees.length)
+    const params = new URLSearchParams({ sendUpdates: invite ? "all" : "none", ...(event.meet && { conferenceDataVersion: "1" }) })
+    let created = await this.call<GoogleEvent>(`${CAL}?${params}`, {
       method: "POST",
       body: JSON.stringify({
         summary: event.title,
@@ -310,15 +378,25 @@ export class GoogleWorkspace implements Workspace {
         start: this.toGoogleTime(event.start),
         end: this.toGoogleTime(event.end),
         ...(attendees.length && { attendees }),
+        // A new requestId each time: Google ignores a create request it has seen before.
+        ...(event.meet && { conferenceData: { createRequest: { requestId: randomUUID(), conferenceSolutionKey: { type: "hangoutsMeet" } } } }),
+        ...(invite && { extendedProperties: { private: { [INVITED_PROPERTY]: "sent" } } }),
       }),
     })
     await this.calendarChanged()
+    // Google makes the Meet link almost always at once; when it's still pending, one look a moment later.
+    if (event.meet && !created.hangoutLink && created.conferenceData?.createRequest?.status?.statusCode === "pending") {
+      await new Promise((r) => setTimeout(r, 500))
+      created = await this.call<GoogleEvent>(`${CAL}/${encodeURIComponent(created.id)}?fields=${encodeURIComponent(ONE_EVENT_FIELDS)}`).catch(() => created)
+    }
     return this.toEvent(created)
   }
 
+  /** An event whose guests Google invited hears about the change from Google too (the approval card says so). */
   async updateEvent(id: string, patch: EventPatch): Promise<CalendarEvent> {
     if (patch.start && patch.end && patch.end <= patch.start) throw new WorkspaceError("Event must end after it starts")
-    const updated = await this.call<GoogleEvent>(`${CAL}/${encodeURIComponent(id)}?sendUpdates=none`, {
+    const existing = await this.getEvent(id)
+    const updated = await this.call<GoogleEvent>(`${CAL}/${encodeURIComponent(id)}?sendUpdates=${existing.invited ? "all" : "none"}`, {
       method: "PATCH",
       body: JSON.stringify({
         ...(patch.title && { summary: patch.title }),
@@ -331,9 +409,10 @@ export class GoogleWorkspace implements Workspace {
     return this.toEvent(updated)
   }
 
+  /** Guests Google invited get Google's cancellation; anyone else's calendar changes without an email. */
   async deleteEvent(id: string): Promise<CalendarEvent> {
     const event = await this.getEvent(id)
-    await this.call(`${CAL}/${encodeURIComponent(id)}?sendUpdates=none`, { method: "DELETE" })
+    await this.call(`${CAL}/${encodeURIComponent(id)}?sendUpdates=${event.invited ? "all" : "none"}`, { method: "DELETE" })
     await this.calendarChanged()
     return event
   }
@@ -416,8 +495,11 @@ export class GoogleWorkspace implements Workspace {
     return lists.flatMap((l) => (l.status === "fulfilled" ? l.value : []))
   }
 
-  async sendEmail(email: { to: string; subject: string; body: string }): Promise<SentEmail> {
-    const sent = await this.call<{ id: string }>(`${GMAIL}/send`, { method: "POST", body: JSON.stringify({ raw: buildRawEmail(email, this.account, SITE_URL) }) })
-    return { id: sent.id, ...email, sentAt: nowLocal(this.timeZone) }
+  /** An email about a meeting carries its invitation (.ics) as an attachment. */
+  async sendEmail(email: OutgoingEmail): Promise<SentEmail> {
+    const { event, ...message } = email
+    const attachments = event ? [{ filename: ICS_FILENAME, contentType: ICS_CONTENT_TYPE, content: buildIcs(event, { timeZone: this.timeZone, organizer: this.account, recipients: splitRecipients(message.to).valid }) }] : []
+    const sent = await this.call<{ id: string }>(`${GMAIL}/send`, { method: "POST", body: JSON.stringify({ raw: buildRawEmail(message, this.account, SITE_URL, attachments) }) })
+    return { id: sent.id, ...message, sentAt: nowLocal(this.timeZone) }
   }
 }

@@ -1,4 +1,5 @@
 import { addMinutes, datePart, nowLocal } from "@/lib/time"
+import { buildIcs, ICS_FILENAME } from "@/lib/email/ics"
 import { parseAddress } from "@/lib/email/recipients"
 import {
   WorkspaceError,
@@ -7,6 +8,7 @@ import {
   type Email,
   type EventPatch,
   type NewEvent,
+  type OutgoingEmail,
   type SentEmail,
   type Workspace,
   type Contact,
@@ -14,6 +16,12 @@ import {
 
 function newId(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().slice(0, 8)}`
+}
+
+/** A Meet link shaped like Google's ("abc-defg-hij"), made up for the sandbox. */
+function fakeMeetLink(): string {
+  const letters = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => String.fromCharCode(97 + (b % 26))).join("")
+  return `https://meet.google.com/${letters(3)}-${letters(4)}-${letters(3)}`
 }
 
 function at(dayOffset: number, hhmm: string, now: string): string {
@@ -129,9 +137,16 @@ export class DemoWorkspace implements Workspace {
     return structuredClone(this.findEvent(id))
   }
 
+  /** Nothing leaves the sandbox: a Meet link is made up, and an invitation is only recorded on the event. */
   async createEvent(event: NewEvent): Promise<CalendarEvent> {
     if (event.end <= event.start) throw new WorkspaceError("Event must end after it starts")
-    const created = { id: newId("evt"), ...event }
+    const { meet, invite, ...fields } = event
+    const created: CalendarEvent = {
+      id: newId("evt"),
+      ...fields,
+      ...(meet && { joinUrl: fakeMeetLink() }),
+      ...(invite && fields.attendees?.length && { invited: true }),
+    }
     this.state.events.push(created)
     return created
   }
@@ -165,8 +180,11 @@ export class DemoWorkspace implements Workspace {
     return email
   }
 
-  async sendEmail(email: { to: string; subject: string; body: string }): Promise<SentEmail> {
-    const sent = { id: newId("snt"), ...email, sentAt: nowLocal(this.timeZone) }
+  /** An email about a meeting keeps the invitation (.ics) it would have carried, in the sandbox's Sent folder. */
+  async sendEmail(email: OutgoingEmail): Promise<SentEmail> {
+    const { event, ...message } = email
+    const invite = event && { filename: ICS_FILENAME, ics: buildIcs(event, { timeZone: this.timeZone, organizer: this.state.owner, recipients: message.to.split(/[,;]/) }) }
+    const sent: SentEmail = { id: newId("snt"), ...message, sentAt: nowLocal(this.timeZone), ...(invite && { invite }) }
     this.state.sent.push(sent)
     return sent
   }

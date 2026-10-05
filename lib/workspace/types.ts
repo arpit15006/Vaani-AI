@@ -16,6 +16,10 @@ export const calendarEventSchema = z.object({
   joinUrl: z.string().max(300).optional(),
   /** The event in Google Calendar. */
   url: z.string().max(500).optional(),
+  /** Google emailed the attendees an invitation (Vaani created it with invites), so a change or deletion is emailed to them too. */
+  invited: z.boolean().optional(),
+  /** Google's iCalendar UID and sequence, for the .ics attached to emails about it. */
+  ical: z.object({ uid: z.string().max(300), sequence: z.number().int().min(0) }).optional(),
 })
 
 export const emailSchema = z.object({
@@ -32,8 +36,11 @@ export const sentEmailSchema = z.object({
   id: z.string().max(64),
   to: z.string().max(200),
   subject: z.string().max(300),
-  body: z.string().max(5000),
+  // A little over the 5000 a draft may have: a meeting's Meet link can be added to it.
+  body: z.string().max(5400),
   sentAt: localDateTime,
+  /** The calendar invitation attached to an email about a meeting. */
+  invite: z.object({ filename: z.string().max(60), ics: z.string().max(10_000) }).optional(),
 })
 
 export const demoStateSchema = z.object({
@@ -49,8 +56,21 @@ export type Email = z.infer<typeof emailSchema>
 export type SentEmail = z.infer<typeof sentEmailSchema>
 export type DemoState = z.infer<typeof demoStateSchema>
 
-export type NewEvent = Omit<CalendarEvent, "id">
-export type EventPatch = Partial<Omit<CalendarEvent, "id">>
+/**
+ * `meet`: create it with a Google Meet link. `invite`: Google emails each attendee an
+ * invitation. Both are off unless asked for, so nothing is sent that the approval card
+ * didn't say.
+ */
+export type NewEvent = Omit<CalendarEvent, "id" | "joinUrl" | "url" | "invited" | "ical"> & { meet?: boolean; invite?: boolean }
+export type EventPatch = Partial<Omit<CalendarEvent, "id" | "joinUrl" | "url" | "invited" | "ical">>
+
+/** An email to send. `event`: the meeting it's about, attached as a calendar invitation (.ics). */
+export interface OutgoingEmail {
+  to: string
+  subject: string
+  body: string
+  event?: CalendarEvent
+}
 
 /**
  * Everything the agent can do to a user's workspace. Tools only talk to this
@@ -77,7 +97,7 @@ export interface Workspace {
   /** `primaryOnly`: Gmail's Primary tab only (no Promotions, Social, Updates or Forums). */
   listEmails(opts: { query?: string; unreadOnly?: boolean; primaryOnly?: boolean; limit: number }): Promise<Email[]>
   readEmail(id: string): Promise<Email>
-  sendEmail(email: { to: string; subject: string; body: string }): Promise<SentEmail>
+  sendEmail(email: OutgoingEmail): Promise<SentEmail>
   /** People the user can email. Never throws: an empty list when unavailable. */
   listContacts(): Promise<Contact[]>
 }

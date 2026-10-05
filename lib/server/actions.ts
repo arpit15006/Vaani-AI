@@ -47,14 +47,16 @@ export async function undoAction(db: Db, session: SessionDoc, actionId: string):
 
   const ws = buildWorkspace(session)
   try {
+    // Guests Google invited hear about the reversal the same way: a cancellation, the old time back,
+    // or a new invitation (with a new Meet link) after the cancellation they got.
     if (action.tool === "create_event" && action.after) await ws.deleteEvent(action.after.id)
     if (action.tool === "update_event" && action.before && action.after) {
       const { title, start, end, location } = action.before
       await ws.updateEvent(action.after.id, { title, start, end, ...(location && { location }) })
     }
     if (action.tool === "delete_event" && action.before) {
-      const { title, start, end, location, attendees } = action.before
-      await ws.createEvent({ title, start, end, ...(location && { location }), ...(attendees && { attendees }) })
+      const { title, start, end, location, attendees, joinUrl, invited } = action.before
+      await ws.createEvent({ title, start, end, ...(location && { location }), ...(attendees && { attendees }), meet: Boolean(joinUrl), invite: Boolean(invited) })
     }
   } catch (err) {
     await transition(db, session._id, actionId, "undone", "done", { error: err instanceof Error ? err.message : String(err) })
