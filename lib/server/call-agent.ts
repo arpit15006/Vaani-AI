@@ -14,6 +14,7 @@ import { modelOutput, prefetchMessages } from "@/lib/agent/prefetch"
 import { proposingTools } from "@/lib/agent/proposals"
 import { routeTurn } from "@/lib/agent/router"
 import { planTurn } from "@/lib/agent/turn"
+import { spokenSummary } from "@/lib/agent/describe"
 import { claimsUnperformedAction, withContext } from "@/lib/agent/run"
 import { createTools } from "@/lib/agent/tools"
 import { collections } from "@/lib/db/mongo"
@@ -234,7 +235,10 @@ export async function* callAgentTurn(
       instructions: INSTRUCTIONS + MODE_TEXT[mode],
       messages,
       tools,
-      stopWhen: isStepCount(MAX_STEPS),
+      // A change proposed for a single request ends the turn: she reads it back from the card (below), so a
+      // second model call only to say "Shall I go ahead?" isn't needed (3-5K tokens and 2-4 s saved).
+      // A request for several things carries on, so the other changes are proposed too.
+      stopWhen: [isStepCount(MAX_STEPS), () => made.length > 0 && !SEVERAL.test(text)],
       prepareStep: ({ steps }) => {
         const readUntrusted = (pre && UNTRUSTED_READS.has(pre.toolName)) || steps.some((s) => s.toolCalls.some((c) => UNTRUSTED_READS.has(c.toolName)))
         return { activeTools: readUntrusted ? offered.filter((n) => n !== "remember" && n !== "forget") : offered }
@@ -319,7 +323,8 @@ export async function* callAgentTurn(
     const warning = made.map((p) => p.warning).filter(Boolean).join(". ") || null
     // The model should have asked; if it didn't, ask plainly so a yes is never assumed.
     if (!/\?\s*$/.test(spoken.trim())) {
-      const ask = `${made.length === 1 ? `I'll ${lower(made[0].summary)}` : `That's ${made.length} changes`}.${warning ? ` Heads up: ${warning}.` : ""} Shall I go ahead?`
+      const said = made.map((p) => spokenSummary(p.summary, { voice: mode !== "chat" }))
+      const ask = `${made.length === 1 ? `I'll ${lower(said[0])}` : `That's ${made.length} changes: ${said.map(lower).join("; ")}`}.${warning ? ` Heads up: ${warning}.` : ""} Shall I go ahead?`
       spoken += ask
       for (const s of takeSentences(ask, true).sentences) yield { type: "say", text: s }
     }
@@ -341,6 +346,9 @@ async function markUntrusted(db: Db, sessionId: string, now: Date) {
 }
 
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1)
+
+/** A request for more than one thing ("move it and tell Priya"): the turn goes on after the first change. */
+const SEVERAL = /\b(and|also|then|plus|as well|aur|phir|bhi)\b|[;,]\s*(then|and)\b/i
 
 /** Every model refused: a minute's limit is a breather; a day's says how long, and what still works. */
 export function busyLine(waitMs: number | null): string {

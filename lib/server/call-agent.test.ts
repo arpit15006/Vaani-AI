@@ -145,6 +145,33 @@ describe("one conversation, several turns", () => {
     expect(await collections(db).toolCache.countDocuments({ _id: { $regex: "^turn:" } } as never)).toBe(1)
   })
 
+  it("a single change is read back from its card: one model call, said the way she talks", async () => {
+    const session = await createSession(db, TZ)
+    const { model, calls } = scriptedStreamModel([
+      { toolCalls: [{ name: "create_event", input: { title: "Meeting with Utkarsh", date: tomorrow(), startTime: "13:00", durationMinutes: 60 } }] },
+      { text: "This second call should never happen." },
+    ])
+    const events = await run(session, "Add a meeting with Utkarsh tomorrow at 1", model, { mode: "talk" })
+    expect(calls()).toBe(1)
+    const said = events.filter((e) => e.type === "say").map((e) => (e as { text: string }).text).join(" ")
+    expect(said).toMatch(/I'll create "Meeting with Utkarsh" on \w+day \d+ \w+ at 1 PM for an hour\./)
+    expect(said).not.toMatch(/\d{4}-\d{2}-\d{2}|13:00/)
+    expect(said.endsWith("Shall I go ahead?")).toBe(true)
+    expect(events.some((e) => e.type === "confirm")).toBe(true)
+  })
+
+  it("a request for several things goes on to the next change", async () => {
+    const session = await createSession(db, TZ)
+    const { model, calls } = scriptedStreamModel([
+      { toolCalls: [{ name: "create_event", input: { title: "Resume work", date: tomorrow(), startTime: "07:00", durationMinutes: 120 } }] },
+      { toolCalls: [{ name: "send_email", input: { to: "rahul@mentors.example", subject: "Resume", body: "I'll send it tonight." } }] },
+      { text: "I'll block 7 to 9 and email Rahul. Shall I go ahead?" },
+    ])
+    const events = await run(session, "Block 7 to 9 tomorrow for resume work and email Rahul about it", model, { mode: "chat" })
+    expect(calls()).toBe(3)
+    expect((events.find((e) => e.type === "confirm") as { ids: string[] }).ids).toHaveLength(2)
+  })
+
   it("a turn that fails records why", async () => {
     const session = await createSession(db, TZ)
     const { MockLanguageModelV4 } = await import("ai/test")

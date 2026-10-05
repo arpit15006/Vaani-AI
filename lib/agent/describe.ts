@@ -46,6 +46,35 @@ export function describeProposal(tool: ActionTool, input: Record<string, unknown
   }
 }
 
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+const spokenDay = (iso: string) => {
+  const d = new Date(`${iso}T12:00:00Z`)
+  return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`
+}
+const spokenClock = (hhmm: string) => {
+  const [h, m] = hhmm.split(":").map(Number)
+  const h12 = h % 12 === 0 ? 12 : h % 12
+  return `${h12}${m ? `:${String(m).padStart(2, "0")}` : ""} ${h < 12 ? "AM" : "PM"}`
+}
+
+/**
+ * An approval card's line as she'd say it: "on 2026-10-04 at 13:00 (60 min)" becomes "on Sunday 4
+ * October at 1 PM for an hour". For the voice (`voice`), addresses and numbers are left out: they're
+ * on the card, and read aloud they're noise.
+ */
+export function spokenSummary(summary: string, opts: { voice: boolean }): string {
+  let out = summary
+    .replace(/(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/g, (_m, d: string, t: string) => `${spokenDay(d)} at ${spokenClock(t)}`)
+    .replace(/(\d{4}-\d{2}-\d{2}) at (\d{2}:\d{2})/g, (_m, d: string, t: string) => `${spokenDay(d)} at ${spokenClock(t)}`)
+    .replace(/\b(\d{4}-\d{2}-\d{2})\b/g, (_m, d: string) => spokenDay(d))
+    .replace(/\bat (\d{2}:\d{2})\b/g, (_m, t: string) => `at ${spokenClock(t)}`)
+    .replace(/ \((\d+) min\)/g, (_m, n: string) => (n === "60" ? " for an hour" : ` for ${n} minutes`))
+    .replace(/\((\w+day \d+ \w+ at [^)]+)\)/g, "on $1")
+  if (opts.voice) out = out.replace(/ \([^)]*(@|\+?\d{6,})[^)]*\)/g, "").replace(/^Email \S+@\S+:/, (m) => `Email ${m.slice(6, m.indexOf("@"))}:`)
+  return out
+}
+
 /**
  * Models sometimes double-escape newlines inside nested JSON ("Hi,\\n\\nThanks").
  * Only applied when the text has escaped newlines and no real ones.
