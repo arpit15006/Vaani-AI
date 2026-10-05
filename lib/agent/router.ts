@@ -45,28 +45,42 @@ export const routerEnabled = () => process.env.VAANI_ROUTER !== "off"
 // request is about them. The core set can still do anything a user asks.
 
 const CORE = ["list_events", "find_free_slots", "create_event", "update_event", "delete_event", "list_emails", "read_email", "find_contact", "send_email", "get_weather", "web_search", "remember", "forget"]
-const OPTIONAL: { tools: string[]; when: RegExp }[] = [
+// `devanagari`: the same rules for Hindi and Marathi in their own script. Plain substrings, not \b
+// (JavaScript's word boundaries are ASCII-only). They lean broad: an extra tool costs a little,
+// a missing one means she can't do what was asked.
+const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
   {
     tools: ["make_plan", "propose_changes"],
     when: /\b(plan|organi[sz]e|offsite|trip|and then|after that|also)\b|\b(and|aur|phir)\b.{0,80}\b(email|mail|send|block|add|schedule|move|delete|cancel|book|invite|rakh|bhej|hata)/i,
+    devanagari: /योजना|प्लान|उसके बाद|आणि नंतर|(और|फिर|तथा|साथ ही|आणि|मग).{0,80}(मेल|भेज|रख|हटा|बदल|कैंसल|रद्द|बुक|ब्लॉक|शेड्यूल|जोड़|पाठव|ठेव)/,
   },
-  { tools: ["create_routine", "list_routines", "delete_routine"], when: /\b(every|daily|weekly|each (day|morning|evening|week)|routines?|recurring|har (din|subah|shaam|hafte|roz)|roz|rozana)\b/i },
-  { tools: ["meeting_prep"], when: /\b(prep|prepare|brief(ing)?|ready for|get ready|context for|before (my|the) (meeting|call|review|1:1))\b/i },
+  {
+    tools: ["create_routine", "list_routines", "delete_routine"],
+    when: /\b(every|daily|weekly|each (day|morning|evening|week)|routines?|recurring|har (din|subah|shaam|hafte|roz)|roz|rozana)\b/i,
+    devanagari: /हर (दिन|रोज़|रोज|सुबह|शाम|हफ्ते|हफ़्ते|सप्ताह|महीने)|रोज़|रोजाना|रोज़ाना|प्रतिदिन|दररोज|दर (आठवड्याला|दिवशी)|रोज सकाळी|रूटीन|दिनचर्या/,
+  },
+  {
+    tools: ["meeting_prep"],
+    when: /\b(prep|prepare|brief(ing)?|ready for|get ready|context for|before (my|the) (meeting|call|review|1:1))\b/i,
+    devanagari: /तैयारी|तैयार कर|तयारी|प्रेप|ब्रीफ/,
+  },
   // Reaching someone for the user (a talk link by email or WhatsApp).
   {
     tools: ["call_contact"],
     when: /\b(remind\w*|tell|ask|let (him|her|them|\w+) know|message|msg|text|whatsapp|reach( out)?|contact|call|talk to|speak to|ping|inform|follow ?up|check with|pass (it|this|that) on|batao|bata do|bol\w*|puch\w*|yaad dila\w*)\b/i,
+    devanagari: /बता|बोल|कह|पूछ|याद दिला|मैसेज|मेसेज|संदेश|व्हाट्स|वॉट्स|कॉल|फ़ोन|फोन|संपर्क|सांग|विचार|कळव|आठवण/,
   },
 ]
 
 /**
  * Which tools to offer for a request given as plain text (what the user said, with the turns just
  * before it, so "Both" after "email or WhatsApp?" still gets the reach-out tool), plus tools
- * already in play. Non-Latin text gets the core set and every optional tool.
+ * already in play. Hindi and Marathi (Devanagari) have their own keywords; other Indian scripts
+ * (Bengali, Tamil, Telugu...) have none yet, so they get every optional tool.
  */
 export function selectToolsForText(text: string, all: string[], used: Set<string> = new Set()): string[] {
-  const nonLatin = /[ऀ-෿]/.test(text)
-  const picked = new Set([...CORE, ...OPTIONAL.filter((o) => nonLatin || o.when.test(text)).flatMap((o) => o.tools)])
+  const otherScript = /[\u0980-\u0DFF]/.test(text)
+  const picked = new Set([...CORE, ...OPTIONAL.filter((o) => otherScript || o.when.test(text) || o.devanagari.test(text)).flatMap((o) => o.tools)])
   return all.filter((t) => picked.has(t) || used.has(t))
 }
 

@@ -59,4 +59,15 @@ describe("selectTools", () => {
     expect(selectTools(msgs, ALL)).toContain("meeting_prep")
     expect(pick("நாளை என் காலெண்டரில் என்ன இருக்கிறது?")).toEqual(ALL)
   })
+  it("reads Hindi and Marathi in their own script, so a simple question doesn't carry every tool", () => {
+    const all = [...ALL, "call_contact"]
+    const hi = (text: string) => selectTools(user(text), all)
+    expect(hi("कल मेरे कैलेंडर में क्या है?")).toEqual(["list_events", "create_event", "send_email", "get_weather"])
+    expect(hi("हर सुबह मौसम का हाल भेजना")).toContain("create_routine")
+    expect(hi("राहुल को मीटिंग की याद दिला दो")).toContain("call_contact")
+    expect(hi("प्रिया से पूछो कि 4 बजे ठीक है क्या")).toContain("call_contact")
+    expect(hi("सोमवार 7 से 9 ब्लॉक करो और राहुल को मेल भेजो")).toContain("propose_changes")
+    expect(hi("डिज़ाइन रिव्यू की तैयारी करवा दो")).toContain("meeting_prep")
+    expect(hi("दररोज सकाळी हवामान सांगा")).toContain("create_routine")
+  })
 })
