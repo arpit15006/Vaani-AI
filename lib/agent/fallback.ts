@@ -50,6 +50,26 @@ export function rateLimited(err: unknown): boolean {
   return false
 }
 
+export type FailureReason = "daily-limit" | "rate-limit" | "timeout" | "too-large" | "unreachable" | "model-error"
+
+/**
+ * Why a model turn failed, for the run log (so a pattern of failures can be fixed, not guessed at):
+ * a day's or a minute's budget, a model too slow to start, a request too big, no connection, or anything else.
+ */
+export function failureReason(err: unknown): FailureReason {
+  if (rateLimited(err)) {
+    const wait = rateLimitWaitMs(err)
+    return wait !== null && wait > 90_000 ? "daily-limit" : "rate-limit"
+  }
+  for (let e = err as { statusCode?: number; lastError?: unknown; cause?: unknown; message?: string; name?: string } | undefined, i = 0; e && i < 4; i++) {
+    if (e instanceof ModelTimeoutError || e.name === "TimeoutError" || /didn't answer within|took too long|timed? ?out/i.test(e.message ?? "")) return "timeout"
+    if (e.statusCode === 413 || /request too large/i.test(e.message ?? "")) return "too-large"
+    if (/fetch failed|ECONN|ENOTFOUND|network/i.test(e.message ?? "")) return "unreachable"
+    e = (e.lastError ?? e.cause) as typeof e
+  }
+  return "model-error"
+}
+
 /** How long the refusal behind an error (however wrapped) asks to wait, or null. */
 export function rateLimitWaitMs(err: unknown): number | null {
   for (let e = err as { lastError?: unknown; cause?: unknown } | undefined, i = 0; e && i < 4; i++) {

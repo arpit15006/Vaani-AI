@@ -28,6 +28,7 @@ import { misheardNames } from "@/lib/voice/names"
 import { vocabularyFrom } from "@/lib/voice/streaming"
 import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
 import { quickAnswer, type QuickAnswer } from "@/lib/offline/answer"
+import { failureReason } from "./fallback"
 import { prefetchMessages, type Prefetched } from "./prefetch"
 import { planTurn } from "./turn"
 
@@ -284,6 +285,8 @@ export interface RunEnd {
   metadata: VaaniMetadata
   outcome: RunOutcome
   tools: { name: string; state: string }[]
+  /** Why the model failed, when it did (for the run log). */
+  failure?: { reason: string; detail: string }
 }
 
 const RATE_LIMITED = "Vaani is at her free-tier limit right now. Please try again in a minute."
@@ -410,8 +413,10 @@ export async function runVaani(opts: {
   const priorSteps = trace.steps.length
   let stepStarted = startedAt
   let failed = false
+  let failure: { reason: string; detail: string } | null = null
   const onModelError = (error: unknown) => {
     failed = true
+    failure ??= { reason: failureReason(error), detail: (error instanceof Error ? error.message : String(error)).slice(0, 200) }
     return publicError(error)
   }
 
@@ -439,6 +444,7 @@ export async function runVaani(opts: {
           metadata: { ...metadata, durationMs: metadata.durationMs ?? Date.now() - startedAt },
           outcome: result,
           tools: toolParts.map((p) => ({ name: getToolName(p), state: p.state })),
+          ...(failure && { failure }),
         })
       } catch (err) {
         console.error("[vaani] failed to persist turn:", err instanceof Error ? err.message : err)

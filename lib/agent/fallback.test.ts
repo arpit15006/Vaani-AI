@@ -203,3 +203,16 @@ describe("what she says when every model refused", () => {
     expect(busyLine(null)).toContain("about a minute")
   })
 })
+
+describe("why a turn failed", () => {
+  it("names the reason the run log records", async () => {
+    const { failureReason, ModelTimeoutError } = await import("./fallback")
+    const err = (statusCode: number, message: string) => new APICallError({ message, url: "u", requestBodyValues: {}, statusCode, isRetryable: true })
+    expect(failureReason(err(429, "Rate limit reached ... tokens per minute (TPM) ... Please try again in 2.1s."))).toBe("rate-limit")
+    expect(failureReason(err(429, "Rate limit reached ... tokens per day (TPD) ... Please try again in 9m44.9s."))).toBe("daily-limit")
+    expect(failureReason(new ModelTimeoutError("groq/gpt-oss-120b", 15_000))).toBe("timeout")
+    expect(failureReason(Object.assign(new Error("Failed after 2 attempts"), { lastError: err(413, "Request too large") }))).toBe("too-large")
+    expect(failureReason(new Error("fetch failed"))).toBe("unreachable")
+    expect(failureReason(err(500, "Internal error"))).toBe("model-error")
+  })
+})

@@ -8,7 +8,7 @@ import { isStepCount, streamText, type LanguageModel, type Tool, type ToolSet } 
 import type { Db } from "mongodb"
 import { contextNote, INSTRUCTIONS } from "@/lib/agent/instructions"
 import { leakGuard } from "@/lib/agent/leak-guard"
-import { rateLimited, rateLimitWaitMs } from "@/lib/agent/fallback"
+import { failureReason, rateLimited, rateLimitWaitMs } from "@/lib/agent/fallback"
 import { getModel } from "@/lib/agent/model"
 import { modelOutput, prefetchMessages } from "@/lib/agent/prefetch"
 import { proposingTools } from "@/lib/agent/proposals"
@@ -191,7 +191,7 @@ export async function* callAgentTurn(
   // What each turn cost, in the same log as the web chat's (the /metrics page).
   const startedAt = Date.now()
   const called: { name: string; state: string }[] = []
-  const log = (r: { model: string; inputTokens: number | null; outputTokens: number | null; modelCalls: number; outcome: "completed" | "awaiting-approval" | "error" | "aborted" | "unverified-claim"; prefetched?: string }) =>
+  const log = (r: { model: string; inputTokens: number | null; outputTokens: number | null; modelCalls: number; outcome: "completed" | "awaiting-approval" | "error" | "aborted" | "unverified-claim"; prefetched?: string; failure?: string; errorDetail?: string }) =>
     recordRun(db, { sessionId: session._id, chatId: `app:${mode}`, durationMs: Date.now() - startedAt, tools: called, route, surface: SURFACE[mode], ...r }).catch(() => {})
   if (instant) {
     const line = mode === "chat" ? instant.text : cleanForSpeech(instant.text)
@@ -294,7 +294,15 @@ export async function* callAgentTurn(
         : "Sorry, I didn't get that. Could you say it again?"
     for (const s of takeSentences(line, true).sentences) yield { type: "say", text: s }
     yield { type: "done", text: line, via: q ? "offline" : "none" }
-    await log({ model: q ? "offline" : servedBy(), ...usage, outcome: opts.signal?.aborted ? "aborted" : "error", prefetched: pre?.toolName })
+    await log({
+      model: q ? "offline" : servedBy(),
+      ...usage,
+      outcome: opts.signal?.aborted ? "aborted" : "error",
+      prefetched: pre?.toolName,
+      // A model that answered with nothing is a different problem from one that failed.
+      failure: failed ? failureReason(failed) : "empty-answer",
+      ...(failed instanceof Error && { errorDetail: failed.message.slice(0, 200) }),
+    })
     return
   }
 

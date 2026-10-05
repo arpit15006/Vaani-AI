@@ -145,6 +145,21 @@ describe("one conversation, several turns", () => {
     expect(await collections(db).toolCache.countDocuments({ _id: { $regex: "^turn:" } } as never)).toBe(1)
   })
 
+  it("a turn that fails records why", async () => {
+    const session = await createSession(db, TZ)
+    const { MockLanguageModelV4 } = await import("ai/test")
+    const { APICallError } = await import("ai")
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        throw new APICallError({ message: "Rate limit reached for model on tokens per minute (TPM). Please try again in 20s.", url: "u", requestBodyValues: {}, statusCode: 429, isRetryable: false })
+      },
+    })
+    await run(session, "Remind Priya about the design review", model, { mode: "talk" })
+    const logged = await collections(db).runs.findOne({ sessionId: session._id })
+    expect(logged).toMatchObject({ surface: "talk", outcome: "error", failure: "rate-limit" })
+    expect(logged?.errorDetail).toContain("Rate limit")
+  })
+
   it("thanks needs no model at all", async () => {
     const session = await createSession(db, TZ)
     const { model, calls } = scriptedStreamModel([])

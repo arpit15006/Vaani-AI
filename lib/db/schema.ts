@@ -56,6 +56,10 @@ export interface RunDoc {
   modelCalls?: number
   /** The look-up done by code before the model was asked, if any. */
   prefetched?: string
+  /** Why a turn failed ("rate-limit", "daily-limit", "timeout", "too-large", "unreachable", "model-error", "empty-answer"). */
+  failure?: string
+  /** The provider's error, shortened (never the user's words). */
+  errorDetail?: string
   createdAt: Date
   expiresAt: Date
 }
