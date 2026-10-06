@@ -71,3 +71,27 @@ describe("selectTools", () => {
     expect(hi("दररोज सकाळी हवामान सांगा")).toContain("create_routine")
   })
 })
+
+describe("a message to pass on is not a meeting", async () => {
+  const { passesOnMessage } = await import("./router")
+  it("knows a message from a booking", () => {
+    for (const text of [
+      "do one thing call Yagnik and tell that, all the required changes for the gamezone software are done and pushed in the testing branch",
+      "Tell Priya I'm running late",
+      "Ask Rahul if the deck is final",
+      "WhatsApp Utkarsh that the seed script is pushed",
+      "Yagnik ko bolo ki changes push ho gaye",
+    ])
+      expect(passesOnMessage(text), text).toBe(true)
+    for (const text of [
+      "Schedule a call with Priya tomorrow at 5",
+      "Book a meeting with Yagnik on Friday",
+      "Remind me to call mom",
+      "Remind me to text Rahul tomorrow",
+      "Call Yagnik at 4 pm and tell him the build is ready",
+      "Set up a call with the team",
+      "What's on my calendar tomorrow?",
+    ])
+      expect(passesOnMessage(text), text).toBe(false)
+  })
+})

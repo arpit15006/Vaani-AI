@@ -72,6 +72,24 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
   },
 ]
 
+// "Call Yagnik and tell him the changes are pushed" asks her to pass on a message, not to book a call.
+const PASS_ON = /\b(call|phone|ring|tell|inform|message|msg|text|whatsapp|ping|ask|let (him|her|them|\w+) know|pass (it|this|that) on|batao|bata do|bol(o|na| do)|puch(o|na| lo)|kaho|keh do)\b/i
+// Anything about a time, a day or a reminder for the user themselves leaves the choice to the model.
+const SCHEDULING =
+  /\b(schedule|book|set ?up|invite|calendar|appointment|slot|block|add (a |an |the )?(meeting|event|call)|meeting (at|on|for|with)|(at|by|around) \d{1,2}(:\d\d)?|\d{1,2}(:\d\d)? ?(am|pm|baje)|o'?clock|remind me|reminder|me to (call|text|message|ask|tell|ring|phone)|today|tonight|tomorrow|next (week|month)|this (evening|afternoon|morning|weekend)|(mon|tues|wednes|thurs|fri|satur|sun)day|kal|parso)\b/i
+
+/**
+ * The request is a message to pass on to someone, with nothing about scheduling: a meeting isn't
+ * what was asked for, whatever the model makes of "call". A meeting proposed for it is sent back.
+ */
+export function passesOnMessage(text: string): boolean {
+  return PASS_ON.test(text) && !SCHEDULING.test(text)
+}
+
+/** Why a meeting proposal was sent back for a message to pass on. */
+export const NOT_A_MEETING =
+  "They asked you to pass on a message to someone, not to schedule a meeting. Use call_contact (find_contact first for their email and number) with the message in full, as you'd say it to them."
+
 /**
  * Which tools to offer for a request given as plain text (what the user said, with the turns just
  * before it, so "Both" after "email or WhatsApp?" still gets the reach-out tool), plus tools

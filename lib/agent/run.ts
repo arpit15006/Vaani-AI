@@ -30,6 +30,7 @@ import { vocabularyFrom } from "@/lib/voice/streaming"
 import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
 import { quickAnswer, type QuickAnswer } from "@/lib/offline/answer"
 import { failureReason } from "./fallback"
+import { NOT_A_MEETING, passesOnMessage } from "./router"
 import { prefetchMessages, type Prefetched } from "./prefetch"
 import { planTurn } from "./turn"
 
@@ -581,7 +582,10 @@ export async function runVaani(opts: {
           // The approval card warns about clashes, computed by code, not the model; a time
           // that has passed goes back to the model. Updates and deletes name the occurrence.
           create_event: async (input: { date: string; startTime: string; durationMinutes?: number }) =>
-            approvalFor(await calendarCheck(workspace, localNow(), `${input.date}T${input.startTime}`, input.durationMinutes ?? 60)),
+            // "Call Yagnik and tell him…" is a message to pass on: back to the model, never a meeting card.
+            passesOnMessage(lastUserText)
+              ? { type: "denied" as const, reason: NOT_A_MEETING }
+              : approvalFor(await calendarCheck(workspace, localNow(), `${input.date}T${input.startTime}`, input.durationMinutes ?? 60)),
           update_event: async (input: { eventId: string; newDate?: string; newStartTime?: string; newDurationMinutes?: number }) => {
             const existing = await workspace.getEvent(input.eventId).catch(() => null)
             if (!existing) return "user-approval" as const

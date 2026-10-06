@@ -968,6 +968,18 @@ describe("grounded answers", () => {
     expect(toolNames[0]).toContain("call_contact")
   })
 
+  it("a message to pass on never becomes a meeting card: the model is sent back to call_contact", async () => {
+    const { scriptedStreamModel } = await import("@/lib/test/mock-model")
+    const { model, prompts } = scriptedStreamModel([
+      { toolCalls: [{ name: "create_event", input: { title: "Meeting with Yagnik", date: "2026-09-26", startTime: "15:00", durationMinutes: 60 } }] },
+      { text: "Got it, I'll pass that on to Yagnik." },
+    ])
+    const ask = user("call Yagnik and tell him the gamezone changes are pushed to the testing branch, and ask him to test")
+    const { assistant } = await collect(await runVaani({ messages: [ask], workspace: new DemoWorkspace(seedDemoState(TZ, NOW), TZ), timeZone: TZ, model, modelId: "mock", toolDeps: { now: () => NOW } }))
+    expect(toolPart(assistant, "create_event")).toMatchObject({ state: "output-denied", approval: { approved: false } })
+    expect(JSON.stringify(prompts[1])).toContain("call_contact")
+  })
+
   it("never prefetches for a change", async () => {
     const { scriptedStreamModel } = await import("@/lib/test/mock-model")
     const { model, prompts } = scriptedStreamModel([{ text: "Which time works?" }])

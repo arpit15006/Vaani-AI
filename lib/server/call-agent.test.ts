@@ -137,7 +137,8 @@ describe("one conversation, several turns", () => {
   it("a calendar question is answered in one model call: the look-up is done first, by code", async () => {
     const session = await createSession(db, TZ)
     const { model, prompts, calls } = scriptedStreamModel([{ text: "Tomorrow is clear apart from dinner." }])
-    const events = await run(session, "What's on my calendar tomorrow?", model, { mode: "chat" })
+    // A daytime clock: just after midnight "tomorrow" is ambiguous, and nothing is prefetched for it.
+    const events = await run(session, "What's on my calendar tomorrow?", model, { mode: "chat", now: new Date(`${nowLocal(TZ).slice(0, 10)}T06:00:00Z`) })
     expect(calls()).toBe(1)
     expect(JSON.stringify(prompts[0])).toContain("tool-result")
     expect(events.at(-1)).toMatchObject({ type: "done", via: "model" })
@@ -170,6 +171,19 @@ describe("one conversation, several turns", () => {
     const events = await run(session, "Block 7 to 9 tomorrow for resume work and email Rahul about it", model, { mode: "chat" })
     expect(calls()).toBe(3)
     expect((events.find((e) => e.type === "confirm") as { ids: string[] }).ids).toHaveLength(2)
+  })
+
+  it("a message to pass on is never proposed as a meeting", async () => {
+    const session = await createSession(db, TZ)
+    const { model, prompts, calls } = scriptedStreamModel([
+      { toolCalls: [{ name: "create_event", input: { title: "Meeting with Yagnik", date: tomorrow(), startTime: "15:00", durationMinutes: 60 } }] },
+      { text: "I'll pass that on to Yagnik." },
+    ])
+    const events = await run(session, "Call Yagnik and tell him the changes are pushed to the testing branch", model, { mode: "chat" })
+    expect(calls()).toBe(2)
+    expect(events.some((e) => e.type === "confirm")).toBe(false)
+    expect(await collections(db).proposals.countDocuments({ sessionId: session._id, tool: "create_event" })).toBe(0)
+    expect(JSON.stringify(prompts[1])).toContain("call_contact")
   })
 
   it("a turn that fails records why", async () => {

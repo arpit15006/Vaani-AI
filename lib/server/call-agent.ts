@@ -12,7 +12,7 @@ import { failureReason, rateLimited, rateLimitWaitMs } from "@/lib/agent/fallbac
 import { getModel } from "@/lib/agent/model"
 import { modelOutput, prefetchMessages } from "@/lib/agent/prefetch"
 import { proposingTools } from "@/lib/agent/proposals"
-import { routeTurn } from "@/lib/agent/router"
+import { NOT_A_MEETING, passesOnMessage, routeTurn } from "@/lib/agent/router"
 import { planTurn } from "@/lib/agent/turn"
 import { spokenSummary } from "@/lib/agent/describe"
 import { claimsUnperformedAction, withContext } from "@/lib/agent/run"
@@ -147,6 +147,8 @@ export async function* callAgentTurn(
   const memoryOk = !heard && !readRecently
   const tools: ToolSet = {
     ...proposingTools(base, async (tool, input) => {
+      // "Call Yagnik and tell him…" is a message to pass on: back to the model, never a meeting.
+      if (tool === "create_event" && passesOnMessage(text)) throw new Error(NOT_A_MEETING)
       const p = await propose(db, session, { source: "call", sourceLabel: MODE_LABEL[mode], tool, input, notify: false })
       made.push(p)
       return { id: p._id, summary: p.summary, ...(p.warning && { warning: p.warning }) }
