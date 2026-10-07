@@ -9,11 +9,12 @@ import { collections } from "@/lib/db/mongo"
 import type { AwaitReplyDoc, SessionDoc } from "@/lib/db/schema"
 import { splitRecipients } from "@/lib/email/recipients"
 import { isNoReply } from "@/lib/people/directory"
-import { localToInstant } from "@/lib/time"
+import { localToInstant, nowLocal } from "@/lib/time"
 import { firstName } from "@/lib/voice/outbound-rules"
 import { GoogleAuthExpiredError } from "@/lib/workspace/google"
 import type { Email, Workspace } from "@/lib/workspace/types"
 import { notice } from "./notices"
+import { propose } from "./proposals"
 import { buildWorkspace } from "./workspace"
 
 /** A reply is waited for this long; after that nobody is told anything. */
@@ -24,6 +25,8 @@ const MAX_RECIPIENTS = 5
 /** Sessions looked at per sweep, and how often one is looked at. */
 const SESSIONS_PER_SWEEP = 10
 export const CHECK_EVERY_MS = 10 * 60_000
+/** How often a user's Sent folder is looked through. */
+const SENT_SCAN_EVERY_MS = 2 * 60 * 60_000
 
 /** "Out of office", "Automatic reply": the person isn't answering yet. */
 const AUTO_REPLY = /^(?:automatic reply|auto[- ]?reply|auto[- ]?response|out of (?:the )?office|ooo\b|away from (?:the )?office|on leave|vacation)|\b(?:out of (?:the )?office|automatic reply)\b/i
@@ -32,7 +35,7 @@ const AUTO_REPLY = /^(?:automatic reply|auto[- ]?reply|auto[- ]?response|out of 
  * Remembers an email the user sent through Vaani, to tell them when it's answered. Not for the
  * user's own address, no-reply addresses, or the demo sandbox (nobody writes back there).
  */
-export async function trackReply(db: Db, session: SessionDoc, sent: { id: string; to: string; subject: string; callId?: string; names?: Record<string, string> }, now = new Date()): Promise<number> {
+export async function trackReply(db: Db, session: SessionDoc, sent: { id: string; to: string; subject: string; body?: string; callId?: string; names?: Record<string, string>; own?: boolean }, now = new Date()): Promise<number> {
   if (!session.google) return 0
   const own = session.google.email.toLowerCase()
   const to = splitRecipients(sent.to).valid.map((a) => a.toLowerCase()).filter((a) => a !== "me" && a !== own && !isNoReply(a))
@@ -48,11 +51,21 @@ export async function trackReply(db: Db, session: SessionDoc, sent: { id: string
       sentAt: now,
       ...(sent.callId && { callId: sent.callId }),
       status: "waiting",
+      // A talk link is followed up by its own check-back; an email that asks something, by a follow-up.
+      ...(!sent.callId && sent.body !== undefined && expectsReply(sent.subject, sent.body) && unique.length <= 2 && { expects: true }),
+      ...(sent.own && { own: true }),
       expiresAt: new Date(now.getTime() + 2 * WAIT_DAYS * DAY_MS),
     }
     await collections(db).awaitingReplies.updateOne({ _id: doc._id }, { $setOnInsert: doc }, { upsert: true })
   }
   return unique.length
+}
+
+/** It asks for something back: a question, or "please send", "let me know", "can you"... */
+export function expectsReply(subject: string, body: string): boolean {
+  const own = replyLine(body, 2000) || body
+  if (/\bno need to (reply|respond|answer)\b|\bfyi\b/i.test(`${subject} ${own}`)) return false
+  return /\?/.test(own) || /\b(please|could you|can you|would you|will you|let me know|lmk|kindly|awaiting|waiting (for|on) your|get back to me|your thoughts|any update|confirm|send (me|over|across)|share (the|your)|revert|reply)\b/i.test(`${subject} ${own}`)
 }
 
 /** The reply's own words, in a line: quoted history, signatures and greetings left out. */
@@ -76,10 +89,10 @@ const arrived = (e: Email, timeZone: string) => localToInstant(e.receivedAt.slic
  * waiting on. A reply marks every email to that person sent before it as answered, and the user
  * is told once. An auto-reply is passed on once, and the wait goes on.
  */
-export async function checkSession(db: Db, session: SessionDoc, opts: { now?: Date; workspace?: Workspace } = {}): Promise<{ replies: number; auto: number }> {
+export async function checkSession(db: Db, session: SessionDoc, opts: { now?: Date; workspace?: Workspace } = {}): Promise<{ replies: number; auto: number; followUps: number }> {
   const now = opts.now ?? new Date()
   const col = collections(db).awaitingReplies
-  const stats = { replies: 0, auto: 0 }
+  const stats = { replies: 0, auto: 0, followUps: 0 }
   await col.updateMany({ sessionId: session._id, status: "waiting", sentAt: { $lt: new Date(now.getTime() - WAIT_DAYS * DAY_MS) } }, { $set: { status: "expired" } })
   const waiting = await col.find({ sessionId: session._id, status: "waiting", account: session.google?.sub }).sort({ sentAt: 1 }).limit(30).toArray()
   await col.updateMany({ sessionId: session._id, status: "waiting" }, { $set: { checkedAt: now } })
@@ -124,7 +137,89 @@ export async function checkSession(db: Db, session: SessionDoc, opts: { now?: Da
     if (calls.length) await collections(db).outboundCalls.updateMany({ _id: { $in: calls }, sessionId: session._id }, { $set: { emailReply: reply, updatedAt: now } })
     if (await notice(db, session._id, { kind: "reply", key: email.id, title: `${who} replied`, body: summary, url: "/chat" }, now)) stats.replies++
   }
+  stats.followUps = await offerFollowUps(db, session, waiting, now)
   return stats
+}
+
+/** No answer this long to an email that asked something: a follow-up is offered. */
+export const FOLLOW_UP_DAYS = 3
+/** Follow-ups offered per user per run (a backlog never floods them). */
+const FOLLOW_UPS_PER_RUN = 2
+
+const baseSubject = (s: string) => s.replace(/^\s*((re|fwd?|fw)\s*:\s*)+/i, "").trim().toLowerCase()
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+
+/** The follow-up, written by code: short, polite, in the user's voice. */
+export function followUpEmail(p: { to: string; name: string; subject: string; sentAt: Date; userName: string; timeZone: string; now: Date }): { to: string; subject: string; body: string } {
+  const day = nowLocal(p.timeZone, p.sentAt).slice(0, 10)
+  const ago = Math.round((Date.parse(`${nowLocal(p.timeZone, p.now).slice(0, 10)}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / DAY_MS)
+  const when = ago < 7 ? WEEKDAYS[new Date(`${day}T12:00:00Z`).getUTCDay()] : "last week"
+  const first = p.name.includes("@") ? "" : ` ${firstName(p.name)}`
+  return {
+    to: p.to,
+    subject: /^re:/i.test(p.subject) ? p.subject : `Re: ${p.subject}`,
+    body: `Hi${first},\n\nJust following up on my email from ${when} about "${p.subject.replace(/^\s*(re|fwd?)\s*:\s*/i, "")}". Could you let me know when you get a chance?\n\nThanks,\n${firstName(p.userName)}`,
+  }
+}
+
+/**
+ * Emails that asked something and got no answer in three days: a follow-up for the user's OK, once per
+ * conversation (a newer email to the same person, or a follow-up already offered, means none). Waking hours only.
+ */
+async function offerFollowUps(db: Db, session: SessionDoc, waiting: AwaitReplyDoc[], now: Date): Promise<number> {
+  const hour = Number(nowLocal(session.timeZone, now).slice(11, 13))
+  if (hour < 9 || hour >= 20 || !session.google) return 0
+  const col = collections(db).awaitingReplies
+  let offered = 0
+  for (const w of waiting) {
+    if (offered >= FOLLOW_UPS_PER_RUN) break
+    if (w.status !== "waiting" || !w.expects || w.callId || w.followUpProposalId || w.sentAt.getTime() > now.getTime() - FOLLOW_UP_DAYS * DAY_MS) continue
+    // Written to them again since, or this conversation was followed up already: nothing to add.
+    const others = await col.find({ sessionId: session._id, to: w.to, _id: { $ne: w._id } }).toArray()
+    if (others.some((o) => o.sentAt > w.sentAt) || others.some((o) => o.followUpProposalId && baseSubject(o.subject) === baseSubject(w.subject))) {
+      await col.updateOne({ _id: w._id }, { $set: { followUpProposalId: "none" } })
+      continue
+    }
+    const mail = followUpEmail({ to: w.to, name: w.name, subject: w.subject, sentAt: w.sentAt, userName: session.google.name || "", timeZone: session.timeZone, now })
+    try {
+      const p = await propose(db, session, { source: "followup", sourceLabel: `No reply from ${firstName(w.name.includes("@") ? w.to.split("@")[0] : w.name)}`, tool: "send_email", input: mail, notify: false })
+      await col.updateOne({ _id: w._id }, { $set: { followUpProposalId: p._id } })
+      const who = firstName(w.name.includes("@") ? w.to.split("@")[0] : w.name)
+      const days = Math.round((now.getTime() - w.sentAt.getTime()) / DAY_MS)
+      await notice(db, session._id, { kind: "reply", key: `${w._id}:followup`, title: `No reply from ${who}`, body: `About "${w.subject.slice(0, 80)}", ${days} days ago. A follow-up is ready for your OK.`, url: "/chat?review=1" }, now)
+      offered++
+    } catch (err) {
+      await col.updateOne({ _id: w._id }, { $set: { followUpProposalId: "none" } })
+      console.warn("[vaani] follow-up not set up:", err instanceof Error ? err.message : err)
+    }
+  }
+  return offered
+}
+
+/** Vaani's own emails (talk links, confirmations) are hers to follow, not the user's. */
+const FROM_VAANI = /\bVaani, [^\n]{1,40}'s assistant\b|\btalk to Vaani\b/i
+
+/**
+ * The user's Sent folder (mail sent from Gmail itself, not only through Vaani): emails from the last
+ * week that ask something, to one or two people, are followed for an answer like Vaani's own.
+ */
+export async function importSent(db: Db, session: SessionDoc, workspace: Workspace, now = new Date()): Promise<number> {
+  if (!session.google || !workspace.listSent) return 0
+  const sent = await workspace.listSent({ afterSeconds: Math.floor((now.getTime() - WAIT_DAYS * DAY_MS) / 1000), limit: 20 })
+  let added = 0
+  for (const e of sent) {
+    if (FROM_VAANI.test(e.body)) continue
+    const recipients = splitRecipients(e.to).valid
+    if (!recipients.length || recipients.length > 2) continue
+    const names: Record<string, string> = {}
+    for (const part of e.to.split(",")) {
+      const m = /^\s*"?([^"<]+?)"?\s*<([^>]+)>/.exec(part)
+      if (m) names[m[2].trim().toLowerCase()] = m[1].trim()
+    }
+    const at = localToInstant(e.receivedAt.slice(0, 16), session.timeZone)
+    added += await trackReply(db, session, { id: e.id, to: e.to, subject: e.subject, body: e.body, names, own: true }, at)
+  }
+  return added
 }
 
 /** "Priya Sharma" from `"Priya Sharma" <priya@acme.example>`; empty when there's only an address. */
@@ -135,6 +230,13 @@ function displayName(from: string): string {
 /** The sweep: sessions with emails waiting for an answer, the longest unchecked first. */
 export async function checkReplies(db: Db, opts: { now?: Date; deadline?: number } = {}): Promise<{ sessions: number; replies: number }> {
   const now = opts.now ?? new Date()
+  // Every couple of hours, each connected user's Sent folder: emails they sent themselves that await an answer.
+  const toScan = await collections(db).sessions.find({ google: { $exists: true }, expiresAt: { $gt: now }, $or: [{ sentScanAt: { $exists: false } }, { sentScanAt: { $lt: new Date(now.getTime() - SENT_SCAN_EVERY_MS) } }] }).limit(5).toArray()
+  for (const s of toScan) {
+    if (opts.deadline && Date.now() > opts.deadline) break
+    await collections(db).sessions.updateOne({ _id: s._id }, { $set: { sentScanAt: now } })
+    await importSent(db, s, buildWorkspace(s, s.timeZone), now).catch((err) => console.warn("[vaani] sent scan failed:", err instanceof Error ? err.message : err))
+  }
   const due = await collections(db)
     .awaitingReplies.aggregate<{ _id: string }>([
       { $match: { status: "waiting", $or: [{ checkedAt: { $exists: false } }, { checkedAt: { $lt: new Date(now.getTime() - CHECK_EVERY_MS) } }] } },

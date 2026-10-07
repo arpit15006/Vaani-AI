@@ -17,6 +17,10 @@ export interface SessionDoc {
   places?: string[]
   /** After-meeting check-ins ("How did it go?"); on unless turned off. */
   checkins?: boolean
+  /** When the Sent folder was last looked through for emails waiting on an answer. */
+  sentScanAt?: Date
+  /** When the inbox was last looked through for bills. */
+  billScanAt?: Date
   createdAt: Date
   lastSeenAt: Date
   expiresAt: Date
@@ -188,6 +192,12 @@ export interface AwaitReplyDoc {
   reply?: { emailId: string; subject: string; summary: string; receivedAt: string; at: Date }
   /** Auto-replies already passed on. */
   seen?: string[]
+  /** It asks something, so an answer is expected (a follow-up is offered when none comes). */
+  expects?: boolean
+  /** Sent by the user outside Vaani (found in their Sent folder). */
+  own?: boolean
+  /** The follow-up offered when no answer came. */
+  followUpProposalId?: string
   checkedAt?: Date
   expiresAt: Date
 }
@@ -198,7 +208,7 @@ export interface PushLogDoc {
   expiresAt: Date
 }
 
-export type ProposalSource = "mcp" | "routine" | "triage" | "call" | "promise"
+export type ProposalSource = "mcp" | "routine" | "triage" | "call" | "promise" | "followup"
 export type ProposalStatus = "pending" | "running" | "approved" | "rejected" | "failed"
 
 /**

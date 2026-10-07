@@ -84,6 +84,8 @@ export interface Contact {
   source: "contacts" | "other" | "inbox" | "sent" | "calendar" | "memory"
   /** Phone numbers as saved (Google Contacts only), for calls Vaani makes. */
   phones?: string[]
+  /** Their birthday as saved in Google Contacts: "MM-DD", or "YYYY-MM-DD" with the year. */
+  birthday?: string
 }
 
 export interface Workspace {
@@ -97,6 +99,8 @@ export interface Workspace {
   /** `primaryOnly`: Gmail's Primary tab only (no Promotions, Social, Updates or Forums). */
   listEmails(opts: { query?: string; unreadOnly?: boolean; primaryOnly?: boolean; limit: number }): Promise<Email[]>
   readEmail(id: string): Promise<Email>
+  /** Mail the user sent (from anywhere), newest first, since a moment (Unix seconds). `from` is the user. */
+  listSent?(opts: { afterSeconds: number; limit: number }): Promise<Email[]>
   sendEmail(email: OutgoingEmail): Promise<SentEmail>
   /** People the user can email. Never throws: an empty list when unavailable. */
   listContacts(): Promise<Contact[]>

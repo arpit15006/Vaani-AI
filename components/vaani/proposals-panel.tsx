@@ -9,7 +9,7 @@ import { closeWhatsAppTab, openWhatsAppTab, sendToWhatsAppTab } from "@/lib/what
 
 export interface Proposal {
   id: string
-  source: "mcp" | "routine" | "triage"
+  source: "mcp" | "routine" | "triage" | "call" | "promise" | "followup"
   sourceLabel: string
   tool: string
   summary: string

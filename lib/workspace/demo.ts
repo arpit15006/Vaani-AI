@@ -173,6 +173,16 @@ export class DemoWorkspace implements Workspace {
       .slice(0, opts.limit)
   }
 
+  /** The sandbox's Sent folder, as emails from the owner. */
+  async listSent(opts: { afterSeconds: number; limit: number }): Promise<Email[]> {
+    const after = nowLocal(this.timeZone, new Date(opts.afterSeconds * 1000))
+    return this.state.sent
+      .filter((s) => s.sentAt > after)
+      .sort((a, b) => b.sentAt.localeCompare(a.sentAt))
+      .slice(0, opts.limit)
+      .map((s) => ({ id: s.id, from: `${this.state.owner.name} <${this.state.owner.email}>`, to: s.to, subject: s.subject, body: s.body.slice(0, 5000), receivedAt: s.sentAt, unread: false }))
+  }
+
   async readEmail(id: string): Promise<Email> {
     const email = this.state.inbox.find((m) => m.id === id)
     if (!email) throw new WorkspaceError(`No email with id ${id}`)

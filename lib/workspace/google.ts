@@ -25,10 +25,19 @@ const CONTACT_PAGES = 2
 // A busy week of events, in pages of 50; enough for any range the agent asks about.
 const EVENT_PAGES = 5
 
+/** "MM-DD", or "YYYY-MM-DD" when the year is saved; undefined without a real month and day. */
+export function birthdayOf(p: { birthdays?: { date?: { year?: number; month?: number; day?: number } }[] }): string | undefined {
+  const d = p.birthdays?.find((b) => b.date?.month && b.date.day)?.date
+  if (!d?.month || !d.day || d.month > 12 || d.day > 31) return undefined
+  const md = `${String(d.month).padStart(2, "0")}-${String(d.day).padStart(2, "0")}`
+  return d.year && d.year > 1900 ? `${d.year}-${md}` : md
+}
+
 interface GooglePerson {
   names?: { displayName?: string }[]
   emailAddresses?: { value?: string }[]
   phoneNumbers?: { value?: string; canonicalForm?: string }[]
+  birthdays?: { date?: { year?: number; month?: number; day?: number } }[]
 }
 
 export class GoogleAuthExpiredError extends WorkspaceError {}
@@ -419,7 +428,16 @@ export class GoogleWorkspace implements Workspace {
 
   async listEmails(opts: { query?: string; unreadOnly?: boolean; primaryOnly?: boolean; limit: number }): Promise<Email[]> {
     const q = [opts.query, opts.unreadOnly ? "is:unread" : "", "in:inbox", opts.primaryOnly ? "category:primary" : ""].filter(Boolean).join(" ")
-    const list = await this.call<{ messages?: { id: string }[] }>(`${GMAIL}?${new URLSearchParams({ maxResults: String(opts.limit), q })}`)
+    return this.search(q, opts.limit)
+  }
+
+  /** What the user sent, from Gmail or anywhere else, since a moment. */
+  async listSent(opts: { afterSeconds: number; limit: number }): Promise<Email[]> {
+    return this.search(`in:sent after:${Math.floor(opts.afterSeconds)}`, opts.limit)
+  }
+
+  private async search(q: string, limit: number): Promise<Email[]> {
+    const list = await this.call<{ messages?: { id: string }[] }>(`${GMAIL}?${new URLSearchParams({ maxResults: String(limit), q })}`)
     const headers = ["From", "To", "Subject"].map((h) => `metadataHeaders=${h}`).join("&")
     const fetched = await Promise.allSettled(
       (list.messages ?? []).map((m) =>
@@ -471,16 +489,17 @@ export class GoogleWorkspace implements Workspace {
         for (const p of (res[field] as GooglePerson[] | undefined) ?? []) {
           const name = p.names?.[0]?.displayName?.trim().slice(0, 100) ?? ""
           const phones = [...new Set((p.phoneNumbers ?? []).map((n) => (n.canonicalForm ?? n.value ?? "").trim()).filter(Boolean))].slice(0, 5)
+          const birthday = birthdayOf(p)
           let any = false
           for (const e of p.emailAddresses ?? []) {
             const email = e.value?.trim().toLowerCase()
             if (email && EMAIL_RE.test(email)) {
               any = true
-              out.push({ name: name || email.split("@")[0], email, source, ...(phones.length && { phones }) })
+              out.push({ name: name || email.split("@")[0], email, source, ...(phones.length && { phones }), ...(birthday && { birthday }) })
             }
           }
-          // A phone-only contact (no email): kept for calls, never for mail.
-          if (!any && name && phones.length) out.push({ name, email: "", source, phones })
+          // A phone-only contact (no email): kept for calls and birthdays, never for mail.
+          if (!any && name && (phones.length || birthday)) out.push({ name, email: "", source, ...(phones.length && { phones }), ...(birthday && { birthday }) })
         }
         if (!res.nextPageToken) break
         token = res.nextPageToken
@@ -488,7 +507,7 @@ export class GoogleWorkspace implements Workspace {
       return out
     }
     const lists = await Promise.allSettled([
-      collect(`${PEOPLE}/people/me/connections?personFields=names,emailAddresses,phoneNumbers&pageSize=1000`, "connections", "contacts"),
+      collect(`${PEOPLE}/people/me/connections?personFields=names,emailAddresses,phoneNumbers,birthdays&pageSize=1000`, "connections", "contacts"),
       collect(`${PEOPLE}/otherContacts?readMask=names,emailAddresses&pageSize=1000`, "otherContacts", "other"),
     ])
     for (const l of lists) if (l.status === "rejected") console.warn("[vaani] contacts unavailable:", l.reason instanceof Error ? l.reason.message : l.reason)

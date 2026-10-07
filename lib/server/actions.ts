@@ -92,7 +92,7 @@ async function send(db: Db, session: SessionDoc, action: ActionDoc): Promise<Act
   // model would offer to send it again).
   if (ws instanceof DemoWorkspace) await appendSentEmail(db, session._id, sent).catch((err) => console.error("[vaani] sent folder not updated:", err instanceof Error ? err.message : err))
   // When they write back, the user hears about it (real Gmail only).
-  else await trackReply(db, session, { id: sent.id, to: action.email!.to, subject: action.email!.subject }).catch((err) => console.warn("[vaani] reply tracking failed:", err instanceof Error ? err.message : err))
+  else await trackReply(db, session, { id: sent.id, to: action.email!.to, subject: action.email!.subject, body: action.email!.body }).catch((err) => console.warn("[vaani] reply tracking failed:", err instanceof Error ? err.message : err))
   await transition(db, session._id, action._id, "sending", "sent")
   return "sent"
 }

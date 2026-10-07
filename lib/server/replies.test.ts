@@ -11,7 +11,7 @@ import { checkScript, templateScript } from "@/lib/calls/script"
 import type { Email, Workspace } from "@/lib/workspace/types"
 import { GoogleAuthExpiredError } from "@/lib/workspace/google"
 import { notice, noticesSince } from "./notices"
-import { checkReplies, checkSession, replyLine, repliesSince, trackReply } from "./replies"
+import { checkReplies, checkSession, expectsReply, followUpEmail, importSent, replyLine, repliesSince, trackReply } from "./replies"
 
 const pushes = vi.hoisted(() => ({ sent: [] as { title: string; body: string }[] }))
 vi.mock("./push", async (importOriginal) => ({
@@ -23,7 +23,7 @@ vi.mock("./push", async (importOriginal) => ({
   },
 }))
 // The sweep builds the user's Gmail: here, the planted inbox.
-const gmail = vi.hoisted(() => ({ inbox: [] as Email[], queries: [] as string[], fail: null as Error | null }))
+const gmail = vi.hoisted(() => ({ inbox: [] as Email[], sent: [] as Email[], queries: [] as string[], fail: null as Error | null }))
 vi.mock("./workspace", () => ({ buildWorkspace: () => fakeGmail() }))
 function fakeGmail(): Workspace {
   return {
@@ -36,6 +36,7 @@ function fakeGmail(): Workspace {
       const people = m ? m[1].split(" OR ") : []
       return gmail.inbox.filter((e) => people.some((p) => e.from.toLowerCase().includes(p))).slice(0, opts.limit)
     },
+    listSent: async (opts: { afterSeconds: number; limit: number }) => gmail.sent.slice(0, opts.limit),
   } as unknown as Workspace
 }
 
@@ -59,6 +60,7 @@ beforeEach(async () => {
   await ensureIndexes(db)
   pushes.sent.splice(0)
   gmail.inbox.splice(0)
+  gmail.sent.splice(0)
   gmail.queries.splice(0)
   gmail.fail = null
   me = {
@@ -107,13 +109,13 @@ describe("when they write back", () => {
     await collections(db).outboundCalls.insertOne({ _id: "oc_000000000001", sessionId: me._id } as never)
     await trackReply(db, me, { id: "m1", to: "yagnik@example.com", subject: "Arpit wants to talk", callId: "oc_000000000001", names: { "yagnik@example.com": "Yagnik Shah" } }, ist("10:00"))
     gmail.inbox.push(email('"Yagnik Shah" <yagnik@example.com>', "Re: Arpit wants to talk", "Hi Arpit,\nTests passed, one bug in login.\nThanks", "2026-10-01T12:30"))
-    expect(await checkSession(db, me, { now: ist("13:00") })).toEqual({ replies: 1, auto: 0 })
+    expect(await checkSession(db, me, { now: ist("13:00") })).toMatchObject({ replies: 1, auto: 0 })
     expect(gmail.queries[0]).toBe(`from:(yagnik@example.com) after:${Math.floor(ist("10:00").getTime() / 1000)}`)
     expect(pushes.sent).toEqual([expect.objectContaining({ title: "Yagnik replied", body: "Tests passed, one bug in login." })])
     expect((await waiting())[0]).toMatchObject({ status: "replied", reply: { summary: "Tests passed, one bug in login.", receivedAt: "2026-10-01T12:30" } })
     expect((await collections(db).outboundCalls.findOne({ _id: "oc_000000000001" }))!.emailReply).toMatchObject({ summary: "Tests passed, one bug in login." })
     // Again: nothing new to say, and nobody asked.
-    expect(await checkSession(db, me, { now: ist("13:30") })).toEqual({ replies: 0, auto: 0 })
+    expect(await checkSession(db, me, { now: ist("13:30") })).toMatchObject({ replies: 0, auto: 0 })
     expect(pushes.sent).toHaveLength(1)
     // The iPhone's list has it.
     expect((await noticesSince(db, me._id, null, ist("13:30"))).map((n) => n.title)).toEqual(["Yagnik replied"])
@@ -138,8 +140,8 @@ describe("when they write back", () => {
   it("an out-of-office is passed on once, and the wait goes on for the real answer", async () => {
     await trackReply(db, me, { id: "m1", to: "priya@acme.example", subject: "Friday?" }, ist("10:00"))
     gmail.inbox.push(email("Priya <priya@acme.example>", "Automatic reply: Friday?", "I'm away until Monday with limited access to email.", "2026-10-01T10:01"))
-    expect(await checkSession(db, me, { now: ist("10:15") })).toEqual({ replies: 0, auto: 1 })
-    expect(await checkSession(db, me, { now: ist("10:30") })).toEqual({ replies: 0, auto: 0 })
+    expect(await checkSession(db, me, { now: ist("10:15") })).toMatchObject({ replies: 0, auto: 1 })
+    expect(await checkSession(db, me, { now: ist("10:30") })).toMatchObject({ replies: 0, auto: 0 })
     expect(pushes.sent.map((p) => p.title)).toEqual(["Priya's auto-reply"])
     expect((await waiting())[0].status).toBe("waiting")
     gmail.inbox.push(email("Priya <priya@acme.example>", "Re: Friday?", "Friday works for me.", "2026-10-03T09:00"))
@@ -172,9 +174,9 @@ describe("when they write back", () => {
   it("Gmail failing or the connection expired: quiet, and tried again next time", async () => {
     await trackReply(db, me, { id: "m1", to: "yagnik@example.com", subject: "Build" }, ist("10:00"))
     gmail.fail = new GoogleAuthExpiredError("expired")
-    expect(await checkSession(db, me, { now: ist("11:00") })).toEqual({ replies: 0, auto: 0 })
+    expect(await checkSession(db, me, { now: ist("11:00") })).toMatchObject({ replies: 0, auto: 0 })
     gmail.fail = new Error("500")
-    expect(await checkSession(db, me, { now: ist("11:15") })).toEqual({ replies: 0, auto: 0 })
+    expect(await checkSession(db, me, { now: ist("11:15") })).toMatchObject({ replies: 0, auto: 0 })
     expect((await waiting())[0].status).toBe("waiting")
   })
 })
@@ -217,5 +219,91 @@ describe("notices", () => {
     expect((await noticesSince(db, me._id, null, ist("13:00"))).map((n) => n.title)).toEqual(["Talked to Priya", "Yagnik replied"])
     // A "since" older than three days is the three days.
     expect(await noticesSince(db, me._id, ist("10:00", "2026-09-01"), ist("13:00", "2026-10-05"))).toEqual([])
+  })
+})
+
+describe("asking something", () => {
+  it.each([
+    ["Report", "Can you send the test report?", true],
+    ["Contract", "Please share the signed copy by Friday.", true],
+    ["Dinner", "Let me know if 8 works.", true],
+    ["Thanks", "Thanks for today, see you soon.", false],
+    ["FYI: notes", "Notes from the call attached.", false],
+    ["Update", "No need to reply, just keeping you posted? ", false],
+    // A question in the quoted earlier mail doesn't count.
+    ["Re: Plan", "Sounds good.\n\nOn Tue, 6 Oct 2026 at 10:00, Rahul wrote:\n> Can we do 4?", false],
+  ])("%s / %s", (subject, body, yes) => expect(expectsReply(subject, body)).toBe(yes))
+})
+
+describe("no answer: a follow-up", () => {
+  const sent = (to: string, subject: string, body: string, at = ist("10:00"), id = "m1") => trackReply(db, me, { id, to, subject, body, names: { [to]: "Yagnik Shah" } }, at)
+  const followUps = () => collections(db).proposals.find({ source: "followup" }).toArray()
+
+  it("three days with no answer to a question: one follow-up waits for the user's OK, told once", async () => {
+    await sent("yagnik@example.com", "Test report", "Can you send the test report?")
+    await checkSession(db, me, { now: ist("11:00", "2026-10-03") })
+    expect(await followUps()).toEqual([])
+    expect(await checkSession(db, me, { now: ist("11:00", "2026-10-04") })).toMatchObject({ followUps: 1 })
+    const [p] = await followUps()
+    expect(p).toMatchObject({
+      tool: "send_email",
+      sourceLabel: "No reply from Yagnik",
+      input: { to: "yagnik@example.com", subject: "Re: Test report", body: 'Hi Yagnik,\n\nJust following up on my email from Thursday about "Test report". Could you let me know when you get a chance?\n\nThanks,\nArpit' },
+    })
+    expect(pushes.sent.at(-1)).toMatchObject({ title: "No reply from Yagnik", body: 'About "Test report", 3 days ago. A follow-up is ready for your OK.' })
+    expect(await checkSession(db, me, { now: ist("12:00", "2026-10-04") })).toMatchObject({ followUps: 0 })
+  })
+
+  it("not for an email that asked nothing, not at night, not after writing to them again, and the follow-up itself isn't followed up", async () => {
+    await sent("yagnik@example.com", "Thanks", "Thanks for today, see you soon.")
+    await checkSession(db, me, { now: ist("11:00", "2026-10-05") })
+    expect(await followUps()).toEqual([])
+
+    await sent("rahul@example.com", "Deck", "Could you review the deck?", ist("10:00"), "m2")
+    await checkSession(db, me, { now: ist("23:00", "2026-10-04") })
+    expect(await followUps()).toEqual([])
+    await sent("rahul@example.com", "Deck v2", "Here's the new deck, can you look at this one instead?", ist("10:00", "2026-10-02"), "m3")
+    await checkSession(db, me, { now: ist("11:00", "2026-10-05") })
+    // Only the newer email gets one.
+    expect((await followUps()).map((p) => p.input.subject)).toEqual(["Re: Deck v2"])
+    // The follow-up goes out and is tracked like any email; three days on, no second follow-up.
+    await sent("rahul@example.com", "Re: Deck v2", "Just following up... Could you let me know when you get a chance?", ist("12:00", "2026-10-05"), "m4")
+    await checkSession(db, me, { now: ist("13:00", "2026-10-09") })
+    expect(await followUps()).toHaveLength(1)
+  })
+
+  it("never for a talk link's email (its check-back does that), and an answer means none", async () => {
+    await trackReply(db, me, { id: "m1", to: "kabir@example.com", subject: "Arpit wants to talk", body: "Can you open this link?", callId: "oc_000000000009" }, ist("10:00"))
+    await sent("yagnik@example.com", "Report", "Can you send the report?", ist("10:00"), "m2")
+    gmail.inbox.push(email("yagnik@example.com", "Re: Report", "Sent it!", "2026-10-02T10:00"))
+    await checkSession(db, me, { now: ist("11:00", "2026-10-05") })
+    expect(await followUps()).toEqual([])
+  })
+
+  it("the wording names the day, or 'last week'", () => {
+    const base = { to: "a@b.example", name: "a@b.example", subject: "Re: Plan", userName: "Arpit Patel", timeZone: TZ }
+    expect(followUpEmail({ ...base, sentAt: ist("10:00"), now: ist("10:00", "2026-10-09") })).toEqual({ to: "a@b.example", subject: "Re: Plan", body: 'Hi,\n\nJust following up on my email from last week about "Plan". Could you let me know when you get a chance?\n\nThanks,\nArpit' })
+  })
+})
+
+describe("the user's own Sent folder", () => {
+  const out = (to: string, subject: string, body: string, at = "2026-10-01T10:00", id = `s${gmail.sent.length + 1}`): Email => ({ id, from: "Arpit Patel <arpit@example.com>", to, subject, body, receivedAt: at, unread: false })
+  it("emails sent from Gmail that ask something, to one or two people, are followed; Vaani's own and group mail aren't", async () => {
+    gmail.sent.push(
+      out('"Neha Kapoor" <neha@example.com>', "Budget", "Can you share the budget sheet?"),
+      out("a@x.example, b@x.example, c@x.example", "Party", "Who's coming?"),
+      out("kabir@example.com", "Arpit wants to talk", "Talk to Vaani here: https://...\n\nVaani, Arpit's assistant"),
+      out("rahul@example.com", "Notes", "Notes attached."),
+    )
+    expect(await importSent(db, me, fakeGmail(), ist("12:00"))).toBe(2)
+    const docs = await waiting()
+    expect(docs.map((d) => [d.to, d.name, Boolean(d.expects), d.own])).toEqual([
+      ["neha@example.com", "Neha Kapoor", true, true],
+      ["rahul@example.com", "rahul", false, true],
+    ])
+    expect(docs[0].sentAt.toISOString()).toBe(ist("10:00").toISOString())
+    // Seen again on the next scan: nothing doubles.
+    expect(await importSent(db, me, fakeGmail(), ist("14:00"))).toBe(2)
+    expect(await waiting()).toHaveLength(2)
   })
 })
