@@ -3,7 +3,7 @@
 import type { ActionTool } from "@/lib/db/schema"
 
 /** Tools that change the user's world. The agent can propose them; only the user can approve them. */
-export const APPROVAL_REQUIRED = ["create_event", "update_event", "delete_event", "send_email", "call_contact", "change_day"] as const
+export const APPROVAL_REQUIRED = ["create_event", "update_event", "delete_event", "send_email", "call_contact", "change_day", "protect_time"] as const
 
 const s = (v: unknown) => (typeof v === "string" ? v : "")
 
@@ -60,6 +60,15 @@ export function describeProposal(
       const meeting = eventTitle ? ` for "${eventTitle}"${when}` : " for the meeting"
       const invite = input.eventId ? ` with a calendar invite (.ics)${meeting}${event?.joinUrl ? " and its Meet link" : ""}` : ""
       return `Email ${s(input.to)}: "${s(input.subject)}"${invite}`
+    }
+    case "protect_time": {
+      const m = Number(input.minutes ?? 60)
+      const len = m % 60 === 0 ? `${m / 60} hour${m === 60 ? "" : "s"}` : `${m} min`
+      const d = Array.isArray(input.days) ? (input.days as number[]) : []
+      const days = !d.length || d.length === 7 ? "every day" : [...d].sort().join() === "1,2,3,4,5" ? "on weekdays" : `on ${[...d].sort().map((x) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][x]).join(", ")}`
+      const window = `between ${s(input.from) || "08:00"} and ${s(input.to) || "21:00"}`
+      const prefer = input.prefer && input.prefer !== "any" ? `, ${s(input.prefer)}s if possible` : ""
+      return `Protect ${len} for ${s(input.title)} ${days}, ${window}${prefer}: added to your calendar each day, and moved if a meeting lands on it`
     }
     case "change_day": {
       const part = input.fromTime || input.untilTime ? ` (${input.fromTime ? `from ${s(input.fromTime)}` : ""}${input.fromTime && input.untilTime ? " " : ""}${input.untilTime ? `until ${s(input.untilTime)}` : ""})` : ""

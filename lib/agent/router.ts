@@ -64,6 +64,12 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(prep|prepare|brief(ing)?|ready for|get ready|context for|before (my|the) (meeting|call|review|1:1))\b/i,
     devanagari: /तैयारी|तैयार कर|तयारी|प्रेप|ब्रीफ/,
   },
+  // Protected time: a block every day, kept clear of meetings.
+  {
+    tools: ["protect_time", "list_protected_time", "stop_protected_time"],
+    when: /\b(focus|deep work|study|protect(ed)? (time|my)|block (out )?(\d+|an?|one|two|three) hours?|keep (\d+|an?|one|two|three) hours?|hours? (for|of) (study|focus|work|reading|gym|practice)|every (day|morning|evening|weekday).{0,40}(hours?|minutes?)|no meetings (before|after))\b/i,
+    devanagari: /पढ़ाई|पढाई|फोकस|घंटे (पढ़|के लिए)|अभ्यास/,
+  },
   // Lists: shopping, to-do, any named one.
   {
     tools: ["add_to_list", "show_lists", "check_off_list", "share_list"],

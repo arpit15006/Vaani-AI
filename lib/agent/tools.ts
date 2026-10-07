@@ -81,6 +81,12 @@ export interface ToolDeps {
     list: (who?: "me" | "them") => Promise<{ id: string; who: string; line: string }[]>
     set: (id: string, status: "done" | "dropped" | "open") => Promise<boolean>
   }
+  /** Protected time ("keep 2 hours for study every day"). */
+  focus?: {
+    add: (r: { title: string; minutes: number; days?: number[]; from?: string; to?: string; prefer?: "morning" | "afternoon" | "evening" | "any" }) => Promise<{ id: string; rule: string; placed: { date: string; start?: string; result: string }[] }>
+    list: () => Promise<{ id: string; rule: string }[]>
+    stop: (id: string) => Promise<boolean>
+  }
   /** The user's lists (shopping, to-do, any named one). */
   lists?: {
     add: (list: string | undefined, items: string[], due?: string) => Promise<{ list: string; added: string[]; already: string[] }>
@@ -593,6 +599,41 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
           provider: r.provider,
           results: r.results.map((x) => ({ title: x.title, url: x.url, published: x.published, snippet: untrusted(x.snippet) })),
         }
+      },
+    }),
+
+    protect_time: tool({
+      description:
+        'Protect time every day or on some days ("keep 2 hours for study every day", "an hour of deep work on weekday mornings", "gym 7-8 pm Mon/Wed/Fri"): Vaani puts the block in the calendar each day where it fits, and moves it when a meeting lands on it. User approves once. days: 0 Sunday to 6 Saturday, empty for every day.',
+      inputSchema: z.object({
+        title: z.string().min(2).max(60).describe('What the time is for: "Study", "Deep work"'),
+        minutes: z.number().int().min(15).max(480),
+        days: z.array(z.number().int().min(0).max(6)).max(7).default([]),
+        from: time.optional().describe("Earliest start, default 08:00"),
+        to: time.optional().describe("Latest end, default 21:00"),
+        prefer: z.enum(["morning", "afternoon", "evening", "any"]).default("any"),
+      }),
+      execute: async (input) => {
+        if (!deps.focus) throw new Error("Protected time isn't available here")
+        return { protecting: await deps.focus.add(input) }
+      },
+    }),
+
+    list_protected_time: tool({
+      description: "The user's protected-time rules.",
+      inputSchema: z.object({}),
+      execute: async () => {
+        if (!deps.focus) throw new Error("Protected time isn't available here")
+        return { rules: await deps.focus.list() }
+      },
+    }),
+
+    stop_protected_time: tool({
+      description: "Stop a protected-time rule by its id (list_protected_time); its blocks from today on are taken out of the calendar.",
+      inputSchema: z.object({ ruleId: z.string().max(40) }),
+      execute: async ({ ruleId }) => {
+        if (!deps.focus) throw new Error("Protected time isn't available here")
+        return { stopped: await deps.focus.stop(ruleId) }
       },
     }),
 

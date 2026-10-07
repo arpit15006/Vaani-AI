@@ -11,11 +11,13 @@ import type { SessionDoc } from "@/lib/db/schema"
 import { saveWorkspace } from "@/lib/db/sessions"
 import { cached, cacheKey } from "@/lib/db/tool-cache"
 import { computeDayPlan } from "@/lib/agent/day-plan"
-import { nowLocal } from "@/lib/time"
+import { addMinutes, nowLocal } from "@/lib/time"
 import { addPromise, listPromises, promiseLine, setPromise } from "./promises"
 import { activePlaceReminders, addPlaceReminder, setPlaceReminder } from "./places"
 import { birthdaysFor, whenSaid } from "./birthdays"
 import { addItems, checkOff, listMessage, showLists } from "./lists"
+import { addFocusRule, describeFocus, listFocusRules, planFocusDay, stopFocusRule } from "./focus"
+import { collections } from "@/lib/db/mongo"
 import { waLink } from "@/lib/voice/whatsapp"
 import { webSearch } from "@/lib/search"
 import { detectLang, LANGS, type LangCode } from "@/lib/voice/languages"
@@ -67,6 +69,22 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
         }),
       ),
     weather: (city, days) => cached(db, cacheKey("weather", { city, days }), 30 * MINUTE, () => getWeather(city, days)),
+    focus: {
+      add: async (input) => {
+        const rule = await addFocusRule(db, session, input)
+        const today = nowLocal(timeZone).slice(0, 10)
+        const placed = []
+        // Today and tomorrow right away (each block logged, so it can be undone); the scheduler keeps it up after.
+        for (const date of [today, addMinutes(`${today}T00:00`, 24 * 60).slice(0, 10)]) {
+          const result = await planFocusDay(db, session, rule, date, workspace, { onCreate: (e) => deps.recordAction!({ tool: "create_event", after: e }) }).catch(() => "no-room" as const)
+          const block = await collections(db).focusBlocks.findOne({ _id: `${rule._id}:${date}` })
+          placed.push({ date, ...(block?.start && { start: block.start }), result })
+        }
+        return { id: rule._id, rule: describeFocus(rule), placed }
+      },
+      list: async () => (await listFocusRules(db, sessionId)).map((r) => ({ id: r._id, rule: describeFocus(r) })),
+      stop: (id) => stopFocusRule(db, session, id, workspace),
+    },
     lists: {
       add: (list, items, due) => addItems(db, sessionId, list, items, { due }),
       show: (list) => showLists(db, sessionId, list),

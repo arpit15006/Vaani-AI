@@ -12,6 +12,7 @@ import { runBillScans, runPromises } from "@/lib/server/promises"
 import { runCheckins } from "@/lib/server/checkins"
 import { runBirthdays } from "@/lib/server/birthdays"
 import { runWrapUps } from "@/lib/server/wrapup"
+import { runFocus } from "@/lib/server/focus"
 import { runDueRoutines } from "@/lib/server/routines"
 
 export const maxDuration = 60
@@ -68,8 +69,10 @@ export async function GET(req: Request) {
   const checkins = await stage("check-ins", () => runCheckins(db, { deadline }))
   const birthdays = await stage("birthdays", () => runBirthdays(db, { deadline }))
   const wrapups = await stage("wrap-ups", () => runWrapUps(db, { deadline }))
+  // Protected time: today's and tomorrow's blocks put in, and moved off new meetings.
+  const focus = await stage("focus", () => runFocus(db, { deadline }))
   if (!push) return Response.json({ error: "VAPID keys are not configured.", emails, calls }, { status: 503 })
   const routines = await stage("routines", () => runDueRoutines(db, { send: webPushSender, deadline }))
   const background = await stage("background agent", () => runBackgroundAgent(db, { send: webPushSender, deadline }))
-  return Response.json({ emails, reminders, calls, replies, bills, promises, checkins, birthdays, wrapups, routines, background })
+  return Response.json({ emails, reminders, calls, replies, bills, promises, checkins, birthdays, wrapups, focus, routines, background })
 }

@@ -88,7 +88,7 @@ export interface ToolCacheDoc {
   expiresAt: Date
 }
 
-export type ActionTool = "create_event" | "update_event" | "delete_event" | "send_email" | "call_contact" | "change_day"
+export type ActionTool = "create_event" | "update_event" | "delete_event" | "send_email" | "call_contact" | "change_day" | "protect_time"
 export type ActionStatus = "done" | "undone" | "scheduled" | "sending" | "sent" | "cancelled" | "failed"
 
 /** One change Vaani made, with enough state to reverse it (or, for email, to send it later). */
@@ -611,6 +611,36 @@ export interface PromiseDoc {
   nudgeProposalId?: string
   createdAt: Date
   updatedAt: Date
+  expiresAt: Date
+}
+
+/** Protected time: "keep 2 hours for study every day" (approved once). */
+export interface FocusRuleDoc {
+  _id: string
+  sessionId: string
+  title: string
+  minutes: number
+  /** Weekdays it applies (0 Sunday ... 6 Saturday); empty for every day. */
+  days: number[]
+  /** The window it may go in, "HH:mm". */
+  from: string
+  to: string
+  prefer: "morning" | "afternoon" | "evening" | "any"
+  enabled: boolean
+  createdAt: Date
+  expiresAt: Date
+}
+
+/** A rule's block on one day; _id "<ruleId>:<date>". `skipped`: the user deleted it, so not put back. */
+export interface FocusBlockDoc {
+  _id: string
+  ruleId: string
+  sessionId: string
+  date: string
+  eventId?: string
+  start?: string
+  end?: string
+  skipped?: boolean
   expiresAt: Date
 }
 
