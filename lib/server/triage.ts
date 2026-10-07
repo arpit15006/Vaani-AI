@@ -10,6 +10,8 @@ import { isNoReply } from "@/lib/people/directory"
 import { GoogleAuthExpiredError } from "@/lib/workspace/google"
 import type { Workspace } from "@/lib/workspace/types"
 import { agentContext } from "./agent-context"
+import { dueFrom } from "@/lib/promises"
+import { addPromise } from "./promises"
 import { propose } from "./proposals"
 import { backgroundBudget } from "./routines"
 
@@ -86,6 +88,11 @@ export async function triageSession(db: Db, session: SessionDoc, opts: { model?:
         stats.drafts++
       }
       await collections(db).triage.updateOne({ _id }, { $set: { category: t.category, summary: t.summary, by: t.by, ...(proposalId && { proposalId }) } })
+      // A promise in it ("I'll send the report Friday", "can you review it by Monday?"): noted, dated from when it came.
+      if (t.promise && to && !isNoReply(to)) {
+        const name = email.from.replace(/<[^>]*>/, "").replace(/"/g, "").trim() || to.split("@")[0]
+        await addPromise(db, session, { who: t.promise.who, what: t.promise.what, due: dueFrom(t.promise.when ?? "", email.receivedAt.slice(0, 10)), person: { name, email: to }, source: "email", sourceRef: email.id }, now).catch(() => null)
+      }
       stats.triaged++
       if (t.category === "urgent") stats.urgent++
       if (t.category === "phishing") stats.phishing++

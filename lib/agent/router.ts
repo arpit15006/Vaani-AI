@@ -64,6 +64,12 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(prep|prepare|brief(ing)?|ready for|get ready|context for|before (my|the) (meeting|call|review|1:1))\b/i,
     devanagari: /तैयारी|तैयार कर|तयारी|प्रेप|ब्रीफ/,
   },
+  // Promises: noting one, asking what's owed or overdue, marking one done.
+  {
+    tools: ["track_promise", "list_promises", "update_promise"],
+    when: /\b(promis\w*|owes? me|i owe|owe \w+|committed|said (he|she|they|i)'?d|(he|she|they)'ll (send|share|do|get|finish)|i'll (send|share|do|get|finish)|waiting on|pending from|overdue|follow-?ups?|deadline|due (today|tomorrow|this week)|what do (people|they) owe|vaada|wada)\b/i,
+    devanagari: /वादा|वायदा|बकाया|पेंडिंग|देना है|भेजना है|वचन/,
+  },
   // The day changed: move or cancel what's left of it in one go.
   {
     tools: ["change_day"],

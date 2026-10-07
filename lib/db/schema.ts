@@ -194,7 +194,7 @@ export interface PushLogDoc {
   expiresAt: Date
 }
 
-export type ProposalSource = "mcp" | "routine" | "triage" | "call"
+export type ProposalSource = "mcp" | "routine" | "triage" | "call" | "promise"
 export type ProposalStatus = "pending" | "running" | "approved" | "rejected" | "failed"
 
 /**
@@ -568,6 +568,29 @@ export interface OutboundCallDoc {
   followProposalId?: string
   followCallbackId?: string
   error?: string
+  createdAt: Date
+  updatedAt: Date
+  expiresAt: Date
+}
+
+/** Something someone promised: the user ("me") or someone else ("them"), with the day it's due. */
+export interface PromiseDoc {
+  _id: string
+  sessionId: string
+  account?: string
+  who: "me" | "them"
+  /** Who it's to (for "me") or from (for "them"), and how to reach them. */
+  person?: { name: string; email?: string; phone?: string }
+  /** What, in a short sentence ("Send the test report", "He'll test the build tonight"). */
+  what: string
+  /** Local "YYYY-MM-DD"; none when no day was named. */
+  due?: string
+  source: "chat" | "email" | "conversation"
+  /** The email or conversation it came from. */
+  sourceRef?: string
+  status: "open" | "done" | "dropped"
+  /** Someone else's, overdue: the nudge waiting for the user's yes. */
+  nudgeProposalId?: string
   createdAt: Date
   updatedAt: Date
   expiresAt: Date

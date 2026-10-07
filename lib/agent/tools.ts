@@ -75,6 +75,12 @@ export interface ToolDeps {
     /** Calls off the check-backs still to come with someone; what was called off. */
     cancelCheckBack?: (name: string) => Promise<{ name: string; at: string }[]>
   }
+  /** Who promised what, by when (lib/server/promises.ts). */
+  promises?: {
+    add: (p: { who: "me" | "them"; what: string; due?: string; person?: string }) => Promise<{ id: string; what: string; due?: string }>
+    list: (who?: "me" | "them") => Promise<{ id: string; who: string; line: string }[]>
+    set: (id: string, status: "done" | "dropped" | "open") => Promise<boolean>
+  }
   /** The plan for a day that changed, cached so the one approved is the one that runs. */
   dayPlan?: (input: DayChangeInput) => Promise<DayPlan>
   /** User's timezone, for "now" in slot search. */
@@ -571,6 +577,41 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
           provider: r.provider,
           results: r.results.map((x) => ({ title: x.title, url: x.url, published: x.published, snippet: untrusted(x.snippet) })),
         }
+      },
+    }),
+
+    track_promise: tool({
+      description: 'Note a promise: the user\'s own ("I told Rahul I\'d send the deck by Friday") or someone else\'s ("Priya said she\'ll share the designs tomorrow"). Vaani reminds the user on the day, and offers to nudge others when they\'re late.',
+      inputSchema: z.object({
+        who: z.enum(["me", "them"]).describe("me: the user promised; them: someone else did"),
+        person: z.string().max(80).optional().describe("Who it's for (me) or from (them)"),
+        what: z.string().min(3).max(200).describe('Short, e.g. "Send Rahul the deck"'),
+        due: date.optional().describe("The day it's due, resolved from the context time"),
+      }),
+      execute: async (input) => {
+        if (!deps.promises) throw new Error("Promises aren't available here")
+        return { noted: await deps.promises.add(input) }
+      },
+    }),
+
+    list_promises: tool({
+      description: 'Open promises, soonest due first: "what do people owe me?", "what did I promise?", "is anything overdue?".',
+      inputSchema: z.object({ who: z.enum(["me", "them"]).optional() }),
+      execute: async ({ who }) => {
+        if (!deps.promises) throw new Error("Promises aren't available here")
+        const open = await deps.promises.list(who)
+        return open.length ? { promises: open } : { promises: [], note: "Nothing open." }
+      },
+      // What someone said they'd do is their words.
+      toModelOutput: ({ output }) => ({ type: "json" as const, value: { ...output, promises: output.promises.map((p) => ({ ...p, line: untrusted(p.line) })) } }),
+    }),
+
+    update_promise: tool({
+      description: "Mark a promise done or dropped (or open again), by its id from list_promises.",
+      inputSchema: z.object({ promiseId: z.string().max(40), status: z.enum(["done", "dropped", "open"]) }),
+      execute: async ({ promiseId, status }) => {
+        if (!deps.promises) throw new Error("Promises aren't available here")
+        return { updated: await deps.promises.set(promiseId, status) }
       },
     }),
 

@@ -72,6 +72,8 @@ export interface CallFacts {
   recap: { from: string; subject: string; when: string }[]
   /** People who wrote back to emails Vaani sent for the user since the last call. */
   replies: { name: string; subject: string; summary: string }[]
+  /** Promises due today or overdue: the user's own, and others'. */
+  promises: { who: "me" | "them"; line: string }[]
 }
 
 export interface FactsInput {
@@ -96,6 +98,8 @@ export interface FactsInput {
   reconnect?: boolean
   /** People who wrote back to emails Vaani sent (their own words, untrusted). */
   replies?: { name: string; subject: string; summary: string }[]
+  /** Promises due today or overdue ("You: send Rahul the deck, due today"). */
+  promises?: { who: "me" | "them"; line: string }[]
 }
 
 /** All day, or long enough (or started earlier) that it isn't a meeting at a time today. */
@@ -245,6 +249,7 @@ export function buildCallFacts(i: FactsInput): CallFacts {
     ...(i.reconnect && { reconnect: true }),
     unreadAtLeast: Boolean(i.unreadCapped) && emails.length > 0,
     recap: emails.length === 0 ? (i.recent ?? []).slice(0, 3).map((m) => ({ from: displayName(m.from), subject: spoken(m.subject) || "no subject", when: spokenWhen(m.receivedAt, date) })) : [],
+    promises: (i.promises ?? []).slice(0, 3).map((p) => ({ who: p.who, line: spoken(p.line).replace(/[.\s]+$/, "") })),
     replies: (i.replies ?? []).slice(0, 3).map((r) => ({ name: spoken(r.name).split(" ")[0] || "Someone", subject: spoken(r.subject).replace(/^(re|fwd?):\s*/i, "") || "your email", summary: spoken(r.summary).replace(/[.\s]+$/, "") })),
   }
   facts.attention = attentionFor(facts, timed)
@@ -273,6 +278,8 @@ export function attentionFor(f: CallFacts, timed: CalendarEvent[]): AttentionIte
   }
   // Someone answered what Vaani sent for the user: what they said, once.
   for (const r of f.replies) items.push({ rank: 2.5, kind: "reply", title: `${r.name} replied`, detail: `${r.name} replied about ${r.subject}: ${r.summary}.` })
+  // Promises due: the user's own first ("You said you'd send Rahul the deck today").
+  for (const p of f.promises) items.push({ rank: p.who === "me" ? 3.5 : 3.6, kind: "promise", title: p.who === "me" ? "You promised" : "Overdue promise", detail: `${p.line}.` })
   const first = f.events.find((e) => e.start >= f.callAt)
   if (first && minutesBetween(f.callAt, first.start) <= 60) {
     const which = f.earlier > 0 || f.events[0] !== first ? "next" : "first"

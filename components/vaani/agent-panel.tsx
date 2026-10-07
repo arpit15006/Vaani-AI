@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, type ReactNode } from "react"
-import { Brain, ChevronDown, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
+import { Brain, ChevronDown, Handshake, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
 import { ConnectPanel } from "./connect-panel"
 import { MemoryPanel } from "./memory-panel"
 import { RoutinesPanel } from "./routines-panel"
@@ -9,6 +9,7 @@ import { TriagePanel, type useTriage } from "./triage-panel"
 import { MorningCallPanel } from "./morning-call-panel"
 import { CallsPanel } from "./calls-panel"
 import { ProposalsPanel, type useProposals } from "./proposals-panel"
+import { PromisesPanel } from "./promises-panel"
 import type { DemoState } from "@/lib/workspace/types"
 import { cn } from "@/lib/utils"
 import { VAANI_VERSION } from "@/lib/site/version"
@@ -126,6 +127,9 @@ export function AgentPanel({
         badge={proposals.pending}
       >
         <ProposalsPanel state={proposals} onWorkspace={onWorkspace} />
+      </CollapsibleSection>
+      <CollapsibleSection id="promises" icon={Handshake} title="Promises" hint="Who said they'd do what, by when. She reminds you on the day, and offers to nudge people who are late.">
+        <PromisesPanel version={memoryVersion} />
       </CollapsibleSection>
       <CollapsibleSection id="triage" icon={Inbox} title="Inbox triage and meeting prep" hint="Runs on its own every 15 minutes once notifications are on.">
         <TriagePanel state={triage} onDone={() => void proposals.refresh()} />

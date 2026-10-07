@@ -244,6 +244,18 @@ struct VaaniAPI: Sendable {
         return out.notices
     }
 
+    /// Who promised what: open ones first (soonest due), then the latest done.
+    func promises() async throws -> [PromiseItem] {
+        let out: PromiseList = try await request("GET", "api/promises", timeout: 15)
+        return out.promises
+    }
+
+    /// Done, dropped, or open again.
+    func setPromise(_ id: String, status: String) async throws -> PromiseItem {
+        struct Body: Encodable { let id: String; let status: String }
+        return try await request("POST", "api/promises", body: Body(id: id, status: status), timeout: 15)
+    }
+
     /// Calls off reaching them again later.
     func cancelCheckBack(_ id: String) async throws -> OutboundCall {
         struct Body: Encodable { let action = "cancel_check_back" }

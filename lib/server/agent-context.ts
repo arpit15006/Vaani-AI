@@ -11,6 +11,8 @@ import type { SessionDoc } from "@/lib/db/schema"
 import { saveWorkspace } from "@/lib/db/sessions"
 import { cached, cacheKey } from "@/lib/db/tool-cache"
 import { computeDayPlan } from "@/lib/agent/day-plan"
+import { nowLocal } from "@/lib/time"
+import { addPromise, listPromises, promiseLine, setPromise } from "./promises"
 import { webSearch } from "@/lib/search"
 import { detectLang, LANGS, type LangCode } from "@/lib/voice/languages"
 import { isHinglish } from "@/lib/voice/speech"
@@ -61,6 +63,20 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
         }),
       ),
     weather: (city, days) => cached(db, cacheKey("weather", { city, days }), 30 * MINUTE, () => getWeather(city, days)),
+    promises: {
+      add: async (p) => {
+        // Their address from the people the user knows, when one person clearly fits: a nudge can reach them later.
+        const match = p.person ? findPeople(await people(), p.person).filter((m) => m.score >= 0.9) : []
+        const email = match.length && new Set(match.map((m) => m.email)).size === 1 ? match[0].email : undefined
+        const doc = await addPromise(db, session, { who: p.who, what: p.what, due: p.due, ...(p.person && { person: { name: match[0]?.name ?? p.person, ...(email && { email }) } }), source: "chat" })
+        return { id: doc._id, what: doc.what, ...(doc.due && { due: doc.due }) }
+      },
+      list: async (who) => {
+        const today = nowLocal(timeZone).slice(0, 10)
+        return (await listPromises(db, sessionId, { who })).map((p) => ({ id: p._id, who: p.who, line: promiseLine(p, today) }))
+      },
+      set: async (id, status) => Boolean(await setPromise(db, sessionId, id, status)),
+    },
     // Worked out once and kept for the approval: the plan on the card is the plan that runs.
     dayPlan: (input) => cached(db, cacheKey("day-plan", { sessionId, ...input }), 30 * MINUTE, () => computeDayPlan(workspace, input, timeZone, deps.now?.())),
     // Every change is logged so it can be undone; emails wait out a short undo window.

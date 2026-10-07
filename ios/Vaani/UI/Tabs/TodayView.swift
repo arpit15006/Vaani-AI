@@ -28,6 +28,7 @@ struct TodayView: View {
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     }
                     if !app.shownNotices.isEmpty { updates }
+                    if !app.promises.isEmpty { promisesCard }
                     if app.usesSampleData { sampleData }
                     if let plan = app.suggestion(at: clock), settings.enabled {
                         SmartWakeCard(plan: plan)
@@ -45,6 +46,7 @@ struct TodayView: View {
                 .animation(.spring(response: 0.5, dampingFraction: 0.85), value: app.suggestion(at: clock))
                 .animation(.spring(response: 0.5, dampingFraction: 0.85), value: app.voice?.calls.filter(\.awaitsYes).map(\.id))
                 .animation(.spring(response: 0.5, dampingFraction: 0.85), value: app.shownNotices.map(\.id))
+                .animation(.spring(response: 0.5, dampingFraction: 0.85), value: app.promises.map(\.id))
             }
             .scrollIndicators(.hidden)
             .background(Backdrop())
@@ -143,6 +145,47 @@ struct TodayView: View {
                     }
                     .buttonStyle(.glass)
                     .accessibilityHint("Vaani shows replies and updates as notifications when the app isn't open")
+                }
+            }
+        }
+    }
+
+    // MARK: Promises
+
+    /// Who said they'd do what: yours and other people's, the late ones first.
+    private var promisesCard: some View {
+        Card(padding: 20) {
+            VStack(alignment: .leading, spacing: 12) {
+                Eyebrow(text: "Promises")
+                ForEach(app.promises.prefix(5)) { promise in
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(promise.line).font(Theme.sans(15, .medium)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+                            if let due = promise.dueLabel {
+                                Text(promise.nudgeWaiting ? "\(due) · a nudge waits for your OK" : due)
+                                    .font(Theme.sans(13, promise.isLate ? .semibold : .regular))
+                                    .foregroundStyle(promise.isLate ? Theme.attention : Theme.secondary)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                        Spacer(minLength: 0)
+                        Button {
+                            Task { await app.settle(promise, as: "done") }
+                        } label: {
+                            Image(systemName: "checkmark.circle")
+                                .scaledSystemFont(20)
+                                .foregroundStyle(Theme.answer)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.vertical, -8)
+                        .accessibilityLabel("Mark done: \(promise.what)")
+                    }
+                    .contextMenu {
+                        Button { Task { await app.settle(promise, as: "done") } } label: { Label("Done", systemImage: "checkmark") }
+                        Button(role: .destructive) { Task { await app.settle(promise, as: "dropped") } } label: { Label("Drop It", systemImage: "xmark") }
+                    }
                 }
             }
         }

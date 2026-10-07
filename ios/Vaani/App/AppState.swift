@@ -45,6 +45,8 @@ final class AppState {
     private(set) var voiceProblem: String?
     /// What Vaani told you lately on her own ("Yagnik replied"), newest first: on Today.
     private(set) var notices: [Notice] = []
+    /// Who promised what (open ones, soonest due first): on Today.
+    private(set) var promises: [PromiseItem] = []
     /// Notices you cleared from Today (kept on this iPhone).
     private(set) var dismissedNotices = Set(UserDefaults.standard.stringArray(forKey: "vaani.dismissedNotices") ?? [])
     /// Whether this iPhone may show Vaani's notifications (asked from Today's card, never out of the blue).
@@ -160,6 +162,7 @@ final class AppState {
         BriefingStore.shared.deleteAll()
         ChatSession.deleteSaved()
         notices = []
+        promises = []
         UserDefaults.standard.removeObject(forKey: "vaani.noticesSeenAt")
         UserDefaults.standard.removeObject(forKey: "vaani.dismissedNotices")
         Self.resetOpenedTabs()
@@ -240,6 +243,21 @@ final class AppState {
         await syncSettings()
         await loadVoice()
         await loadNotices()
+        await loadPromises()
+    }
+
+    // MARK: Promises
+
+    func loadPromises() async {
+        guard isPaired, !demo, let all = try? await api.promises(), isPaired else { return }
+        promises = all.filter(\.isOpen)
+    }
+
+    /// Marks it done (or dropped): gone from Today at once, back if the server says no.
+    func settle(_ promise: PromiseItem, as status: String) async {
+        let before = promises
+        promises.removeAll { $0.id == promise.id }
+        do { _ = try await api.setPromise(promise.id, status: status) } catch { promises = before }
     }
 
     // MARK: Notices

@@ -618,3 +618,51 @@ nonisolated struct Notice: Codable, Equatable, Identifiable, Sendable {
 nonisolated struct Notices: Codable, Sendable {
     let notices: [Notice]
 }
+
+/// Something someone promised: you ("me") or someone else ("them"), with the day it's due.
+nonisolated struct PromiseItem: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let who: String
+    var person: String? = nil
+    let what: String
+    /// Local "2026-10-09".
+    var due: String? = nil
+    let source: String
+    let status: String
+    var nudgeWaiting: Bool = false
+
+    var isOpen: Bool { status == "open" }
+
+    /// "You: send the deck (for Rahul)" or "Rahul: share the designs".
+    var line: String {
+        let first = person?.split(separator: " ").first.map(String.init)
+        if who == "me" { return "You: \(what)\(first.map { " (for \($0))" } ?? "")" }
+        return "\(first ?? "Someone"): \(what)"
+    }
+
+    /// Due before today.
+    var isLate: Bool { due.map { $0 < Self.today } ?? false }
+
+    /// "Due today", "Was due Fri 2 Oct", "Due Mon 5 Oct".
+    var dueLabel: String? {
+        guard let due else { return nil }
+        if due == Self.today { return "Due today" }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        guard let d = f.date(from: due) else { return nil }
+        let label = d.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
+        return due < Self.today ? "Was due \(label)" : "Due \(label)"
+    }
+
+    static var today: String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: .now)
+    }
+}
+
+nonisolated struct PromiseList: Codable, Sendable {
+    let promises: [PromiseItem]
+}

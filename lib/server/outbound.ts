@@ -28,6 +28,8 @@ import { ringPhones } from "./calls"
 import { propose } from "./proposals"
 import { notice } from "./notices"
 import { trackReply } from "./replies"
+import { addPromise } from "./promises"
+import { dueFrom, soundsLikePromise } from "@/lib/promises"
 import { modeOf } from "./session-payload"
 import { buildWorkspace } from "./workspace"
 
@@ -973,6 +975,10 @@ async function followThrough(db: Db, claimed: OutboundCallDoc, now: Date): Promi
     }
   }
   const fresh = (await col.findOne({ _id: claimed._id })) ?? claimed
+  // Something they said they'd do ("He'll test it tonight"): kept as their promise, dated from today.
+  if (o.notes && soundsLikePromise(o.notes) && !claimed.followProposalId) {
+    await addPromise(db, session, { who: "them", what: o.notes, due: dueFrom(o.notes, today), person: { name: claimed.contact.name, ...(claimed.contact.email && { email: claimed.contact.email }), ...(claimed.contact.phone && { phone: claimed.contact.phone }) }, source: "conversation", sourceRef: claimed._id }, now).catch(() => null)
+  }
   const lines = callbackFor(fresh, today, { localNow, changeReady })
   // Checking back: "I checked back with Yagnik.", so it's clear which conversation this is.
   if (claimed.checksBackOn) lines.say = lines.say.replace(/^I spoke to /, "I checked back with ")
