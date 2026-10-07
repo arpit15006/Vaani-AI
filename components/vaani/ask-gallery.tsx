@@ -8,7 +8,8 @@ import { cn } from "@/lib/utils"
 /** "Things you can ask", by area, under the suggestions on an empty chat. A pick goes into the message box to edit or send. */
 export function AskGallery({ google, onPick }: { google: boolean; onPick: (text: string) => void }) {
   const groups = galleryFor(google)
-  const [open, setOpen] = useState(false)
+  // Open from the start in the demo: a first-time visitor sees what to try.
+  const [open, setOpen] = useState(!google)
   const [group, setGroup] = useState(groups[0]?.id)
   const current = groups.find((g) => g.id === group) ?? groups[0]
   const onKey = (e: KeyboardEvent, i: number) => {
