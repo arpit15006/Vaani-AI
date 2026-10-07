@@ -614,7 +614,7 @@ final class AppState {
             guard let at = f.date(from: t.remindAt), at > .now.addingTimeInterval(60) else { continue }
             let content = UNMutableNotificationContent()
             content.title = t.kind == "flight" ? "Time to leave for the airport" : t.kind == "train" ? "Your train is coming up" : "\(t.title) soon"
-            content.body = t.line
+            content.body = [t.line, t.take].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
             content.sound = .default
             content.threadIdentifier = "travel"
             if let pnr = t.reference, !pnr.isEmpty {

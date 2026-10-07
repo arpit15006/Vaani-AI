@@ -1,3 +1,4 @@
+import { takeList } from "@/lib/agent/tickets"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { MongoMemoryServer } from "mongodb-memory-server"
 import { MongoClient, type Db } from "mongodb"
@@ -98,11 +99,17 @@ describe("from the inbox", () => {
     expect(await runTripReminders(db, { now: ist("15:00", "2026-10-09") })).toBe(0)
     expect(await runTripReminders(db, { now: ist("15:30", "2026-10-09") })).toBe(1)
     expect(await runTripReminders(db, { now: ist("15:45", "2026-10-09") })).toBe(0)
-    expect(pushes.sent.at(-1)).toMatchObject({ title: "Your train is coming up", body: "Train 12951 to Mumbai leaves at 4:55 PM from New Delhi (NDLS). PNR 4567891234, Coach B2, berth 34." })
+    expect(pushes.sent.at(-1)).toMatchObject({ title: "Your train is coming up", body: "Train 12951 to Mumbai leaves at 4:55 PM from New Delhi (NDLS). PNR 4567891234, Coach B2, berth 34. Take your photo ID, the ticket or PNR message and water." })
     const trips = await tripsForCall(db, me._id, "2026-10-09")
     const facts = buildCallFacts({ ownerName: "Arpit Patel", callAt: "2026-10-09T08:00", events: [], unread: [], triage: new Map(), waiting: 0, trips })
     expect(facts.attention[0]).toMatchObject({ kind: "travel", title: "Trip today" })
     expect(checkScript(templateScript(facts), facts)).toEqual([])
+  })
+
+  it("what to take, by kind of trip", () => {
+    expect(takeList("flight")).toBe("Take your photo ID, boarding pass and phone charger.")
+    expect(takeList("movie")).toBe("Take the tickets.")
+    expect(takeList("other")).toBe("")
   })
 
   it("is asked about in chat", () => {

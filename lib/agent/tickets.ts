@@ -73,6 +73,18 @@ export function checkTicket(t: z.infer<typeof ticketSchema>, now: string): Ticke
 }
 
 /** How early to remind: flights need the airport, trains the station, a show a short walk. */
+/** What to have on you, by kind of trip: "Take your photo ID, boarding pass and phone charger." */
+export function takeList(kind: Ticket["kind"]): string {
+  const things =
+    kind === "flight" ? ["your photo ID", "boarding pass", "phone charger"]
+    : kind === "train" ? ["your photo ID", "the ticket or PNR message", "water"]
+    : kind === "bus" ? ["the ticket", "your photo ID"]
+    : kind === "movie" || kind === "event" ? ["the tickets"]
+    : []
+  if (!things.length) return ""
+  return `Take ${things.length === 1 ? things[0] : `${things.slice(0, -1).join(", ")} and ${things.at(-1)}`}.`
+}
+
 export const leadMinutes = (kind: Ticket["kind"]) => (kind === "flight" ? 180 : kind === "train" ? 90 : 60)
 
 /** "Your train 12951 to Mumbai leaves at 6:40 AM from Mumbai Central. PNR 1234567890, coach B2 seat 34." */

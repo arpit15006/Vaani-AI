@@ -818,6 +818,8 @@ nonisolated struct Trip: Codable, Equatable, Identifiable, Sendable {
     let line: String
     /// Local time to remind ("2026-10-09T05:10").
     let remindAt: String
+    /// "Take your photo ID, boarding pass and phone charger."
+    var take: String? = nil
 
     var symbol: String {
         switch kind {

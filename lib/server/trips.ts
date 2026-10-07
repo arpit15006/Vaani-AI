@@ -5,7 +5,7 @@
 import type { LanguageModel } from "ai"
 import type { Db } from "mongodb"
 import { getModel } from "@/lib/agent/model"
-import { leadMinutes, looksLikeTicket, readTicket, ticketLine, type Ticket } from "@/lib/agent/tickets"
+import { leadMinutes, looksLikeTicket, readTicket, takeList, ticketLine, type Ticket } from "@/lib/agent/tickets"
 import { collections } from "@/lib/db/mongo"
 import type { SessionDoc, TripDoc } from "@/lib/db/schema"
 import { addMinutes, localToInstant, minutesBetween, nowLocal } from "@/lib/time"
@@ -114,7 +114,7 @@ export async function runTripReminders(db: Db, opts: { now?: Date } = {}): Promi
     const remindAt = addMinutes(t.start, -leadMinutes(t.kind))
     // Due, not yet left (a sweep that's late still reminds, until it leaves).
     if (local < remindAt || local >= t.start) continue
-    if (await notice(db, t.sessionId, { kind: "travel", key: `${t._id}:remind`, title: t.kind === "flight" ? "Time to leave for the airport" : t.kind === "train" ? "Your train is coming up" : `${t.title} soon`, body: ticketLine(t), url: "/chat" }, now)) sent++
+    if (await notice(db, t.sessionId, { kind: "travel", key: `${t._id}:remind`, title: t.kind === "flight" ? "Time to leave for the airport" : t.kind === "train" ? "Your train is coming up" : `${t.title} soon`, body: [ticketLine(t), takeList(t.kind)].filter(Boolean).join(" "), url: "/chat" }, now)) sent++
   }
   return sent
 }
@@ -131,4 +131,4 @@ export async function tripsForCall(db: Db, sessionId: string, day: string): Prom
   return today.map((t) => ticketLine(t))
 }
 
-export const publicTrip = (t: TripDoc) => ({ id: t._id.split(":").pop(), kind: t.kind, title: t.title, start: t.start, end: t.end ?? null, place: t.place ?? null, reference: t.reference ?? null, seat: t.seat ?? null, line: ticketLine(t), remindAt: addMinutes(t.start, -leadMinutes(t.kind)) })
+export const publicTrip = (t: TripDoc) => ({ id: t._id.split(":").pop(), kind: t.kind, title: t.title, start: t.start, end: t.end ?? null, place: t.place ?? null, reference: t.reference ?? null, seat: t.seat ?? null, line: ticketLine(t), take: takeList(t.kind), remindAt: addMinutes(t.start, -leadMinutes(t.kind)) })
