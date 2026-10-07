@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react"
-import { Bell, BookOpen, Brain, HeartHandshake, ChevronDown, FileSearch, Mic, Gift, ListTodo, Moon, Wallet, Handshake, MapPin, MessageCircleQuestion, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
+import { Bell, BookOpen, Brain, Smartphone, HeartHandshake, ChevronDown, FileSearch, Mic, Gift, ListTodo, Moon, Wallet, Handshake, MapPin, MessageCircleQuestion, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
 import { ConnectPanel } from "./connect-panel"
 import { MemoryPanel } from "./memory-panel"
 import { RoutinesPanel } from "./routines-panel"
@@ -21,6 +21,7 @@ import { NotificationSettings } from "./notification-settings"
 import { RemindersPanel } from "./reminders-panel"
 import { RecorderPanel } from "./recorder-panel"
 import { JournalPanel } from "./journal-panel"
+import { ConnectIphoneCard, IphonePairing } from "./iphone-pairing"
 import { NewsTopics } from "./news-topics"
 import { TouchPanel } from "./touch-panel"
 import type { DemoState } from "@/lib/workspace/types"
@@ -166,6 +167,7 @@ export function AgentPanel({
   }
   return (
     <div className="space-y-5">
+      <ConnectIphoneCard />
       <div role="tablist" aria-label="Agent sections" className="flex gap-1 rounded-full border border-border/60 bg-muted/40 p-1">
         {AGENT_TABS.map((t, i) => (
           <button
@@ -269,6 +271,9 @@ export function AgentPanel({
 
         {tab === "settings" && (
           <>
+            <CollapsibleSection id="iphone" icon={Smartphone} title="Your iPhone" hint="Pair the Vaani iPhone app, or remove one.">
+              <IphonePairing hint />
+            </CollapsibleSection>
             <CollapsibleSection id="notifications" icon={Bell} title="Notifications" hint="Which updates notify you, and when to stay quiet.">
               <NotificationSettings />
             </CollapsibleSection>

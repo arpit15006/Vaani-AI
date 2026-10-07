@@ -5,7 +5,7 @@ Every feature added on 7 and 8 October 2026, in the order to try them. Each line
 ## Before you start
 
 - **Web:** open Vaani, connect your Google account, and turn on browser notifications (the bell, top right → "Notify this browser").
-- **iPhone:** pair it (web: Agent → Automations → Morning call → **Connect iPhone**, then scan the QR code with the app, or type the 6-digit code), allow notifications when the "Let Vaani Tell You" page asks, and keep WhatsApp installed.
+- **iPhone:** pair it (web: the **Have the Vaani iPhone app?** card at the top of the Agent tab, or Agent → Settings → Your iPhone → **Connect iPhone**; scan the QR code with the app, or type the 6-digit code), allow notifications when the "Let Vaani Tell You" page asks, and keep WhatsApp installed.
 - **A second person to test with:** a second email address of yours (or a friend's), saved in Google Contacts with a phone number, called "Test Friend" below. Talk links, replies and WhatsApp go to them, not to real people.
 - **Test emails:** some features read your inbox. Send the emails below from Test Friend's address to yours; Vaani reads bills and tickets every couple of hours, so give it time (or ask in chat, which reads at once).
 

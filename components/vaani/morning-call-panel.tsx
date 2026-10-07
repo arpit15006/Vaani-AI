@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
-import QRCode from "qrcode"
-import { Loader2, PhoneCall, Smartphone, X } from "lucide-react"
+import { Loader2, PhoneCall } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { PUSH_CHANGED_EVENT } from "./use-reminders"
 import { Skeleton } from "./skeleton"
+import { IphonePairing } from "./iphone-pairing"
 
 interface Settings {
   enabled: boolean
@@ -20,17 +20,6 @@ interface Settings {
   next: string | null
   /** Whose data the call reads: the connected Google account, or the demo workspace. */
   mode?: "google" | "demo"
-}
-interface Device {
-  id: string
-  name: string
-  lastUsedAt: string | null
-}
-interface Pairing {
-  code: string
-  link: string
-  expiresAt: string
-  qr: string
 }
 
 const DAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"]
@@ -70,10 +59,8 @@ export function MorningCallPanel() {
   const router = useRouter()
   const [settings, setSettings] = useState<Settings | null>(null)
   const [loadError, setLoadError] = useState(false)
-  const [devices, setDevices] = useState<Device[]>([])
-  const [pairing, setPairing] = useState<Pairing | null>(null)
   const [pushOn, setPushOn] = useState<boolean | null>(null)
-  const [busy, setBusy] = useState<"test" | "pair" | null>(null)
+  const [busy, setBusy] = useState<"test" | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
 
@@ -109,15 +96,8 @@ export function MorningCallPanel() {
 
   const load = useCallback(async () => {
     setLoadError(false)
-    const [s, d] = await Promise.all([
-      loadSettings(),
-      fetch("/api/device")
-        .then((r) => (r.ok ? r.json() : []))
-        .catch(() => []),
-      loadPush(),
-    ])
+    const [s] = await Promise.all([loadSettings(), loadPush()])
     if (!s) setLoadError(true)
-    setDevices(d)
   }, [loadSettings, loadPush])
 
   useEffect(() => {
@@ -146,36 +126,6 @@ export function MorningCallPanel() {
     }, 60_000)
     return () => clearInterval(t)
   }, [loadSettings])
-
-  // While a pairing code is showing: count down, notice when the phone has paired, and when the code runs out.
-  useEffect(() => {
-    if (!pairing) return
-    const expiresAt = new Date(pairing.expiresAt).getTime()
-    const tick = setInterval(() => {
-      setNow(Date.now())
-      if (Date.now() >= expiresAt) {
-        setPairing(null)
-        setError("Code expired. Tap Connect iPhone for a new one.")
-      }
-    }, 1000)
-    const poll = setInterval(async () => {
-      try {
-        const res = await fetch("/api/device")
-        if (!res.ok) return
-        const d: Device[] = await res.json()
-        if (d.length > devices.length) {
-          setDevices(d)
-          setPairing(null)
-        }
-      } catch {
-        // Offline for a moment; try again on the next poll.
-      }
-    }, 3000)
-    return () => {
-      clearInterval(tick)
-      clearInterval(poll)
-    }
-  }, [pairing, devices.length])
 
   const flush = useCallback(async () => {
     if (timer.current) {
@@ -260,31 +210,6 @@ export function MorningCallPanel() {
     }
   }
 
-  const pair = async () => {
-    setBusy("pair")
-    setError(null)
-    try {
-      const res = await fetch("/api/device/code", { method: "POST" })
-      const body = await res.json()
-      if (!res.ok) throw new Error(body.error ?? "Couldn't make a code.")
-      const qr = await QRCode.toString(body.link, { type: "svg", margin: 1, errorCorrectionLevel: "M", color: { dark: "#0a0a0a", light: "#ffffff" } })
-      setPairing({ ...body, qr })
-      setNow(Date.now())
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't make a code.")
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const unpair = async (id: string) => {
-    setError(null)
-    const res = await fetch(`/api/device/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => null)
-    // 404: it was already unpaired.
-    if (!res || (!res.ok && res.status !== 404)) return setError("Couldn't remove that iPhone. Try again.")
-    setDevices((d) => d.filter((x) => x.id !== id))
-  }
-
   if (!settings) {
     if (!loadError) return <Skeleton rows={1} />
     return (
@@ -296,7 +221,6 @@ export function MorningCallPanel() {
       </div>
     )
   }
-  const left = pairing ? Math.max(0, Math.round((new Date(pairing.expiresAt).getTime() - now) / 1000)) : 0
   // Settings are only shown after they load in the browser, so this reads the device's zone, never the server's.
   const zone = browserZone()
   const otherZone = settings.timeZone && settings.timeZone !== zone ? settings.timeZone : null
@@ -372,9 +296,6 @@ export function MorningCallPanel() {
         <Button size="sm" className="rounded-full" onClick={() => void test()} disabled={busy !== null}>
           {busy === "test" ? <Loader2 className="animate-spin" /> : <PhoneCall />} Test call
         </Button>
-        <Button size="sm" variant="outline" className="rounded-full" onClick={() => void pair()} disabled={busy !== null}>
-          {busy === "pair" ? <Loader2 className="animate-spin" /> : <Smartphone />} Connect iPhone
-        </Button>
       </div>
 
       {settings.mode === "demo" && (
@@ -383,38 +304,7 @@ export function MorningCallPanel() {
         </p>
       )}
 
-      {pairing && left > 0 && (
-        <div className="animate-rise flex gap-4 rounded-2xl border border-border/60 bg-muted/30 p-3">
-          <div className="size-28 shrink-0 overflow-hidden rounded-xl bg-white p-1.5 [&>svg]:size-full" dangerouslySetInnerHTML={{ __html: pairing.qr }} />
-          <div className="min-w-0 space-y-1.5">
-            <p className="font-medium">Scan with the Vaani iPhone app</p>
-            <p className="font-mono text-xl tracking-[0.15em] whitespace-nowrap tabular-nums">
-              {pairing.code.slice(0, 3)} {pairing.code.slice(3)}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              Or type the code. Expires in {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}.
-            </p>
-          </div>
-          <button type="button" onClick={() => setPairing(null)} className="-m-1 self-start rounded-full p-1 text-muted-foreground hover:bg-muted" aria-label="Close">
-            <X className="size-4" />
-          </button>
-        </div>
-      )}
-
-      {devices.length > 0 && (
-        <ul className="space-y-1.5">
-          {devices.map((d) => (
-            <li key={d.id} className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Smartphone className="size-3.5" />
-              <span className="flex-1 truncate text-foreground">{d.name}</span>
-              {d.lastUsedAt && <span>seen {new Date(d.lastUsedAt).toLocaleDateString()}</span>}
-              <button type="button" onClick={() => void unpair(d.id)} className="rounded-full px-2 py-0.5 hover:bg-muted hover:text-foreground">
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <IphonePairing />
 
       {error && <p className="text-xs text-destructive">{error}</p>}
       <p className="text-xs text-muted-foreground">Vaani prepares your briefing a few minutes before the call: inbox sorted, the day checked, what needs attention first.</p>
