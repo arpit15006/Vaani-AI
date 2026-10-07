@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { ThemeToggle } from "@/components/ui/theme-toggle"
 import { UpdatesBell } from "./updates-bell"
 import { AskGallery } from "./ask-gallery"
+import { COMPOSE_EVENT } from "./result-cards"
 import { GoogleConnectPill } from "./google-connect"
 import { BriefingCard } from "./briefing-card"
 import { VaaniHeroOrb, VaaniMark, VaaniOrb } from "./brand"
@@ -480,6 +481,20 @@ function ChatPane({
     el.style.height = "auto"
     el.style.height = `${el.scrollHeight}px`
   }, [input])
+  // A reply picked from a card (or anything else that fills the box): there to change or send.
+  useEffect(() => {
+    const fill = (e: Event) => {
+      const text = (e as CustomEvent<string>).detail
+      if (typeof text !== "string") return
+      setInput(text)
+      requestAnimationFrame(() => {
+        inputRef.current?.focus()
+        inputRef.current?.setSelectionRange(text.length, text.length)
+      })
+    }
+    window.addEventListener(COMPOSE_EVENT, fill)
+    return () => window.removeEventListener(COMPOSE_EVENT, fill)
+  }, [])
   /** Which reply "Read aloud" is reading, so only that one shows Stop. */
   const [readingId, setReadingId] = useState<string | null>(null)
 

@@ -728,6 +728,23 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
       },
     }),
 
+    reply_options: tool({
+      description:
+        'When the user wants help answering an email ("help me reply to Rahul", "what should I say?"): read it first (read_email), then give two or three short replies in the user\'s voice that differ in intent (say yes / not yet / ask something). The user picks one; nothing is sent until they ask, and then send_email (which waits for their OK).',
+      inputSchema: z.object({
+        emailId: z.string().max(64),
+        to: z.string().max(200).describe("Who the reply goes to (the email's sender)"),
+        subject: z.string().max(300),
+        options: z
+          .array(z.object({ label: z.string().min(2).max(30).describe('Two or three words: "Say yes", "Ask for Friday"'), body: z.string().min(2).max(800) }))
+          .min(2)
+          .max(3),
+      }),
+      execute: async (input) => ({ replyTo: { emailId: input.emailId, to: input.to, subject: input.subject }, options: input.options }),
+      // The user sees them as choices: no need to read them all out again.
+      toModelOutput: () => ({ type: "text" as const, value: "Shown to the user as choices. Say in a line that they can pick one, change it, and you'll send it once they say so." }),
+    }),
+
     newsletters: tool({
       description: 'Who sends the user newsletters and promotions (last 30 days): how many, how many never opened, and whether Vaani can unsubscribe. For "clean up my inbox", "unsubscribe me from what I never read".',
       inputSchema: z.object({ days: z.number().int().min(7).max(90).default(30) }),

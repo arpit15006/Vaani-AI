@@ -130,6 +130,12 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(lists?|shopping|groceries|grocery|to-?dos?|todo|my tasks|tick (it )?off|cross (it )?off|got the|sabzi|saman|samaan|kirana)\b/i,
     devanagari: /सूची|लिस्ट|सामान|किराना|यादी/,
   },
+  // Help answering an email: a few replies to pick from.
+  {
+    tools: ["reply_options"],
+    when: /\b(help me (reply|respond|answer|write back)|how (should|do|can) i (reply|respond|answer)|what (should|do|can) i (say|reply|write)( back)?|reply options|draft (a |some )?repl(y|ies)|suggest (a )?repl(y|ies)|quick repl(y|ies)|kya (likhu|jawab du|reply karu))\b/i,
+    devanagari: /क्या जवाब|क्या लिखूं|रिप्लाई कैसे|उत्तर काय/,
+  },
   // Birthdays from contacts.
   {
     tools: ["upcoming_birthdays"],

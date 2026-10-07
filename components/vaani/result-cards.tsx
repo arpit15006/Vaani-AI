@@ -179,3 +179,30 @@ export function SpendingCard({ total, byCategory, days }: { total: number; byCat
     </div>
   )
 }
+
+/** Fills the message box (the chat listens), for the user to change or send. */
+export const COMPOSE_EVENT = "vaani:compose"
+
+/** Replies to pick from: one goes into the message box as "send this", to change or send (and still approved before it goes). */
+export function ReplyOptions({ to, subject, options }: { to: string; subject: string; options: { label: string; body: string }[] }) {
+  const who = to.replace(/<[^>]*>/, "").replace(/"/g, "").trim() || to
+  return (
+    <div className={cn(card, "space-y-2 p-3")}>
+      <p className="px-1 text-xs text-muted-foreground">
+        Reply to {who} · {subject}
+      </p>
+      {options.map((o, i) => (
+        <button
+          key={i}
+          type="button"
+          onClick={() => window.dispatchEvent(new CustomEvent(COMPOSE_EVENT, { detail: `Send this reply to ${who}: "${o.body}"` }))}
+          className="block w-full cursor-pointer rounded-xl border border-border/70 bg-background px-3 py-2.5 text-left transition-colors hover:border-brand/40 hover:bg-brand/5 focus-visible:outline-2 focus-visible:outline-brand"
+        >
+          <span className="block text-xs font-semibold text-brand">{o.label}</span>
+          <span className="line-clamp-3 block whitespace-pre-line">{o.body}</span>
+        </button>
+      ))}
+      <p className="px-1 text-[11px] text-muted-foreground">Pick one to change or send it. Nothing goes until you OK it.</p>
+    </div>
+  )
+}

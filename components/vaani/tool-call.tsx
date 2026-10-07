@@ -1,9 +1,9 @@
 "use client"
 
-import { BirthdaysCard, ListsCard, SpendingCard, TripsCard } from "./result-cards"
+import { BirthdaysCard, ListsCard, ReplyOptions, SpendingCard, TripsCard } from "./result-cards"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { getToolName, type DynamicToolUIPart, type ToolUIPart } from "ai"
-import { Bell, Wallet, FileSearch, Ticket, Gift, MapPin,
+import { Reply, Bell, Wallet, FileSearch, Ticket, Gift, MapPin,
   Brain,
   BrainCog,
   CalendarSearch,
@@ -57,6 +57,7 @@ const TOOL_ICONS: Record<string, typeof Mail> = {
   change_day: CalendarClock,
   track_promise: ListChecks,
   upcoming_birthdays: Gift,
+  reply_options: Reply,
   upcoming_trips: Ticket,
   spending_summary: Wallet,
   set_reminder: Bell,
@@ -353,6 +354,8 @@ export function ToolCall({
   const rich = output as { birthdays?: Parameters<typeof BirthdaysCard>[0]["birthdays"]; trips?: Parameters<typeof TripsCard>[0]["trips"]; lists?: Parameters<typeof ListsCard>[0]["lists"]; total?: number; byCategory?: { category: string; amount: number }[] } | null
   const tool = getToolName(part)
   if (tool === "upcoming_birthdays" && rich?.birthdays?.length) return <BirthdaysCard birthdays={rich.birthdays} />
+  const replies = output as { replyTo?: { to: string; subject: string }; options?: { label: string; body: string }[] } | null
+  if (tool === "reply_options" && replies?.replyTo && replies.options?.length) return <ReplyOptions to={replies.replyTo.to} subject={replies.replyTo.subject} options={replies.options} />
   if (tool === "upcoming_trips" && rich?.trips?.length) return <TripsCard trips={rich.trips} />
   if (tool === "show_lists" && rich?.lists?.some((l) => l.items.length)) return <ListsCard lists={rich.lists} />
   if (tool === "spending_summary" && rich?.byCategory?.length && typeof rich.total === "number") return <SpendingCard total={rich.total} byCategory={rich.byCategory} days={(part.input as { days?: number } | undefined)?.days ?? 7} />
