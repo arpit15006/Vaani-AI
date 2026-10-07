@@ -23,6 +23,8 @@ export interface SessionDoc {
   sentScanAt?: Date
   /** When the inbox was last looked through for bills. */
   billScanAt?: Date
+  /** When the inbox was last looked through for tickets. */
+  tripScanAt?: Date
   createdAt: Date
   lastSeenAt: Date
   expiresAt: Date
@@ -210,7 +212,7 @@ export interface PushLogDoc {
   expiresAt: Date
 }
 
-export type ProposalSource = "mcp" | "routine" | "triage" | "call" | "promise" | "followup"
+export type ProposalSource = "mcp" | "routine" | "triage" | "call" | "promise" | "followup" | "tickets"
 export type ProposalStatus = "pending" | "running" | "approved" | "rejected" | "failed"
 
 /**
@@ -611,6 +613,25 @@ export interface PromiseDoc {
   nudgeProposalId?: string
   createdAt: Date
   updatedAt: Date
+  expiresAt: Date
+}
+
+/** A booking found in email (train, flight, show); _id "<sessionId>:<emailId>". */
+export interface TripDoc {
+  _id: string
+  sessionId: string
+  emailId: string
+  kind: "train" | "flight" | "bus" | "movie" | "event" | "other"
+  title: string
+  /** Local "YYYY-MM-DDTHH:mm". */
+  start: string
+  end?: string
+  place?: string
+  reference?: string
+  seat?: string
+  /** The calendar entry, offered for the user's OK (or already there). */
+  proposalId?: string
+  createdAt: Date
   expiresAt: Date
 }
 

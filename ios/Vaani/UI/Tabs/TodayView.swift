@@ -27,6 +27,7 @@ struct TodayView: View {
                         ChangeApproval(call: call)
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     }
+                    if let trip = app.trips.first { tripCard(trip) }
                     if !app.shownNotices.isEmpty { updates }
                     if !app.promises.isEmpty { promisesCard }
                     if !app.birthdays.isEmpty { birthdaysCard }
@@ -154,6 +155,32 @@ struct TodayView: View {
                     .buttonStyle(.glass)
                     .accessibilityHint("Vaani shows replies and updates as notifications when the app isn't open")
                 }
+            }
+        }
+    }
+
+    // MARK: Trips
+
+    /// The next train, flight or show: when, from where, PNR and seat.
+    private func tripCard(_ trip: Trip) -> some View {
+        Card(padding: 20) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: trip.symbol)
+                    .scaledSystemFont(16)
+                    .foregroundStyle(Theme.live)
+                    .frame(minWidth: 34, minHeight: 34)
+                    .background(Circle().fill(Theme.raised))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Eyebrow(text: "Coming up")
+                    Text(trip.title).font(Theme.sans(16, .semibold)).foregroundStyle(Theme.text)
+                    Text(OutboundCall.spoken(local: trip.start)).font(Theme.sans(14)).foregroundStyle(Theme.secondary)
+                    if let place = trip.place { Text(place).font(Theme.sans(14)).foregroundStyle(Theme.secondary) }
+                    let ref = [trip.reference.map { "PNR \($0)" }, trip.seat].compactMap { $0 }.joined(separator: " · ")
+                    if !ref.isEmpty { Text(ref).font(Theme.sans(14, .medium)).foregroundStyle(Theme.text).textSelection(.enabled) }
+                }
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 0)
             }
         }
     }

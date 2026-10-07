@@ -78,6 +78,8 @@ export interface CallFacts {
   birthdays: string[]
   /** To-do items due today. */
   todos: string[]
+  /** Trips and shows today ("Train 12951 to Mumbai leaves at 6:40 AM... PNR ..."). */
+  trips: string[]
 }
 
 export interface FactsInput {
@@ -108,6 +110,8 @@ export interface FactsInput {
   birthdays?: string[]
   /** To-do items due today or before. */
   todos?: string[]
+  /** Today's trips and shows, as lines. */
+  trips?: string[]
 }
 
 /** All day, or long enough (or started earlier) that it isn't a meeting at a time today. */
@@ -257,6 +261,7 @@ export function buildCallFacts(i: FactsInput): CallFacts {
     ...(i.reconnect && { reconnect: true }),
     unreadAtLeast: Boolean(i.unreadCapped) && emails.length > 0,
     recap: emails.length === 0 ? (i.recent ?? []).slice(0, 3).map((m) => ({ from: displayName(m.from), subject: spoken(m.subject) || "no subject", when: spokenWhen(m.receivedAt, date) })) : [],
+    trips: (i.trips ?? []).slice(0, 2).map((t) => spoken(t)).filter(Boolean),
     todos: (i.todos ?? []).slice(0, 3).map((t) => spoken(t)).filter(Boolean),
     birthdays: (i.birthdays ?? []).slice(0, 3).map((n) => spoken(n)).filter(Boolean),
     promises: (i.promises ?? []).slice(0, 3).map((p) => ({ who: p.who, line: spoken(p.line).replace(/[.\s]+$/, "") })),
@@ -286,6 +291,8 @@ export function attentionFor(f: CallFacts, timed: CalendarEvent[]): AttentionIte
   for (const m of f.emails) {
     if (m.category === "urgent" && !seen.has(m.id)) items.push({ rank: 2, kind: "urgent", title: `Urgent from ${m.from}`, detail: `${m.from}: ${m.summary.replace(/[.\s]+$/, "")}.` })
   }
+  // A train or flight today comes before nearly everything.
+  for (const t of f.trips) items.push({ rank: 0.5, kind: "travel", title: "Trip today", detail: t })
   // Someone answered what Vaani sent for the user: what they said, once.
   for (const r of f.replies) items.push({ rank: 2.5, kind: "reply", title: `${r.name} replied`, detail: `${r.name} replied about ${r.subject}: ${r.summary}.` })
   if (f.todos.length) items.push({ rank: 3.3, kind: "todo", title: "On your list for today", detail: `On your to-do list for today: ${f.todos.length === 1 ? f.todos[0] : `${f.todos.slice(0, -1).join(", ")} and ${f.todos.at(-1)}`}.` })

@@ -64,6 +64,12 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(prep|prepare|brief(ing)?|ready for|get ready|context for|before (my|the) (meeting|call|review|1:1))\b/i,
     devanagari: /तैयारी|तैयार कर|तयारी|प्रेप|ब्रीफ/,
   },
+  // Tickets: trains, flights, buses, shows.
+  {
+    tools: ["upcoming_trips"],
+    when: /\b(pnr|train|flight|bus|ticket|tickets|boarding|trip|journey|itinerary|seat number|berth|coach|movie|show ?time|platform)\b/i,
+    devanagari: /ट्रेन|फ्लाइट|टिकट|पीएनआर|यात्रा|सफर|बस/,
+  },
   // Protected time: a block every day, kept clear of meetings.
   {
     tools: ["protect_time", "list_protected_time", "stop_protected_time"],

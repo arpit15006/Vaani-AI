@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { getToolName, type DynamicToolUIPart, type ToolUIPart } from "ai"
-import { Gift, MapPin,
+import { Ticket, Gift, MapPin,
   Brain,
   BrainCog,
   CalendarSearch,
@@ -56,6 +56,7 @@ const TOOL_ICONS: Record<string, typeof Mail> = {
   change_day: CalendarClock,
   track_promise: ListChecks,
   upcoming_birthdays: Gift,
+  upcoming_trips: Ticket,
   protect_time: CalendarClock,
   list_protected_time: CalendarClock,
   stop_protected_time: CalendarClock,

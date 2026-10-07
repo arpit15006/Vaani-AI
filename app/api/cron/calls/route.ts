@@ -5,6 +5,7 @@ import { apnsConfig, createVoipSender } from "@/lib/server/apns"
 import { jsonError } from "@/lib/server/http"
 import { syncCalls } from "@/lib/server/outbound"
 import { checkReplies } from "@/lib/server/replies"
+import { runTripReminders } from "@/lib/server/trips"
 import { pushConfigured, webPushSender } from "@/lib/server/push"
 
 export const maxDuration = 60
@@ -47,5 +48,7 @@ export async function GET(req: Request) {
     console.error("[vaani] reply check failed:", err instanceof Error ? err.message : err)
     return null
   }) : null
-  return Response.json({ ...(stats ?? { error: "call pass failed" }), outbound, replies }, { status: stats ? 200 : 500 })
+  // Trip reminders are time-sensitive: every minute, not every fifteen.
+  const trips = await runTripReminders(db).catch(() => 0)
+  return Response.json({ ...(stats ?? { error: "call pass failed" }), outbound, replies, trips }, { status: stats ? 200 : 500 })
 }

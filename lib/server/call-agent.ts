@@ -94,6 +94,7 @@ const WORKING: Record<string, string> = {
   change_day: "Working out new times.",
   track_promise: "Noting that.",
   upcoming_birthdays: "Checking birthdays.",
+  upcoming_trips: "Checking your tickets.",
   protect_time: "Setting that up.",
   list_protected_time: "Checking.",
   stop_protected_time: "Stopping it.",

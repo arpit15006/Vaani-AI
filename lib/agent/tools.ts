@@ -81,6 +81,8 @@ export interface ToolDeps {
     list: (who?: "me" | "them") => Promise<{ id: string; who: string; line: string }[]>
     set: (id: string, status: "done" | "dropped" | "open") => Promise<boolean>
   }
+  /** Trips and shows found in the user's email. */
+  trips?: () => Promise<{ title: string; start: string; place: string | null; reference: string | null; seat: string | null; line: string }[]>
   /** Protected time ("keep 2 hours for study every day"). */
   focus?: {
     add: (r: { title: string; minutes: number; days?: number[]; from?: string; to?: string; prefer?: "morning" | "afternoon" | "evening" | "any" }) => Promise<{ id: string; rule: string; placed: { date: string; start?: string; result: string }[] }>
@@ -600,6 +602,18 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
           results: r.results.map((x) => ({ title: x.title, url: x.url, published: x.published, snippet: untrusted(x.snippet) })),
         }
       },
+    }),
+
+    upcoming_trips: tool({
+      description: 'Trains, flights, buses and shows booked (found in the user\'s email): when, from where, PNR and seat. "When is my train?", "what\'s my PNR?".',
+      inputSchema: z.object({}),
+      execute: async () => {
+        if (!deps.trips) return { unavailable: "Tickets are read from Gmail: connect Google first." }
+        const trips = await deps.trips()
+        return trips.length ? { trips } : { trips: [], note: "No upcoming bookings found in the last week's email." }
+      },
+      // Read from emails: their words.
+      toModelOutput: ({ output }) => ({ type: "json" as const, value: "trips" in output && output.trips ? { ...output, trips: output.trips.map((t) => ({ ...t, line: untrusted(t.line), title: untrusted(t.title) })) } : output }),
     }),
 
     protect_time: tool({

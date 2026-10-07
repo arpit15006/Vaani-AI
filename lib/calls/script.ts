@@ -161,6 +161,8 @@ function allowed(f: CallFacts) {
   f.freeBlocks.forEach((b) => [b.from, b.to].forEach(addTime))
   if (f.dayEnds) addTime(f.dayEnds)
   f.emails.forEach((m) => m.relatedEvent && addTime(m.relatedEvent.at))
+  // Attention items are written by code from the facts (a train at 6:40 AM, a bill): their times count too.
+  f.attention.forEach((a) => addTime(a.detail))
   addTime(spokenTime(f.callAt.slice(11, 16)))
 
   const text = JSON.stringify(f)

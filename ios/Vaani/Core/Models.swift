@@ -770,3 +770,33 @@ nonisolated struct WrapUpSettings: Codable, Equatable, Sendable {
     var enabled: Bool
     var time: String
 }
+
+/// A train, flight, bus or show booked (found in your email).
+nonisolated struct Trip: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let kind: String
+    let title: String
+    /// Local "2026-10-09T06:40".
+    let start: String
+    var place: String? = nil
+    var reference: String? = nil
+    var seat: String? = nil
+    /// "Train 12951 to Mumbai leaves at 6:40 AM from Mumbai Central. PNR 1234567890."
+    let line: String
+    /// Local time to remind ("2026-10-09T05:10").
+    let remindAt: String
+
+    var symbol: String {
+        switch kind {
+        case "flight": "airplane"
+        case "train": "tram.fill"
+        case "bus": "bus.fill"
+        case "movie": "film.fill"
+        default: "ticket.fill"
+        }
+    }
+}
+
+nonisolated struct TripList: Codable, Sendable {
+    let trips: [Trip]
+}

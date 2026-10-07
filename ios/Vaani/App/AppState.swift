@@ -56,6 +56,8 @@ final class AppState {
     private(set) var birthdays: [BirthdayItem] = []
     /// The evening wrap-up's setting (kept here too, so the daily notification follows it offline).
     private(set) var wrapUp = AppState.storedWrapUp
+    /// Trains, flights and shows coming up: on Today, with a reminder before each.
+    private(set) var trips: [Trip] = []
     /// Your lists (shopping, to-do...): on Today.
     private(set) var lists: [UserList] = []
     /// After-meeting check-ins ("How did it go?") are on.
@@ -181,6 +183,7 @@ final class AppState {
         placeReminders = []
         birthdays = []
         lists = []
+        trips = []
         Task { await Self.removeArmedPlaceReminders() }
         UserDefaults.standard.removeObject(forKey: "vaani.noticesSeenAt")
         UserDefaults.standard.removeObject(forKey: "vaani.dismissedNotices")
@@ -269,6 +272,10 @@ final class AppState {
         if let l = try? await api.lists(), isPaired { lists = l }
         if let w = try? await api.wrapUp(), isPaired { wrapUp = w; Self.storedWrapUp = w }
         await scheduleWrapUp()
+        if let t = try? await api.trips(), isPaired {
+            trips = t
+            await scheduleTripReminders()
+        }
     }
 
     // MARK: After-meeting check-ins
@@ -445,6 +452,30 @@ final class AppState {
         call = CallPresentation(test: false, answered: true, callKit: false, callID: "wrap-\(f.string(from: .now))")
     }
 
+    // MARK: Trips
+
+    /// A reminder before each trip leaves, scheduled on the phone so it's on time (the server's own is for browsers).
+    func scheduleTripReminders() async {
+        let center = UNUserNotificationCenter.current()
+        let old = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("trip-") }
+        center.removePendingNotificationRequests(withIdentifiers: old)
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm"
+        for t in trips {
+            guard let at = f.date(from: t.remindAt), at > .now.addingTimeInterval(60) else { continue }
+            let content = UNMutableNotificationContent()
+            content.title = t.kind == "flight" ? "Time to leave for the airport" : t.kind == "train" ? "Your train is coming up" : "\(t.title) soon"
+            content.body = t.line
+            content.sound = .default
+            content.threadIdentifier = "travel"
+            let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: at)
+            try? await center.add(UNNotificationRequest(identifier: "trip-\(t.id)", content: content, trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false)))
+        }
+    }
+
     // MARK: Lists
 
     /// Ticks it off: gone at once, back if the server says no.
@@ -488,7 +519,7 @@ final class AppState {
             UserDefaults.standard.set(newest ?? .now, forKey: seenKey)
             return
         }
-        let new = fresh.filter { ($0.date ?? .distantPast) > seen && !dismissedNotices.contains($0.id) && $0.kind != "checkin" && $0.kind != "wrapup" }
+        let new = fresh.filter { ($0.date ?? .distantPast) > seen && !dismissedNotices.contains($0.id) && $0.kind != "checkin" && $0.kind != "wrapup" && !($0.kind == "travel" && $0.id.hasSuffix(":remind")) }
         if let newest, newest > seen { UserDefaults.standard.set(newest, forKey: seenKey) }
         guard !new.isEmpty, notificationsAllowed == .authorized || notificationsAllowed == .provisional,
               UIApplication.shared.applicationState != .active else { return }
