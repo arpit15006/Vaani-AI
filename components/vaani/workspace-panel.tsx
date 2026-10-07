@@ -54,6 +54,7 @@ function GooglePanel({
   proposals,
   triage,
   focusAgent,
+  focusAgentTab,
 }: {
   account: GoogleAccount
   onDisconnect: () => void
@@ -61,6 +62,7 @@ function GooglePanel({
   proposals: ReturnType<typeof useProposals>
   triage: ReturnType<typeof useTriage>
   focusAgent: number
+  focusAgentTab?: "today" | "settings"
 }) {
   const has = (scope: string) => account.scopes.some((s) => s.endsWith(scope))
   const access = [
@@ -110,7 +112,7 @@ function GooglePanel({
             </p>
           </div>
         </CollapsibleSection>
-        <AgentPanel proposals={proposals} triage={triage} memoryVersion={memoryVersion} focus={focusAgent} />
+        <AgentPanel proposals={proposals} triage={triage} memoryVersion={memoryVersion} focus={focusAgent} focusTab={focusAgentTab} />
         <Button variant="outline" size="sm" className="rounded-full" onClick={onDisconnect}>
           <LogOut /> Disconnect Google
         </Button>
@@ -129,6 +131,7 @@ export function WorkspacePanel({
   proposals,
   onWorkspace,
   focusAgent,
+  focusAgentTab,
 }: {
   state: DemoState
   google: GoogleAccount | null
@@ -140,6 +143,7 @@ export function WorkspacePanel({
   onWorkspace: (w: DemoState) => void
   /** Bumped to jump to the Agent tab (e.g. from a notification). */
   focusAgent: number
+  focusAgentTab?: "today" | "settings"
 }) {
   const [tab, setTab] = useState<Tab>("calendar")
   // Reset wipes the sandbox and every chat: one tap asks, the second does it.
@@ -150,7 +154,7 @@ export function WorkspacePanel({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- external request to show the Agent tab
     if (focusAgent) setTab("agent")
   }, [focusAgent])
-  if (google) return <GooglePanel account={google} onDisconnect={onDisconnectGoogle} memoryVersion={memoryVersion} proposals={proposals} triage={triage} focusAgent={focusAgent} />
+  if (google) return <GooglePanel account={google} onDisconnect={onDisconnectGoogle} memoryVersion={memoryVersion} proposals={proposals} triage={triage} focusAgent={focusAgent} focusAgentTab={focusAgentTab} />
 
   const byDay = new Map<string, DemoState["events"]>()
   for (const e of [...state.events].sort((a, b) => a.start.localeCompare(b.start))) {
@@ -246,7 +250,7 @@ export function WorkspacePanel({
       </div>
 
       <div id="ws-tabpanel" role="tabpanel" aria-labelledby={`ws-tab-${tab}`} className="flex-1 space-y-5 overflow-y-auto p-4">
-        {tab === "agent" && <AgentPanel proposals={proposals} triage={triage} memoryVersion={memoryVersion} onWorkspace={onWorkspace} focus={focusAgent} />}
+        {tab === "agent" && <AgentPanel proposals={proposals} triage={triage} memoryVersion={memoryVersion} onWorkspace={onWorkspace} focus={focusAgent} focusTab={focusAgentTab} />}
 
         {tab === "calendar" &&
           (byDay.size === 0 ? (

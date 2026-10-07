@@ -4,9 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport, getToolName, isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses } from "ai"
-import { ArrowDown, ArrowUp, AudioLines, Undo2, Bell, BellOff, BellRing, CalendarDays, CloudSun, Globe, Mail, ShieldCheck, SquarePen, X, LayoutPanelLeft, Loader2, MessageSquare, Mic, PanelRightClose, PanelRightOpen, Sparkles, Square } from "lucide-react"
+import { ArrowDown, ArrowUp, AudioLines, Undo2, CalendarDays, CloudSun, Globe, Mail, ShieldCheck, SquarePen, X, LayoutPanelLeft, Loader2, MessageSquare, Mic, PanelRightClose, PanelRightOpen, Sparkles, Square } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ThemeToggle } from "@/components/ui/theme-toggle"
+import { UpdatesBell } from "./updates-bell"
 import { GoogleConnectPill } from "./google-connect"
 import { BriefingCard } from "./briefing-card"
 import { VaaniHeroOrb, VaaniMark, VaaniOrb } from "./brand"
@@ -130,11 +131,14 @@ export function VaaniChat() {
   const [memoryVersion, setMemoryVersion] = useState(0)
   const proposals = useProposals(memoryVersion, session !== null)
   const [focusAgent, setFocusAgent] = useState(0)
-  const reviewRequests = () => {
+  const [agentTab, setAgentTab] = useState<"today" | "settings">("today")
+  const openAgent = (tab: "today" | "settings") => {
+    setAgentTab(tab)
     setView("workspace")
     showPanel(true)
     setFocusAgent((n) => n + 1)
   }
+  const reviewRequests = () => openAgent("today")
   // Tapping a "needs your OK" notification opens /chat?review=1.
   useEffect(() => {
     const url = new URL(window.location.href)
@@ -259,24 +263,7 @@ export function VaaniChat() {
                 <SquarePen />
               </Button>
             )}
-            {!["checking", "unsupported", "unavailable"].includes(reminders.state) && (
-              <Button
-                variant="ghost"
-                size="icon"
-                className="rounded-full"
-                onClick={toggleReminders}
-                disabled={reminders.state === "busy"}
-                aria-pressed={reminders.state === "on"}
-                aria-label="Reminders"
-                title={
-                  reminders.state === "on"
-                    ? "Reminders on: a nudge before each meeting and a briefing at 8 am. Click to turn off."
-                    : "Get a notification before each meeting and a morning briefing"
-                }
-              >
-                {reminders.state === "on" ? <BellRing className="text-brand" /> : reminders.state === "denied" ? <BellOff /> : <Bell />}
-              </Button>
-            )}
+            {session && <UpdatesBell push={reminders.state} onTogglePush={() => void toggleReminders()} onSettings={() => openAgent("settings")} />}
             <Button
               variant="ghost"
               size="sm"
@@ -385,6 +372,7 @@ export function VaaniChat() {
                 proposals={proposals}
                 onWorkspace={setWorkspace}
                 focusAgent={focusAgent}
+                focusAgentTab={agentTab}
               />
             )}
           </div>

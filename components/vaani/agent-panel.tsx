@@ -126,6 +126,7 @@ export function AgentPanel({
   memoryVersion,
   onWorkspace,
   focus = 0,
+  focusTab = "today",
 }: {
   proposals: ReturnType<typeof useProposals>
   triage: ReturnType<typeof useTriage>
@@ -133,6 +134,8 @@ export function AgentPanel({
   onWorkspace?: (w: DemoState) => void
   /** Bumped to bring the requests waiting for an OK into view (a notification asked to review them). */
   focus?: number
+  /** Which tab that brings into view. */
+  focusTab?: AgentTab
 }) {
   const [tab, setTab] = useState<AgentTab>("today")
   useEffect(() => {
@@ -144,8 +147,8 @@ export function AgentPanel({
   }, [])
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- an outside request to show what's waiting
-    if (focus) setTab("today")
-  }, [focus])
+    if (focus) setTab(focusTab)
+  }, [focus, focusTab])
   const choose = (t: AgentTab) => {
     setTab(t)
     try {
