@@ -108,6 +108,8 @@ final class AppState {
                 }
             }
             CallActivityController.endStale()
+            // Today as it was last seen: there at once, and offline too.
+            if token != nil { restoreTodayCache() }
             // Travelling: the server and the alarms follow the new time zone.
             NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -207,6 +209,10 @@ final class AppState {
         UserDefaults.standard.removeObject(forKey: "vaani.noticesSeenAt")
         UserDefaults.standard.removeObject(forKey: "vaani.dismissedNotices")
         UserDefaults.standard.removeObject(forKey: "vaani.notify")
+        UserDefaults.standard.removeObject(forKey: "vaani.pendingOps")
+        pendingOps = []
+        todaySavedAt = nil
+        try? FileManager.default.removeItem(at: Self.todayCacheURL)
         notify = NotifyPrefs()
         Self.resetOpenedTabs()
         Self.publishWidget()
@@ -283,6 +289,7 @@ final class AppState {
     /// Then the calls she makes, and who she may call.
     func refresh() async {
         guard isPaired, !demo else { return }
+        await flushPending()
         await syncSettings()
         await loadVoice()
         await loadNotify()
@@ -304,6 +311,11 @@ final class AppState {
             trips = t
             await scheduleTripReminders()
         }
+        // Only when this refresh reached Vaani: a copy made offline would be marked fresh.
+        if syncMessage == nil {
+            todaySavedAt = .now
+            saveTodayCache()
+        }
     }
 
     // MARK: After-meeting check-ins
@@ -323,12 +335,13 @@ final class AppState {
     /// follows the traffic and a moved meeting. Only with location already allowed: never asked here.
     func scheduleCommute() async {
         let center = UNUserNotificationCenter.current()
+        // Fetched first: offline, the ones already scheduled stay.
+        let places = isPaired && !demo && notify.notifies("commute") && locationAllowed ? try? await api.placesToGo() : []
+        guard let places else { return }
         let old = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("commute-") }
         center.removePendingNotificationRequests(withIdentifiers: old)
-        guard isPaired, !demo, notify.notifies("commute"), locationAllowed else { return }
         let settings = await center.notificationSettings()
-        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional,
-              let places = try? await api.placesToGo(), !places.isEmpty,
+        guard !places.isEmpty, settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional,
               let here = try? await LocationFetcher().current() else { return }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -374,9 +387,12 @@ final class AppState {
     /// promises. Tapping it opens the chat with a fuller prep offered. Made again on every refresh.
     func schedulePrep() async {
         let center = UNUserNotificationCenter.current()
+        // Fetched first: offline, the ones already scheduled stay.
+        let packs = isPaired && !demo && notify.notifies("prep") ? try? await api.prepPacks() : []
+        guard let packs else { return }
         let old = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("prep-") }
         center.removePendingNotificationRequests(withIdentifiers: old)
-        guard isPaired, !demo, notify.notifies("prep"), let packs = try? await api.prepPacks(), isPaired else { return }
+        guard isPaired, !packs.isEmpty else { return }
         let settings = await center.notificationSettings()
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
         let f = DateFormatter()
@@ -690,11 +706,90 @@ final class AppState {
 
     // MARK: Lists
 
-    /// Ticks it off: gone at once, back if the server says no.
+    /// Ticks it off: gone at once, back if the server says no. Offline, it stays ticked and goes when
+    /// the phone is back online.
     func tickOff(_ item: UserList.Item) async {
         let before = lists
         lists = lists.map { UserList(list: $0.list, label: $0.label, items: $0.items.filter { $0.id != item.id }) }
-        do { lists = try await api.tickOff(item.id) } catch { lists = before }
+        do { lists = try await api.tickOff(item.id) } catch VaaniAPI.Failure.offline { queue(.tick(item.id)) } catch { lists = before }
+        saveTodayCache()
+    }
+
+    // MARK: Offline
+
+    /// Today's lists, promises, birthdays, trips and updates as last seen, kept on the phone.
+    private struct TodayCache: Codable {
+        var promises: [PromiseItem]
+        var birthdays: [BirthdayItem]
+        var lists: [UserList]
+        var trips: [Trip]
+        var notices: [Notice]
+        var savedAt: Date
+    }
+
+    /// A tick or a "done" made offline, sent once the phone is back online.
+    enum PendingOp: Codable, Equatable {
+        case tick(String)
+        case settle(String, String)
+    }
+
+    private(set) var pendingOps: [PendingOp] = (UserDefaults.standard.data(forKey: "vaani.pendingOps")).flatMap { try? JSONDecoder().decode([PendingOp].self, from: $0) } ?? []
+    /// When Today was last fetched from Vaani (shown when offline).
+    private(set) var todaySavedAt: Date?
+
+    private static var todayCacheURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appending(path: "today-cache.json")
+    }
+
+    private func restoreTodayCache() {
+        guard let data = try? Data(contentsOf: Self.todayCacheURL), let c = try? JSONDecoder().decode(TodayCache.self, from: data) else { return }
+        promises = c.promises
+        birthdays = c.birthdays
+        lists = c.lists
+        trips = c.trips
+        notices = c.notices
+        todaySavedAt = c.savedAt
+    }
+
+    func saveTodayCache() {
+        guard isPaired, !demo else { return }
+        let c = TodayCache(promises: promises, birthdays: birthdays, lists: lists, trips: trips, notices: notices, savedAt: todaySavedAt ?? .now)
+        if let data = try? JSONEncoder().encode(c) { try? data.write(to: Self.todayCacheURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+    }
+
+    private func queue(_ op: PendingOp) {
+        pendingOps.append(op)
+        UserDefaults.standard.set(try? JSONEncoder().encode(pendingOps), forKey: "vaani.pendingOps")
+    }
+
+    /// What was ticked or marked done offline, sent now. Still offline: kept for next time. Turned away
+    /// (already gone on the server): dropped.
+    func flushPending() async {
+        guard isPaired, !demo, !pendingOps.isEmpty else { return }
+        var left: [PendingOp] = []
+        var offline = false
+        for op in pendingOps {
+            if offline { left.append(op); continue }
+            do {
+                switch op {
+                case .tick(let id): _ = try await api.tickOff(id)
+                case .settle(let id, let status): _ = try await api.setPromise(id, status: status)
+                }
+            } catch VaaniAPI.Failure.offline {
+                offline = true
+                left.append(op)
+            } catch {}
+        }
+        pendingOps = left
+        UserDefaults.standard.set(try? JSONEncoder().encode(left), forKey: "vaani.pendingOps")
+    }
+
+    /// "Offline: showing Today as of 9:40 AM." when there's a saved copy.
+    var offlineNote: String? {
+        guard let at = todaySavedAt else { return nil }
+        return "Offline: showing Today as of \(at.formatted(date: Calendar.current.isDateInToday(at) ? .omitted : .abbreviated, time: .shortened)). Ticks you make are kept and sync when you\u{2019}re back."
     }
 
     // MARK: Promises
@@ -708,7 +803,8 @@ final class AppState {
     func settle(_ promise: PromiseItem, as status: String) async {
         let before = promises
         promises.removeAll { $0.id == promise.id }
-        do { _ = try await api.setPromise(promise.id, status: status) } catch { promises = before }
+        do { _ = try await api.setPromise(promise.id, status: status) } catch VaaniAPI.Failure.offline { queue(.settle(promise.id, status)) } catch { promises = before }
+        saveTodayCache()
     }
 
     // MARK: Notices
@@ -809,6 +905,8 @@ final class AppState {
             plan = try? await api.plan()
         } catch VaaniAPI.Failure.notPaired {
             unpair()
+        } catch VaaniAPI.Failure.offline {
+            syncMessage = offlineNote ?? VaaniAPI.Failure.offline.localizedDescription
         } catch {
             syncMessage = error.localizedDescription
         }

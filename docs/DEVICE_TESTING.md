@@ -28,6 +28,8 @@ Tick each one; note anything odd with the time it happened.
 
 ## Today and Settings
 
+- [ ] **Offline:** with Today loaded, turn on Airplane Mode, close and reopen the app. Today still shows (with "Offline: showing Today as of …" at the top). Tick a list item and mark a promise done; turn Airplane Mode off and pull to refresh: both show as done on the web.
+
 - [ ] Today's "For You": a late bill above a birthday above an old update; See All lists everything; ticking a promise done removes it.
 - [ ] Largest text size (Settings → Accessibility → Display & Text Size → Larger Text, max): Today, Assistant and the chat still read and scroll.
 - [ ] VoiceOver on: Today's rows read as one line each; the notification switches say their names.

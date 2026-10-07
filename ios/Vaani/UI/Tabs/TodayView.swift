@@ -22,6 +22,8 @@ struct TodayView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     greeting
+                    // Offline: said first, so what's below is read as last seen.
+                    if let note = app.syncMessage, note.hasPrefix("Offline") { banner(note) }
                     // A conversation turned up a change: it waits here for your yes, not in a list you might not open.
                     ForEach(app.voice?.calls.filter(\.awaitsYes) ?? []) { call in
                         ChangeApproval(call: call)
@@ -38,7 +40,7 @@ struct TodayView: View {
                     days
                     if settings.enabled && app.scheduler.authorization != .authorized { permission } // the alarm, or the call's backup alarm
                     actions
-                    if let message = app.syncMessage { banner(message) }
+                    if let message = app.syncMessage, !message.hasPrefix("Offline") { banner(message) }
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 4)
