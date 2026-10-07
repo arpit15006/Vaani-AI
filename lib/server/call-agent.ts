@@ -91,6 +91,7 @@ const WORKING: Record<string, string> = {
   reach_outs: "Checking your conversations.",
   change_day: "Working out new times.",
   track_promise: "Noting that.",
+  upcoming_birthdays: "Checking birthdays.",
   remind_at_place: "Setting that up.",
   list_place_reminders: "Checking.",
   cancel_place_reminder: "Cancelling it.",

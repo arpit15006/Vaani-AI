@@ -161,7 +161,7 @@ export interface PushSubDoc {
   expiresAt: Date
 }
 
-export type NoticeKind = "reply" | "reach_out" | "promise" | "checkin" | "place"
+export type NoticeKind = "reply" | "reach_out" | "promise" | "checkin" | "place" | "birthday" | "wrapup" | "travel" | "focus"
 
 /** Something Vaani told the user on her own; _id is "<sessionId>:<kind>:<key>", so each is told once. */
 export interface NoticeDoc {
@@ -369,7 +369,7 @@ export interface CallFollowUps {
 
 /** Something that needs the user's attention today, for the cards on the call screen. */
 export interface AttentionItem {
-  kind: "urgent" | "meeting_email" | "clash" | "soon" | "back_to_back" | "approval" | "phishing" | "reply" | "promise"
+  kind: "urgent" | "meeting_email" | "clash" | "soon" | "back_to_back" | "approval" | "phishing" | "reply" | "promise" | "birthday" | "travel"
   title: string
   detail: string
 }

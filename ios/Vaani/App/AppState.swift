@@ -52,6 +52,8 @@ final class AppState {
     private(set) var places: [SavedPlace] = AppState.storedPlaces
     /// Reminders waiting for a place, from the server.
     private(set) var placeReminders: [PlaceReminder] = []
+    /// Birthdays in the next week: on Today.
+    private(set) var birthdays: [BirthdayItem] = []
     /// After-meeting check-ins ("How did it go?") are on.
     private(set) var checkinsEnabled = UserDefaults.standard.object(forKey: "vaani.checkins") as? Bool ?? true
     /// A check-in that was tapped: Talk opens the chat with this question asked.
@@ -173,6 +175,7 @@ final class AppState {
         notices = []
         promises = []
         placeReminders = []
+        birthdays = []
         Task { await Self.removeArmedPlaceReminders() }
         UserDefaults.standard.removeObject(forKey: "vaani.noticesSeenAt")
         UserDefaults.standard.removeObject(forKey: "vaani.dismissedNotices")
@@ -257,6 +260,7 @@ final class AppState {
         await loadPromises()
         await syncPlaceReminders()
         await scheduleCheckins()
+        if let b = try? await api.birthdays(), isPaired { birthdays = b }
     }
 
     // MARK: After-meeting check-ins

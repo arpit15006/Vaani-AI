@@ -64,6 +64,12 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(prep|prepare|brief(ing)?|ready for|get ready|context for|before (my|the) (meeting|call|review|1:1))\b/i,
     devanagari: /तैयारी|तैयार कर|तयारी|प्रेप|ब्रीफ/,
   },
+  // Birthdays from contacts.
+  {
+    tools: ["upcoming_birthdays"],
+    when: /\b(birthdays?|b'?days?|bday|janamdin|janmadin)\b/i,
+    devanagari: /जन्मदिन|बर्थडे|वाढदिवस/,
+  },
   // A reminder for a place, not a time: "when I get home", "jab office pahunchu".
   {
     tools: ["remind_at_place", "list_place_reminders", "cancel_place_reminder"],

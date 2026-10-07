@@ -81,6 +81,8 @@ export interface ToolDeps {
     list: (who?: "me" | "them") => Promise<{ id: string; who: string; line: string }[]>
     set: (id: string, status: "done" | "dropped" | "open") => Promise<boolean>
   }
+  /** Birthdays coming up, from Google Contacts. */
+  birthdays?: (days: number) => Promise<{ name: string; when: string; turns?: number; whatsappUrl?: string; email?: string }[]>
   /** Reminders for when the user reaches or leaves a place (the iPhone app reminds). */
   places?: {
     add: (p: { place: string; text: string; on: "arrive" | "leave" }) => Promise<{ id: string; phone: boolean; known: boolean; places: string[] }>
@@ -583,6 +585,16 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
           provider: r.provider,
           results: r.results.map((x) => ({ title: x.title, url: x.url, published: x.published, snippet: untrusted(x.snippet) })),
         }
+      },
+    }),
+
+    upcoming_birthdays: tool({
+      description: 'Birthdays in the next days, from Google Contacts ("any birthdays this week?", "when is Priya\'s birthday?"). Each has a ready WhatsApp wish link when there\'s a number; to email a wish, use send_email.',
+      inputSchema: z.object({ days: z.number().int().min(0).max(60).default(7) }),
+      execute: async ({ days }) => {
+        if (!deps.birthdays) return { unavailable: "Birthdays come from Google Contacts: connect Google first." }
+        const found = await deps.birthdays(days)
+        return found.length ? { birthdays: found } : { birthdays: [], note: `No birthdays saved in your contacts for the next ${days} days.` }
       },
     }),
 

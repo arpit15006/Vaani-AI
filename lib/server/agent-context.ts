@@ -14,6 +14,7 @@ import { computeDayPlan } from "@/lib/agent/day-plan"
 import { nowLocal } from "@/lib/time"
 import { addPromise, listPromises, promiseLine, setPromise } from "./promises"
 import { activePlaceReminders, addPlaceReminder, setPlaceReminder } from "./places"
+import { birthdaysFor, whenSaid } from "./birthdays"
 import { webSearch } from "@/lib/search"
 import { detectLang, LANGS, type LangCode } from "@/lib/voice/languages"
 import { isHinglish } from "@/lib/voice/speech"
@@ -64,6 +65,7 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
         }),
       ),
     weather: (city, days) => cached(db, cacheKey("weather", { city, days }), 30 * MINUTE, () => getWeather(city, days)),
+    birthdays: async (days) => (await birthdaysFor(db, session, days)).map((b) => ({ name: b.name, when: whenSaid(b), date: b.date, ...(b.turns && { turns: b.turns }), ...(b.whatsappUrl && { whatsappUrl: b.whatsappUrl }), ...(b.email && { email: b.email }) })),
     places: {
       add: async (p) => {
         const r = await addPlaceReminder(db, session, p)

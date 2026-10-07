@@ -265,6 +265,12 @@ struct VaaniAPI: Sendable {
         _ = try await request("POST", "api/places", body: Body(id: id, status: status), timeout: 15) as Out
     }
 
+    /// Birthdays in the next week, each with a wish ready.
+    func birthdays() async throws -> [BirthdayItem] {
+        let out: BirthdayList = try await request("GET", "api/birthdays", timeout: 15)
+        return out.birthdays
+    }
+
     /// After-meeting check-ins: on or off, and today's meetings with others still to end.
     func checkins() async throws -> CheckinPlan {
         try await request("GET", "api/checkins", timeout: 15)

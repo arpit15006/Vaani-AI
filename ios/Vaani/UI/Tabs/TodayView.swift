@@ -29,6 +29,7 @@ struct TodayView: View {
                     }
                     if !app.shownNotices.isEmpty { updates }
                     if !app.promises.isEmpty { promisesCard }
+                    if !app.birthdays.isEmpty { birthdaysCard }
                     if app.usesSampleData { sampleData }
                     if let plan = app.suggestion(at: clock), settings.enabled {
                         SmartWakeCard(plan: plan)
@@ -151,6 +152,46 @@ struct TodayView: View {
                     }
                     .buttonStyle(.glass)
                     .accessibilityHint("Vaani shows replies and updates as notifications when the app isn't open")
+                }
+            }
+        }
+    }
+
+    // MARK: Birthdays
+
+    /// Birthdays this week (from Google Contacts), with the wish ready on WhatsApp.
+    private var birthdaysCard: some View {
+        Card(padding: 20) {
+            VStack(alignment: .leading, spacing: 12) {
+                Eyebrow(text: "Birthdays")
+                ForEach(app.birthdays.prefix(4)) { b in
+                    HStack(spacing: 12) {
+                        Image(systemName: "gift.fill")
+                            .scaledSystemFont(14)
+                            .foregroundStyle(Theme.live)
+                            .frame(minWidth: 30, minHeight: 30)
+                            .background(Circle().fill(Theme.raised))
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(b.name).font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text)
+                            Text("\(b.when.prefix(1).uppercased())\(b.when.dropFirst())\(b.turns.map { " · turning \($0)" } ?? "")")
+                                .font(Theme.sans(13))
+                                .foregroundStyle(Theme.secondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                        Spacer(minLength: 0)
+                        if let url = b.whatsappUrl, let link = URL(string: url) {
+                            Link(destination: link) {
+                                Text("Wish")
+                                    .font(Theme.sans(14, .semibold))
+                                    .foregroundStyle(Theme.onWhatsApp)
+                                    .padding(.horizontal, 14)
+                                    .frame(minHeight: 44)
+                                    .background(Capsule().fill(Theme.whatsApp))
+                            }
+                            .accessibilityLabel("Wish \(b.name) on WhatsApp")
+                        }
+                    }
                 }
             }
         }

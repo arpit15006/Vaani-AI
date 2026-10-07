@@ -59,6 +59,8 @@ nonisolated struct Briefing: Codable, Equatable, Sendable {
             case "phishing": "exclamationmark.shield.fill"
             case "reply": "arrowshape.turn.up.left.fill"
             case "promise": "hand.raised.fill"
+            case "birthday": "gift.fill"
+            case "travel": "tram.fill"
             default: "sparkle"
             }
         }
@@ -610,6 +612,10 @@ nonisolated struct Notice: Codable, Equatable, Identifiable, Sendable {
         case "promise": "hand.raised.fill"
         case "checkin": "bubble.left.and.text.bubble.right.fill"
         case "place": "mappin.circle.fill"
+        case "birthday": "gift.fill"
+        case "wrapup": "moon.stars.fill"
+        case "travel": "tram.fill"
+        case "focus": "brain.head.profile"
         default: "bell.fill"
         }
     }
@@ -720,4 +726,22 @@ nonisolated struct CheckinPlan: Codable, Sendable {
     }
     let enabled: Bool
     let meetings: [Meeting]
+}
+
+/// A birthday coming up (from Google Contacts), with a wish ready to send.
+nonisolated struct BirthdayItem: Codable, Equatable, Identifiable, Sendable {
+    var id: String { "\(name)-\(date)" }
+    let name: String
+    /// Local "2026-10-09".
+    let date: String
+    /// "today", "tomorrow" or a weekday.
+    let when: String
+    var turns: Int? = nil
+    var email: String? = nil
+    let message: String
+    var whatsappUrl: String? = nil
+}
+
+nonisolated struct BirthdayList: Codable, Sendable {
+    let birthdays: [BirthdayItem]
 }
