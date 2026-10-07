@@ -764,3 +764,9 @@ nonisolated struct UserList: Codable, Equatable, Identifiable, Sendable {
 nonisolated struct UserLists: Codable, Sendable {
     let lists: [UserList]
 }
+
+/// The evening wrap-up: on or off, and its time ("21:00").
+nonisolated struct WrapUpSettings: Codable, Equatable, Sendable {
+    var enabled: Bool
+    var time: String
+}

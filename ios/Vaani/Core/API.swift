@@ -6,6 +6,8 @@ nonisolated extension Notification.Name {
     static let vaaniUnpaired = Notification.Name("vaaniUnpaired")
     /// A "How did it go?" notification was tapped: the chat asks it (object: the question).
     static let vaaniCheckin = Notification.Name("vaaniCheckin")
+    /// The evening wrap-up notification was tapped: it plays on the call screen.
+    static let vaaniWrapUp = Notification.Name("vaaniWrapUp")
 }
 
 /// Talks to the same backend as the website, with the paired device token.
@@ -264,6 +266,15 @@ struct VaaniAPI: Sendable {
         struct Body: Encodable { let id: String; let status: String }
         struct Out: Decodable {}
         _ = try await request("POST", "api/places", body: Body(id: id, status: status), timeout: 15) as Out
+    }
+
+    /// The evening wrap-up: on or off, and when ("21:00").
+    func wrapUp() async throws -> WrapUpSettings {
+        try await request("GET", "api/wrapup", timeout: 15)
+    }
+
+    func setWrapUp(_ s: WrapUpSettings) async throws -> WrapUpSettings {
+        try await request("POST", "api/wrapup", body: s, timeout: 15)
     }
 
     /// Your lists and what's still on them.

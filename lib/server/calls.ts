@@ -24,6 +24,7 @@ import { sendToSession, type Sender } from "./push"
 import { BACKGROUND_DAILY_LIMIT } from "./routines"
 import { repliesSince } from "./replies"
 import { promisesForCall } from "./promises"
+import { isWrapId, wrapUpFor } from "./wrapup"
 import { birthdaysForCall } from "./birthdays"
 import { todoDue } from "./lists"
 import { triageSession } from "./triage"
@@ -520,6 +521,11 @@ export async function briefingForCaller(db: Db, session: SessionDoc, opts: { tim
   let asOfNow = false
   const snooze = opts.date && /^\d{4}-\d{2}-\d{2}~\d{4}$/.test(opts.date) && isDate(opts.date.slice(0, 10)) ? opts.date : null
 
+  // The evening wrap-up ("wrap-2026-10-07"): today's only, made now if it wasn't yet.
+  if (isWrapId(opts.date)) {
+    if (opts.date.slice(5) !== today) throw new CallError("That wrap-up isn't kept any more.", 404)
+    return publicBriefing(await wrapUpFor(db, session, today, now), { ownerName: buildWorkspace(session, timeZone).owner().name })
+  }
   if (isCallbackId(opts.date)) {
     // What she has to say after a call she made for the user: ready the moment the call ended.
     b = await c.findOne({ _id: `${sid}:${opts.date}`, status: "ready" })

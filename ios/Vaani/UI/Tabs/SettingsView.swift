@@ -40,6 +40,13 @@ struct SettingsView: View {
                     Toggle(isOn: Binding(get: { app.checkinsEnabled }, set: { on in Task { await app.setCheckins(on) } })) {
                         Label("After-Meeting Check-Ins", systemImage: "bubble.left.and.text.bubble.right")
                     }
+                    Toggle(isOn: Binding(get: { app.wrapUp.enabled }, set: { on in Task { await app.setWrapUp(WrapUpSettings(enabled: on, time: app.wrapUp.time)) } })) {
+                        Label("Evening Wrap-Up", systemImage: "moon.stars")
+                    }
+                    if app.wrapUp.enabled {
+                        DatePicker("Wrap-Up Time", selection: Binding(get: { Self.date(app.wrapUp.time) }, set: { d in Task { await app.setWrapUp(WrapUpSettings(enabled: true, time: Self.hhmm(d))) } }), displayedComponents: .hourAndMinute)
+                        Button { app.playWrapUp() } label: { Label("Hear Today's Wrap-Up", systemImage: "play.circle") }
+                    }
                 } header: {
                     Text("Reminders").foregroundStyle(Theme.listSecondary)
                 } footer: {
@@ -110,6 +117,20 @@ struct SettingsView: View {
         } message: {
             Text("Vaani stops calling this iPhone, and its alarms, saved briefings and chat are removed from it. Pair again from Vaani on the web.")
         }
+    }
+
+    /// "21:00" as today's date at that time, and back.
+    static func date(_ hhmm: String) -> Date {
+        let p = hhmm.split(separator: ":").compactMap { Int($0) }
+        return Calendar.current.date(bySettingHour: p.first ?? 21, minute: p.count > 1 ? p[1] : 0, second: 0, of: .now) ?? .now
+    }
+
+    static func hhmm(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+        // Evenings only (the server takes 5 PM to 11:30 PM).
+        let h = min(23, max(17, c.hour ?? 21))
+        let m = h == 23 ? min(30, c.minute ?? 0) : (c.minute ?? 0)
+        return String(format: "%02d:%02d", h, m)
     }
 
     // MARK: Account

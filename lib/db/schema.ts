@@ -17,6 +17,8 @@ export interface SessionDoc {
   places?: string[]
   /** After-meeting check-ins ("How did it go?"); on unless turned off. */
   checkins?: boolean
+  /** The evening wrap-up: on unless turned off, at "HH:mm" (default 21:00). */
+  wrapUp?: { enabled: boolean; time: string }
   /** When the Sent folder was last looked through for emails waiting on an answer. */
   sentScanAt?: Date
   /** When the inbox was last looked through for bills. */

@@ -54,6 +54,8 @@ final class AppState {
     private(set) var placeReminders: [PlaceReminder] = []
     /// Birthdays in the next week: on Today.
     private(set) var birthdays: [BirthdayItem] = []
+    /// The evening wrap-up's setting (kept here too, so the daily notification follows it offline).
+    private(set) var wrapUp = AppState.storedWrapUp
     /// Your lists (shopping, to-do...): on Today.
     private(set) var lists: [UserList] = []
     /// After-meeting check-ins ("How did it go?") are on.
@@ -265,6 +267,8 @@ final class AppState {
         await scheduleCheckins()
         if let b = try? await api.birthdays(), isPaired { birthdays = b }
         if let l = try? await api.lists(), isPaired { lists = l }
+        if let w = try? await api.wrapUp(), isPaired { wrapUp = w; Self.storedWrapUp = w }
+        await scheduleWrapUp()
     }
 
     // MARK: After-meeting check-ins
@@ -394,6 +398,53 @@ final class AppState {
         center.removePendingNotificationRequests(withIdentifiers: ids)
     }
 
+    // MARK: Evening wrap-up
+
+    private static var storedWrapUp: WrapUpSettings {
+        get { UserDefaults.standard.data(forKey: "vaani.wrapUp").flatMap { try? JSONDecoder().decode(WrapUpSettings.self, from: $0) } ?? WrapUpSettings(enabled: true, time: "21:00") }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "vaani.wrapUp") }
+    }
+
+    /// A notification every evening at the wrap-up time (scheduled on the phone, so it's on time); tapping it plays the wrap-up.
+    func scheduleWrapUp() async {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ["wrapup-daily"])
+        guard isPaired, !demo, wrapUp.enabled else { return }
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
+        let parts = wrapUp.time.split(separator: ":").compactMap { Int($0) }
+        guard parts.count == 2 else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Your evening wrap-up"
+        content.body = "A minute on today and tomorrow. Tap to hear it."
+        content.sound = .default
+        content.threadIdentifier = "wrapup"
+        let trigger = UNCalendarNotificationTrigger(dateMatching: DateComponents(hour: parts[0], minute: parts[1]), repeats: true)
+        try? await center.add(UNNotificationRequest(identifier: "wrapup-daily", content: content, trigger: trigger))
+    }
+
+    func setWrapUp(_ new: WrapUpSettings) async {
+        let before = wrapUp
+        wrapUp = new
+        do {
+            wrapUp = try await api.setWrapUp(new)
+            Self.storedWrapUp = wrapUp
+            if wrapUp.enabled, notificationsAllowed == .notDetermined { await allowNotifications() }
+            await scheduleWrapUp()
+        } catch {
+            wrapUp = before
+        }
+    }
+
+    /// Plays today's wrap-up on the call screen (from its notification, or the button).
+    func playWrapUp() {
+        guard canStartCall else { return }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        call = CallPresentation(test: false, answered: true, callKit: false, callID: "wrap-\(f.string(from: .now))")
+    }
+
     // MARK: Lists
 
     /// Ticks it off: gone at once, back if the server says no.
@@ -437,7 +488,7 @@ final class AppState {
             UserDefaults.standard.set(newest ?? .now, forKey: seenKey)
             return
         }
-        let new = fresh.filter { ($0.date ?? .distantPast) > seen && !dismissedNotices.contains($0.id) && $0.kind != "checkin" }
+        let new = fresh.filter { ($0.date ?? .distantPast) > seen && !dismissedNotices.contains($0.id) && $0.kind != "checkin" && $0.kind != "wrapup" }
         if let newest, newest > seen { UserDefaults.standard.set(newest, forKey: seenKey) }
         guard !new.isEmpty, notificationsAllowed == .authorized || notificationsAllowed == .provisional,
               UIApplication.shared.applicationState != .active else { return }
@@ -904,6 +955,9 @@ final class LocationFetcher: NSObject, CLLocationManagerDelegate {
 /// "How did it go?" opens the chat with the question asked.
 final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationRouter()
+    /// A tap that came before the screens were listening (the app opened from it): picked up once it's active.
+    static var pendingWrapUp = false
+    static var pendingCheckin: String?
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         [.banner, .sound, .list]
@@ -911,7 +965,17 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let id = response.notification.request.identifier
+        if id == "wrapup-daily" {
+            await MainActor.run {
+                Self.pendingWrapUp = true
+                NotificationCenter.default.post(name: .vaaniWrapUp, object: nil)
+            }
+            return
+        }
         guard id.hasPrefix("checkin-"), let question = response.notification.request.content.userInfo["question"] as? String else { return }
-        await MainActor.run { NotificationCenter.default.post(name: .vaaniCheckin, object: question) }
+        await MainActor.run {
+            Self.pendingCheckin = question
+            NotificationCenter.default.post(name: .vaaniCheckin, object: question)
+        }
     }
 }

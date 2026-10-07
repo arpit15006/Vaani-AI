@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, type ReactNode } from "react"
-import { Brain, ChevronDown, Gift, ListTodo, Handshake, MapPin, MessageCircleQuestion, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
+import { Brain, ChevronDown, Gift, ListTodo, Moon, Handshake, MapPin, MessageCircleQuestion, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
 import { ConnectPanel } from "./connect-panel"
 import { MemoryPanel } from "./memory-panel"
 import { RoutinesPanel } from "./routines-panel"
@@ -14,6 +14,7 @@ import { PlacesPanel } from "./places-panel"
 import { CheckinsToggle } from "./checkins-toggle"
 import { BirthdaysPanel } from "./birthdays-panel"
 import { ListsPanel } from "./lists-panel"
+import { WrapUpSetting } from "./wrapup-setting"
 import type { DemoState } from "@/lib/workspace/types"
 import { cn } from "@/lib/utils"
 import { VAANI_VERSION } from "@/lib/site/version"
@@ -119,6 +120,9 @@ export function AgentPanel({
     <div className="space-y-5">
       <CollapsibleSection id="morning-call" icon={PhoneCall} title="Morning call" hint="Vaani calls you with your briefing at the time you choose, on your iPhone or this browser.">
         <MorningCallPanel />
+      </CollapsibleSection>
+      <CollapsibleSection id="wrapup" icon={Moon} title="Evening wrap-up" defaultOpen={false}>
+        <WrapUpSetting />
       </CollapsibleSection>
       <CollapsibleSection id="calls" icon={MessagesSquare} title="Conversations she has for you" hint="Ask in chat: 'reach out to Priya about tomorrow'. She sends a link by email or WhatsApp, and shows you what she'll say first.">
         <CallsPanel version={memoryVersion} />

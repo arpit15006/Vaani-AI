@@ -22,11 +22,13 @@ struct VaaniApp: App {
                 .environment(app)
                 .tint(Theme.text)
                 .onReceive(NotificationCenter.default.publisher(for: .vaaniCallRequested)) { _ in app.takeCallRequest() }
-                .onReceive(NotificationCenter.default.publisher(for: .vaaniCheckin)) { note in app.pendingCheckin = note.object as? String }
+                .onReceive(NotificationCenter.default.publisher(for: .vaaniCheckin)) { _ in takeNotificationTaps() }
+                .onReceive(NotificationCenter.default.publisher(for: .vaaniWrapUp)) { _ in takeNotificationTaps() }
                 .onChange(of: phase) { _, now in
                     if now == .background { app.scheduleBriefingDownload() }
                     guard now == .active else { return }
                     app.takeCallRequest()
+                    takeNotificationTaps()
                     BriefingStore.shared.prune()
                     Task {
                         await app.refresh()
@@ -43,6 +45,20 @@ struct VaaniApp: App {
             // News since the last look ("Yagnik replied"), shown as notifications.
             await app.loadNotices()
             await app.scheduleBriefingDownload()
+        }
+    }
+}
+
+extension VaaniApp {
+    /// A tapped "How did it go?" or wrap-up: acted on once, whether the app was open or opened by it.
+    func takeNotificationTaps() {
+        if NotificationRouter.pendingWrapUp {
+            NotificationRouter.pendingWrapUp = false
+            app.playWrapUp()
+        }
+        if let q = NotificationRouter.pendingCheckin {
+            NotificationRouter.pendingCheckin = nil
+            app.pendingCheckin = q
         }
     }
 }
