@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { Loader2, MapPin, X } from "lucide-react"
+import { Skeleton } from "./skeleton"
 
 interface PlaceReminder {
   id: string
@@ -38,7 +39,7 @@ export function PlacesPanel({ version }: { version: number }) {
     else setError("Couldn't cancel that. Try again.")
   }
 
-  if (!data) return <p className="text-xs text-muted-foreground">Loading…</p>
+  if (!data) return <Skeleton rows={2} />
   return (
     <div className="space-y-2 text-sm">
       <p className="text-xs text-muted-foreground">

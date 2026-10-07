@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { cn } from "@/lib/utils"
+import { Skeleton } from "./skeleton"
 
 /** The weekly spending summary from bank and UPI alerts: off unless turned on. */
 export function MoneySetting() {
@@ -24,7 +25,7 @@ export function MoneySetting() {
       setError(true)
     }
   }
-  if (!state) return <p className="text-xs text-muted-foreground">Loading…</p>
+  if (!state) return <Skeleton rows={1} />
   return (
     <div className="flex items-center justify-between gap-3 text-sm">
       <p className="text-xs text-muted-foreground">

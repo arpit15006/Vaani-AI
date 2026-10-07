@@ -234,6 +234,10 @@ export function VaaniChat() {
   return (
     <div className="app-backdrop relative flex h-dvh flex-col pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
       <div aria-hidden className="app-grid pointer-events-none absolute inset-x-0 top-0 h-80" />
+      <a href="#composer" className="sr-only z-50 rounded-full bg-background px-3 py-2 text-sm font-medium shadow focus:not-sr-only focus:absolute focus:top-2 focus:left-2">
+        Skip to message box
+      </a>
+
       <header className="relative z-10 flex min-h-14 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background/70 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-xl sm:px-5">
         <Link href="/" aria-label="Vaani home" className="flex shrink-0 items-center gap-2.5 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4">
           <VaaniMark className="size-7" />
@@ -527,6 +531,21 @@ function ChatPane({
       })
     },
   })
+  // A finished reply, read once by screen readers (the streaming words would be read piece by piece).
+  const [replyAnnounced, setReplyAnnounced] = useState("")
+  const wasStreaming = useRef(false)
+  useEffect(() => {
+    if (status === "streaming" || status === "submitted") {
+      wasStreaming.current = true
+      return
+    }
+    if (!wasStreaming.current || status !== "ready") return
+    wasStreaming.current = false
+    const last = messages.at(-1)
+    if (last?.role !== "assistant") return
+    const text = last.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ").replace(/[*_#`>]/g, "").trim()
+    if (text) setReplyAnnounced(`Vaani: ${text.slice(0, 600)}`)
+  }, [status, messages])
 
   // "Plan your week?" (Sunday's notification) opens /chat?ask=plan: the request is made for them.
   useEffect(() => {
@@ -923,7 +942,10 @@ function ChatPane({
         />
       )}
       <div className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={scrollRef} onScroll={onScroll} className="relative flex-1 overflow-y-auto">
+      <div className="sr-only" aria-live="polite">
+        {replyAnnounced}
+      </div>
+      <div ref={scrollRef} onScroll={onScroll} aria-busy={busy} className="relative flex-1 overflow-y-auto">
         <div ref={contentRef} className={cn("mx-auto flex max-w-3xl flex-col gap-7 px-4 py-8 sm:px-6", messages.length === 0 && "min-h-full")}>
           <BriefingCard timeZone={timeZone} lang={language === "hi" ? "hi" : "en"} onListen={listenTo} />
           {messages.length === 0 && (
@@ -1225,6 +1247,7 @@ function ChatPane({
           </Button>
           <textarea
             ref={inputRef}
+            id="composer"
             aria-label="Message Vaani"
             value={input}
             onChange={(e) => setInput(e.target.value)}

@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { Skeleton } from "./skeleton"
 
 /** Finding files: email attachments always; Google Drive once the user allows it (names and links only, read-only). */
 export function FilesPanel() {
@@ -11,7 +12,7 @@ export function FilesPanel() {
       .catch(() => null)
       .then((d) => setState(d ?? { connected: false, drive: false }))
   }, [])
-  if (!state) return <p className="text-xs text-muted-foreground">Loading…</p>
+  if (!state) return <Skeleton rows={1} />
   return (
     <div className="space-y-2 text-xs text-muted-foreground">
       <p>Ask: &ldquo;Find the PDF Rahul sent about the contract.&rdquo; Vaani searches your email attachments{state.drive ? " and Google Drive" : ""}, with a link to open each.</p>

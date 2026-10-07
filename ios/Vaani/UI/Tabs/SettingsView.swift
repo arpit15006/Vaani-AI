@@ -247,12 +247,8 @@ struct AssistantSettingsView: View {
             }
 
             Section {
-                if let kinds = app.notify.kinds {
-                    ForEach(kinds) { k in
-                        Toggle(k.label, isOn: Binding(get: { app.notify.notifies(k.id) }, set: { on in save { $0.off = on ? $0.off.filter { $0 != k.id } : $0.off + [k.id] } }))
-                    }
-                } else {
-                    Text("Loading\u{2026}").foregroundStyle(Theme.listSecondary)
+                ForEach(app.notify.kinds ?? NotifyPrefs.defaultKinds) { k in
+                    Toggle(k.label, isOn: Binding(get: { app.notify.notifies(k.id) }, set: { on in save { $0.off = on ? $0.off.filter { $0 != k.id } : $0.off + [k.id] } }))
                 }
             } header: {
                 Text("Notify Me About").foregroundStyle(Theme.listSecondary)

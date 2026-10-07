@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react"
 import { Check, Loader2, Plus, X } from "lucide-react"
+import { Skeleton } from "./skeleton"
 
 interface List {
   list: string
@@ -40,7 +41,7 @@ export function ListsPanel({ version }: { version: number }) {
     if (text.trim() && (await post({ list: target, text }))) setText("")
   }
 
-  if (!lists) return <p className="text-xs text-muted-foreground">Loading…</p>
+  if (!lists) return <Skeleton rows={2} />
   const names = [...new Set(["to-do", "shopping", ...lists.map((l) => l.list)])]
   return (
     <div className="space-y-3 text-sm">

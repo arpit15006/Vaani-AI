@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { Gift, Mail } from "lucide-react"
+import { Skeleton } from "./skeleton"
 
 interface PublicBirthday {
   name: string
@@ -22,7 +23,7 @@ export function BirthdaysPanel({ version }: { version: number }) {
       .catch(() => null)
       .then((d) => setList(d?.birthdays ?? []))
   }, [version])
-  if (!list) return <p className="text-xs text-muted-foreground">Loading…</p>
+  if (!list) return <Skeleton rows={2} />
   if (!list.length)
     return (
       <p className="rounded-2xl border border-dashed border-border/80 px-4 py-4 text-center text-xs leading-relaxed text-muted-foreground">

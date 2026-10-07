@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { cn } from "@/lib/utils"
+import { Skeleton } from "./skeleton"
 
 /** The evening wrap-up: on or off, and when. */
 export function WrapUpSetting() {
@@ -23,7 +24,7 @@ export function WrapUpSetting() {
       setError(((await res?.json().catch(() => null)) as { error?: string } | null)?.error ?? "Couldn't change that. Try again.")
     }
   }
-  if (!state) return <p className="text-xs text-muted-foreground">Loading…</p>
+  if (!state) return <Skeleton rows={1} />
   return (
     <div className="space-y-2 text-sm">
       <p className="text-xs text-muted-foreground">A minute each evening: what happened today, what&apos;s still waiting, and how tomorrow starts. Answer it to move things.</p>

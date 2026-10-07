@@ -76,11 +76,19 @@ struct PeopleView: View {
                     .padding(.vertical, 4)
                     .listRowBackground(Theme.rowFill)
                 } else if app.voice == nil {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text("Checking…").font(Theme.sans(15)).foregroundStyle(Theme.secondary)
+                    // The shape of what's coming, not a spinner; VoiceOver hears "Loading conversations" once.
+                    ForEach(0..<2, id: \.self) { i in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Priya Sharma about tomorrow").font(Theme.sans(16, .semibold))
+                            Text("Talked yesterday, a change waits").font(Theme.sans(14))
+                        }
+                        .padding(.vertical, 4)
+                        .redacted(reason: .placeholder)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Loading conversations")
+                        .accessibilityHidden(i > 0)
+                        .listRowBackground(Theme.rowFill)
                     }
-                    .listRowBackground(Theme.rowFill)
                 } else if let voice = app.voice, !voice.available, conversations.isEmpty {
                     Text(voice.reason ?? "Vaani can't reach people for this account yet.")
                         .font(Theme.sans(15))

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { Loader2, Pause, Play, Repeat, Trash2, Zap } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { Skeleton } from "./skeleton"
 
 interface Routine {
   id: string
@@ -87,7 +88,7 @@ export function RoutinesPanel({ version, onRan }: { version: number; onRan?: () 
     }
   }
 
-  if (routines === null) return <p className="rounded-2xl border border-dashed border-border/80 px-4 py-4 text-center text-xs leading-relaxed text-muted-foreground">Loading…</p>
+  if (routines === null) return <Skeleton rows={2} />
   if (routines.length === 0) {
     return (
       <p className="rounded-2xl border border-dashed border-border/80 px-4 py-4 text-center text-xs leading-relaxed text-muted-foreground">

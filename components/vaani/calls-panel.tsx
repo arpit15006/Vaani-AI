@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { ChevronDown, Link2, Loader2, Phone, Plus, Trash2, UserRound } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { Skeleton } from "./skeleton"
 
 type CallStatus = "queued" | "calling" | "done" | "no_answer" | "voicemail" | "failed"
 type OutcomeKind = "agreed" | "reschedule" | "declined" | "message_left" | "callback_later" | "no_answer" | "unknown"
@@ -387,7 +388,7 @@ export function CallsPanel({ version = 0 }: { version?: number }) {
   }
 
   if (!overview) {
-    if (!loadError) return <p className="rounded-2xl border border-dashed border-border/80 px-4 py-4 text-center text-xs leading-relaxed text-muted-foreground">Loading…</p>
+    if (!loadError) return <Skeleton rows={2} />
     return (
       <div className="flex items-center gap-3 text-sm">
         <p className="text-destructive">Couldn&apos;t load your calls.</p>
@@ -427,7 +428,7 @@ export function CallsPanel({ version = 0 }: { version?: number }) {
         </div>
 
         {contacts === null ? (
-          <p className="text-xs text-muted-foreground">Loading…</p>
+          <Skeleton rows={2} />
         ) : contacts.length === 0 && !adding ? (
           <p className="rounded-2xl border border-dashed border-border/80 px-4 py-4 text-center text-xs leading-relaxed text-muted-foreground">
             Add someone, or just ask in chat: Vaani also finds emails and numbers in your Google contacts.

@@ -7,6 +7,7 @@ import { Loader2, PhoneCall, Smartphone, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { PUSH_CHANGED_EVENT } from "./use-reminders"
+import { Skeleton } from "./skeleton"
 
 interface Settings {
   enabled: boolean
@@ -285,7 +286,7 @@ export function MorningCallPanel() {
   }
 
   if (!settings) {
-    if (!loadError) return <p className="text-sm text-muted-foreground">Loading…</p>
+    if (!loadError) return <Skeleton rows={1} />
     return (
       <div className="flex items-center gap-3 text-sm">
         <p className="text-destructive">Couldn&apos;t load your morning call settings.</p>

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { Check, Loader2, RotateCcw, X } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { Skeleton } from "./skeleton"
 
 interface PublicPromise {
   id: string
@@ -56,7 +57,7 @@ export function PromisesPanel({ version }: { version: number }) {
     } else setError("Couldn't update that. Try again.")
   }
 
-  if (!items) return <p className="text-xs text-muted-foreground">Loading…</p>
+  if (!items) return <Skeleton rows={2} />
   if (!items.length)
     return (
       <p className="rounded-2xl border border-dashed border-border/80 px-4 py-4 text-center text-xs leading-relaxed text-muted-foreground">

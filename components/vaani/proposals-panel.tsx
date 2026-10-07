@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import type { DemoState } from "@/lib/workspace/types"
 import { cn } from "@/lib/utils"
 import { closeWhatsAppTab, openWhatsAppTab, sendToWhatsAppTab } from "@/lib/whatsapp-window"
+import { Skeleton } from "./skeleton"
 
 export interface Proposal {
   id: string
@@ -129,7 +130,7 @@ export function ProposalsPanel({ state, onWorkspace }: { state: ReturnType<typeo
     if (data.workspace && onWorkspace) onWorkspace(data.workspace)
   }
 
-  if (proposals === null) return <p className="rounded-2xl border border-dashed border-border/80 px-4 py-4 text-center text-xs leading-relaxed text-muted-foreground">Loading…</p>
+  if (proposals === null) return <Skeleton rows={2} />
   if (proposals.length === 0) {
     return <p className="rounded-2xl border border-dashed border-border/80 px-4 py-4 text-center text-xs leading-relaxed text-muted-foreground">Nothing waiting. When a routine, inbox triage or a connected app wants to change something, it shows up here for your OK.</p>
   }

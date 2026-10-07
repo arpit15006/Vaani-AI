@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { Brain, Check, Pencil, Trash2, X } from "lucide-react"
+import { Skeleton } from "./skeleton"
 
 interface Memory {
   id: string
@@ -56,7 +57,7 @@ export function MemoryPanel({ version }: { version: number }) {
     }
   }
 
-  if (memories === null) return <p className="rounded-2xl border border-dashed border-border/80 px-4 py-4 text-center text-xs leading-relaxed text-muted-foreground">Loading…</p>
+  if (memories === null) return <Skeleton rows={2} />
   if (memories.length === 0) {
     return (
       <p className="rounded-2xl border border-dashed border-border/80 px-4 py-4 text-center text-xs leading-relaxed text-muted-foreground">
