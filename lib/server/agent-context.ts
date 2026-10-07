@@ -21,6 +21,7 @@ import { publicTrip, upcomingTrips } from "./trips"
 import { addNote, recall } from "./notes"
 import { DRIVE_SCOPE } from "@/lib/google/oauth"
 import { spending } from "./money"
+import { addReminder, cancelReminder, describeReminder, listReminders } from "./reminders"
 import { collections } from "@/lib/db/mongo"
 import { waLink } from "@/lib/voice/whatsapp"
 import { webSearch } from "@/lib/search"
@@ -83,6 +84,14 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
         return { files: [...mail, ...files].slice(0, 10), drive }
       },
     }),
+    reminders: {
+      add: async (r) => {
+        const doc = await addReminder(db, sessionId, r)
+        return { id: doc._id, when: describeReminder(doc) }
+      },
+      list: async () => (await listReminders(db, sessionId)).map((r) => ({ id: r._id, text: r.text, when: describeReminder(r) })),
+      cancel: (id) => cancelReminder(db, sessionId, id),
+    },
     notes: {
       add: async (n) => ({ id: (await addNote(db, session, { ...n, source: "chat" }))._id }),
       recall: (query) => recall(db, sessionId, query),

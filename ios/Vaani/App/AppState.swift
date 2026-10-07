@@ -274,6 +274,7 @@ final class AppState {
         if let l = try? await api.lists(), isPaired { lists = l }
         if let w = try? await api.wrapUp(), isPaired { wrapUp = w; Self.storedWrapUp = w }
         if let m = try? await api.moneySummary(), isPaired { moneySummary = m }
+        if let r = try? await api.reminders(), isPaired { await scheduleReminders(r) }
         await scheduleWrapUp()
         if let t = try? await api.trips(), isPaired {
             trips = t
@@ -461,6 +462,39 @@ final class AppState {
         call = CallPresentation(test: false, answered: true, callKit: false, callID: "wrap-\(f.string(from: .now))")
     }
 
+    // MARK: Repeating reminders
+
+    /// Each reminder at each of its times (on its days), repeating, with Done and Snooze. Made again on
+    /// every refresh, so a cancelled or changed one follows. iOS keeps 64 waiting in all: these take at most 40.
+    func scheduleReminders(_ reminders: [RepeatingReminder]) async {
+        let center = UNUserNotificationCenter.current()
+        let old = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("rem-") }
+        center.removePendingNotificationRequests(withIdentifiers: old)
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
+        var count = 0
+        for r in reminders {
+            for t in r.times {
+                let p = t.split(separator: ":").compactMap { Int($0) }
+                guard p.count == 2 else { continue }
+                // iOS weekdays are 1 (Sunday) to 7.
+                for day in r.days.isEmpty ? [nil] : r.days.map({ Optional($0 + 1) }) {
+                    guard count < 40 else { return }
+                    let content = UNMutableNotificationContent()
+                    content.title = "Reminder"
+                    content.body = r.text
+                    content.sound = .default
+                    content.categoryIdentifier = NotificationRouter.reminderCategory
+                    content.threadIdentifier = "reminder"
+                    var when = DateComponents(hour: p[0], minute: p[1])
+                    when.weekday = day
+                    try? await center.add(UNNotificationRequest(identifier: "rem-\(r.id)-\(t)-\(day ?? 0)", content: content, trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: true)))
+                    count += 1
+                }
+            }
+        }
+    }
+
     // MARK: Trips
 
     /// A reminder before each trip leaves, scheduled on the phone so it's on time (the server's own is for browsers).
@@ -528,7 +562,7 @@ final class AppState {
             UserDefaults.standard.set(newest ?? .now, forKey: seenKey)
             return
         }
-        let new = fresh.filter { ($0.date ?? .distantPast) > seen && !dismissedNotices.contains($0.id) && $0.kind != "checkin" && $0.kind != "wrapup" && !($0.kind == "travel" && $0.id.hasSuffix(":remind")) }
+        let new = fresh.filter { ($0.date ?? .distantPast) > seen && !dismissedNotices.contains($0.id) && $0.kind != "checkin" && $0.kind != "wrapup" && $0.kind != "reminder" && !($0.kind == "travel" && $0.id.hasSuffix(":remind")) }
         if let newest, newest > seen { UserDefaults.standard.set(newest, forKey: seenKey) }
         guard !new.isEmpty, notificationsAllowed == .authorized || notificationsAllowed == .provisional,
               UIApplication.shared.applicationState != .active else { return }
@@ -997,6 +1031,14 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationRouter()
     /// A tap that came before the screens were listening (the app opened from it): picked up once it's active.
     static var pendingWrapUp = false
+    static let reminderCategory = "VAANI_REMINDER"
+
+    /// The buttons on Vaani's notifications: Done and Snooze on a reminder.
+    static func registerCategories() {
+        let done = UNNotificationAction(identifier: "DONE", title: "Done")
+        let snooze = UNNotificationAction(identifier: "SNOOZE", title: "Snooze 10 Minutes")
+        UNUserNotificationCenter.current().setNotificationCategories([UNNotificationCategory(identifier: reminderCategory, actions: [done, snooze], intentIdentifiers: [])])
+    }
     static var pendingCheckin: String?
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
@@ -1005,6 +1047,18 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let id = response.notification.request.identifier
+        // Snooze: the same reminder again in ten minutes (Done just clears it).
+        if response.actionIdentifier == "SNOOZE" {
+            let content = response.notification.request.content
+            let again = UNMutableNotificationContent()
+            again.title = content.title
+            again.body = content.body
+            again.sound = .default
+            again.categoryIdentifier = content.categoryIdentifier
+            try? await center.add(UNNotificationRequest(identifier: "snooze-\(UUID().uuidString)", content: again, trigger: UNTimeIntervalNotificationTrigger(timeInterval: 600, repeats: false)))
+            return
+        }
+        if response.actionIdentifier == "DONE" { return }
         if id == "wrapup-daily" {
             await MainActor.run {
                 Self.pendingWrapUp = true

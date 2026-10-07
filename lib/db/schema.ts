@@ -167,7 +167,7 @@ export interface PushSubDoc {
   expiresAt: Date
 }
 
-export type NoticeKind = "reply" | "reach_out" | "promise" | "checkin" | "place" | "birthday" | "wrapup" | "travel" | "focus" | "money"
+export type NoticeKind = "reply" | "reach_out" | "promise" | "checkin" | "place" | "birthday" | "wrapup" | "travel" | "focus" | "money" | "reminder" | "delivery" | "plan" | "keep_in_touch"
 
 /** Something Vaani told the user on her own; _id is "<sessionId>:<kind>:<key>", so each is told once. */
 export interface NoticeDoc {
@@ -615,6 +615,22 @@ export interface PromiseDoc {
   nudgeProposalId?: string
   createdAt: Date
   updatedAt: Date
+  expiresAt: Date
+}
+
+/** A repeating reminder for the user: at a time, or every N minutes between two times, on some days. */
+export interface ReminderDoc {
+  _id: string
+  sessionId: string
+  text: string
+  /** 0 Sunday ... 6 Saturday; empty for every day. */
+  days: number[]
+  time?: string
+  everyMinutes?: number
+  from?: string
+  to?: string
+  enabled: boolean
+  createdAt: Date
   expiresAt: Date
 }
 

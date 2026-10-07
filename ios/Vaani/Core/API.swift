@@ -268,6 +268,12 @@ struct VaaniAPI: Sendable {
         _ = try await request("POST", "api/places", body: Body(id: id, status: status), timeout: 15) as Out
     }
 
+    /// Repeating reminders, to schedule here.
+    func reminders() async throws -> [RepeatingReminder] {
+        let out: ReminderList = try await request("GET", "api/reminders", timeout: 15)
+        return out.reminders
+    }
+
     /// What's next and what's due, in a sentence and as data.
     func glance() async throws -> Glance {
         try await request("GET", "api/glance", timeout: 15)

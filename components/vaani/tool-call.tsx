@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { getToolName, type DynamicToolUIPart, type ToolUIPart } from "ai"
-import { Wallet, FileSearch, Ticket, Gift, MapPin,
+import { Bell, Wallet, FileSearch, Ticket, Gift, MapPin,
   Brain,
   BrainCog,
   CalendarSearch,
@@ -58,6 +58,9 @@ const TOOL_ICONS: Record<string, typeof Mail> = {
   upcoming_birthdays: Gift,
   upcoming_trips: Ticket,
   spending_summary: Wallet,
+  set_reminder: Bell,
+  list_reminders: Bell,
+  cancel_reminder: Bell,
   find_files: FileSearch,
   note_decision: ClipboardList,
   recall_decisions: ClipboardList,

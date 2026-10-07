@@ -81,6 +81,12 @@ export interface ToolDeps {
     list: (who?: "me" | "them") => Promise<{ id: string; who: string; line: string }[]>
     set: (id: string, status: "done" | "dropped" | "open") => Promise<boolean>
   }
+  /** Repeating reminders for the user. */
+  reminders?: {
+    add: (r: { text: string; time?: string; days?: number[]; everyMinutes?: number; from?: string; to?: string }) => Promise<{ id: string; when: string }>
+    list: () => Promise<{ id: string; text: string; when: string }[]>
+    cancel: (id: string) => Promise<boolean>
+  }
   /** Spending from bank and UPI alert emails (worked out on request, never stored). */
   spending?: (days: number) => Promise<{ text: string; total: number; byCategory: { category: string; amount: number }[] }>
   /** Files in email attachments, and in Drive when the user allowed it. */
@@ -613,6 +619,40 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
       },
     }),
 
+    set_reminder: tool({
+      description: 'A reminder that repeats, for the user ("take my tablet at 9 pm every day", "drink water every 2 hours from 9 to 7", "gym Mon/Wed/Fri at 7"). One-off reminders are events; tasks for you to do on a schedule are routines. days: 0 Sunday to 6 Saturday, empty for every day.',
+      inputSchema: z.object({
+        text: z.string().min(2).max(120),
+        time: time.optional().describe("When, for a reminder at one time"),
+        days: z.array(z.number().int().min(0).max(6)).max(7).default([]),
+        everyMinutes: z.number().int().min(15).max(720).optional().describe("For one that repeats through the day"),
+        from: time.optional(),
+        to: time.optional(),
+      }),
+      execute: async (input) => {
+        if (!deps.reminders) throw new Error("Reminders aren't available here")
+        return { set: await deps.reminders.add(input), next: "Say when it goes off. On the iPhone it comes with Done and Snooze." }
+      },
+    }),
+
+    list_reminders: tool({
+      description: "The user's repeating reminders.",
+      inputSchema: z.object({}),
+      execute: async () => {
+        if (!deps.reminders) throw new Error("Reminders aren't available here")
+        return { reminders: await deps.reminders.list() }
+      },
+    }),
+
+    cancel_reminder: tool({
+      description: "Stop a repeating reminder by its id from list_reminders.",
+      inputSchema: z.object({ reminderId: z.string().max(40) }),
+      execute: async ({ reminderId }) => {
+        if (!deps.reminders) throw new Error("Reminders aren't available here")
+        return { cancelled: await deps.reminders.cancel(reminderId) }
+      },
+    }),
+
     spending_summary: tool({
       description: 'How much the user spent ("how much did I spend this week?", "what did I spend on food?"), from bank and UPI alert emails, by category. Say the summary\'s figures as they are.',
       inputSchema: z.object({ days: z.number().int().min(1).max(31).default(7) }),
@@ -864,7 +904,7 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
 
     create_routine: tool({
       description:
-        'Set up a recurring task (user approves first), e.g. "every Friday at 5 summarise my week", "har subah weather batao": the task in the user\'s words. The instruction runs on schedule and the result is sent to the user. Not for one-off reminders (create an event).',
+        'Set up a recurring task for you to do (user approves first), e.g. "every Friday at 5 summarise my week", "har subah weather batao": the task in the user\'s words. The instruction runs on schedule and the result is sent to the user. Not for reminders (one-off: an event; repeating: set_reminder).',
       inputSchema: z.object({
         title: z.string().min(2).max(60),
         instruction: z.string().min(5).max(300).describe("What to do each time, e.g. 'Summarise my meetings this week and email it to me'"),

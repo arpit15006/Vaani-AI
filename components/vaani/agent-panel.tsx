@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, type ReactNode } from "react"
-import { Brain, ChevronDown, FileSearch, Gift, ListTodo, Moon, Wallet, Handshake, MapPin, MessageCircleQuestion, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
+import { Bell, Brain, ChevronDown, FileSearch, Gift, ListTodo, Moon, Wallet, Handshake, MapPin, MessageCircleQuestion, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
 import { ConnectPanel } from "./connect-panel"
 import { MemoryPanel } from "./memory-panel"
 import { RoutinesPanel } from "./routines-panel"
@@ -17,6 +17,7 @@ import { ListsPanel } from "./lists-panel"
 import { WrapUpSetting } from "./wrapup-setting"
 import { FilesPanel } from "./files-panel"
 import { MoneySetting } from "./money-setting"
+import { RemindersPanel } from "./reminders-panel"
 import type { DemoState } from "@/lib/workspace/types"
 import { cn } from "@/lib/utils"
 import { VAANI_VERSION } from "@/lib/site/version"
@@ -137,6 +138,9 @@ export function AgentPanel({
         badge={proposals.pending}
       >
         <ProposalsPanel state={proposals} onWorkspace={onWorkspace} />
+      </CollapsibleSection>
+      <CollapsibleSection id="reminders" icon={Bell} title="Reminders" hint="Ones that repeat: 'my tablet at 9 PM every day'.">
+        <RemindersPanel version={memoryVersion} />
       </CollapsibleSection>
       <CollapsibleSection id="lists" icon={ListTodo} title="Lists" hint="Shopping, to-do, anything. Or just say: 'add milk to my shopping list'.">
         <ListsPanel version={memoryVersion} />

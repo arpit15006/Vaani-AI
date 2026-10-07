@@ -9,6 +9,7 @@ struct VaaniApp: App {
     init() {
         // Taps on Vaani's own notifications ("How did it go?") come here, even from a cold start.
         UNUserNotificationCenter.current().delegate = NotificationRouter.shared
+        NotificationRouter.registerCategories()
     }
 
     var body: some Scene {

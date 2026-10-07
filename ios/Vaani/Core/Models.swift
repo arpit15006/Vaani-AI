@@ -823,3 +823,18 @@ nonisolated struct Glance: Codable, Equatable, Sendable {
     let birthdays: [String]
     let say: String
 }
+
+/// A repeating reminder ("tablet at 9 pm every day"), scheduled on this iPhone.
+nonisolated struct RepeatingReminder: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let text: String
+    /// 0 Sunday ... 6 Saturday; empty for every day.
+    let days: [Int]
+    /// The times of day it goes off ("21:00", or every N minutes between two times).
+    let times: [String]
+    let when: String
+}
+
+nonisolated struct ReminderList: Codable, Sendable {
+    let reminders: [RepeatingReminder]
+}

@@ -6,6 +6,7 @@ import { jsonError } from "@/lib/server/http"
 import { syncCalls } from "@/lib/server/outbound"
 import { checkReplies } from "@/lib/server/replies"
 import { runTripReminders } from "@/lib/server/trips"
+import { runReminders } from "@/lib/server/reminders"
 import { pushConfigured, webPushSender } from "@/lib/server/push"
 
 export const maxDuration = 60
@@ -50,5 +51,7 @@ export async function GET(req: Request) {
   }) : null
   // Trip reminders are time-sensitive: every minute, not every fifteen.
   const trips = await runTripReminders(db).catch(() => 0)
-  return Response.json({ ...(stats ?? { error: "call pass failed" }), outbound, replies, trips }, { status: stats ? 200 : 500 })
+  // Repeating reminders, to the minute, for browsers (the iPhone schedules its own).
+  const reminders = await runReminders(db).catch(() => 0)
+  return Response.json({ ...(stats ?? { error: "call pass failed" }), outbound, replies, trips, reminders }, { status: stats ? 200 : 500 })
 }

@@ -64,6 +64,12 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(prep|prepare|brief(ing)?|ready for|get ready|context for|before (my|the) (meeting|call|review|1:1))\b/i,
     devanagari: /तैयारी|तैयार कर|तयारी|प्रेप|ब्रीफ/,
   },
+  // Repeating reminders for the user.
+  {
+    tools: ["set_reminder", "list_reminders", "cancel_reminder"],
+    when: /\b(remind\w*|reminders?|tablets?|medicines?|meds|pills?|drink water)\b.{0,60}\b(every|daily|each|weekdays?|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|roz|har)\b|\b(every|daily|each)\b.{0,40}\bremind\w*|\breminders?\b/i,
+    devanagari: /रोज़? .{0,30}याद|हर .{0,30}याद|दवा|गोली/,
+  },
   // Spending from bank alerts.
   {
     tools: ["spending_summary"],
