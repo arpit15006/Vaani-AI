@@ -8,6 +8,7 @@ import { ArrowDown, ArrowUp, AudioLines, Undo2, CalendarDays, CloudSun, Globe, M
 import { Button } from "@/components/ui/button"
 import { ThemeToggle } from "@/components/ui/theme-toggle"
 import { UpdatesBell } from "./updates-bell"
+import { AskGallery } from "./ask-gallery"
 import { GoogleConnectPill } from "./google-connect"
 import { BriefingCard } from "./briefing-card"
 import { VaaniHeroOrb, VaaniMark, VaaniOrb } from "./brand"
@@ -956,6 +957,17 @@ function ChatPane({
                   )
                 })}
               </div>
+              <AskGallery
+                google={Boolean(google)}
+                onPick={(text) => {
+                  setInput(text)
+                  requestAnimationFrame(() => {
+                    const el = inputRef.current
+                    el?.focus()
+                    el?.setSelectionRange(text.length, text.length)
+                  })
+                }}
+              />
               <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <ShieldCheck className="size-3.5" />
                 Reads on its own. Every email and change waits for your OK.
