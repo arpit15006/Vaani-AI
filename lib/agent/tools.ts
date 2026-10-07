@@ -91,6 +91,8 @@ export interface ToolDeps {
   spending?: (days: number) => Promise<{ text: string; total: number; byCategory: { category: string; amount: number }[] }>
   /** Files in email attachments, and in Drive when the user allowed it. */
   files?: (query: string, from?: string) => Promise<{ files: import("@/lib/workspace/types").FoundFile[]; drive: boolean }>
+  /** The week ahead, read by code. */
+  week?: () => Promise<import("@/lib/server/week").WeekPlan>
   /** Topics for headlines on the morning call. */
   newsTopics?: { get: () => Promise<string[]>; set: (topics: string[]) => Promise<string[]> }
   /** Bulk mail: who sends it, and unsubscribing (with the user's OK). */
@@ -689,6 +691,15 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
       },
       // File names, subjects and senders are other people's words.
       toModelOutput: ({ output }) => ({ type: "json" as const, value: "files" in output && output.files ? { ...output, files: output.files.map((f) => ({ ...f, title: untrusted(f.title), names: f.names.map(untrusted), ...(f.from && { from: untrusted(f.from) }) })) } : output }),
+    }),
+
+    plan_week: tool({
+      description: '"Plan my week": the next 7 days by code (meetings and hours per day, free blocks, what\'s due, trips, birthdays), crowded days flagged, and prep blocks suggested before each deadline. Walk the user through it briefly, then put the blocks they want (and any moves) on one propose_changes card.',
+      inputSchema: z.object({}),
+      execute: async () => {
+        if (!deps.week) throw new Error("Planning isn't available here")
+        return await deps.week()
+      },
     }),
 
     news_topics: tool({

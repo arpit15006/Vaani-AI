@@ -104,6 +104,7 @@ const WORKING: Record<string, string> = {
   find_files: "Looking for it.",
   read_attachment: "Reading it.",
   news_topics: "Updating that.",
+  plan_week: "Looking at your week.",
   newsletters: "Checking your inbox.",
   unsubscribe: "Setting that up.",
   note_decision: "Noting that.",

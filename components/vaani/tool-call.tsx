@@ -64,6 +64,7 @@ const TOOL_ICONS: Record<string, typeof Mail> = {
   find_files: FileSearch,
   read_attachment: FileSearch,
   news_topics: Globe,
+  plan_week: CalendarDays,
   newsletters: Inbox,
   unsubscribe: Inbox,
   note_decision: ClipboardList,

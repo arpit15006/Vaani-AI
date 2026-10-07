@@ -15,6 +15,7 @@ import { runWrapUps } from "@/lib/server/wrapup"
 import { runFocus } from "@/lib/server/focus"
 import { runTripReminders, runTripScans } from "@/lib/server/trips"
 import { runMoneySummaries } from "@/lib/server/money"
+import { runWeekNudges } from "@/lib/server/week"
 import { runDueRoutines } from "@/lib/server/routines"
 
 export const maxDuration = 60
@@ -77,8 +78,9 @@ export async function GET(req: Request) {
   const trips = await stage("trips", async () => ({ ...(await runTripScans(db, { deadline })), reminded: await runTripReminders(db) }))
   // The week's spending, Sunday evening, for users who turned it on.
   const money = await stage("money", () => runMoneySummaries(db, { deadline }))
+  const week = await stage("week nudge", () => runWeekNudges(db))
   if (!push) return Response.json({ error: "VAPID keys are not configured.", emails, calls }, { status: 503 })
   const routines = await stage("routines", () => runDueRoutines(db, { send: webPushSender, deadline }))
   const background = await stage("background agent", () => runBackgroundAgent(db, { send: webPushSender, deadline }))
-  return Response.json({ emails, reminders, calls, replies, bills, promises, checkins, birthdays, wrapups, focus, trips, money, routines, background })
+  return Response.json({ emails, reminders, calls, replies, bills, promises, checkins, birthdays, wrapups, focus, trips, money, week, routines, background })
 }

@@ -24,6 +24,7 @@ export const TOOL_LABELS: Record<string, string> = {
   find_files: "Searched files",
   read_attachment: "Read the file",
   news_topics: "News topics",
+  plan_week: "Looked at the week",
   newsletters: "Checked newsletters",
   unsubscribe: "Unsubscribe",
   note_decision: "Noted it",

@@ -538,6 +538,15 @@ function ChatPane({
     },
   })
 
+  // "Plan your week?" (Sunday's notification) opens /chat?ask=plan: the request is made for them.
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    if (url.searchParams.get("ask") !== "plan") return
+    url.searchParams.delete("ask")
+    window.history.replaceState(null, "", url.pathname + url.search)
+    void sendMessage({ text: "Plan my week" })
+  }, [sendMessage])
+
   // Tapping "How did the design review go?" opens /chat?checkin=<event>: she asks here, and the answer
   // goes with the meeting's details, so follow-ups reach the right people.
   useEffect(() => {

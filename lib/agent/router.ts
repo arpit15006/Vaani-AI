@@ -70,6 +70,12 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(remind\w*|reminders?|tablets?|medicines?|meds|pills?|drink water)\b.{0,60}\b(every|daily|each|weekdays?|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|roz|har)\b|\b(every|daily|each)\b.{0,40}\bremind\w*|\breminders?\b/i,
     devanagari: /रोज़? .{0,30}याद|हर .{0,30}याद|दवा|गोली/,
   },
+  // The week ahead: a plan for one card.
+  {
+    tools: ["plan_week", "make_plan", "propose_changes"],
+    when: /\b(plan (my|your|the|this|next) week|week ahead|weekly plan|my week look|how('s| is) my week|plan (the )?week)\b/i,
+    devanagari: /हफ्ते की (योजना|प्लानिंग)|पूरे हफ्ते|आने वाला हफ्ता/,
+  },
   // Headlines on the morning call.
   {
     tools: ["news_topics"],

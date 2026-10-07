@@ -277,6 +277,7 @@ final class AppState {
         if let r = try? await api.reminders(), isPaired { await scheduleReminders(r) }
         await refreshTodayWidget()
         await scheduleWrapUp()
+        await scheduleWeekNudge()
         if let t = try? await api.trips(), isPaired {
             trips = t
             await scheduleTripReminders()
@@ -415,6 +416,21 @@ final class AppState {
     private static var storedWrapUp: WrapUpSettings {
         get { UserDefaults.standard.data(forKey: "vaani.wrapUp").flatMap { try? JSONDecoder().decode(WrapUpSettings.self, from: $0) } ?? WrapUpSettings(enabled: true, time: "21:00") }
         set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "vaani.wrapUp") }
+    }
+
+    /// Sunday at 6 pm: "Plan your week?", opening the chat with the offer.
+    func scheduleWeekNudge() async {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ["plan-weekly"])
+        guard isPaired, !demo else { return }
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Plan your week?"
+        content.body = "A minute on the week ahead: busy days, what's due, and time to get it done."
+        content.sound = .default
+        content.userInfo = ["question": "Shall we plan your week? Say yes and I'll go through it: busy days, what's due, and time to get it done."]
+        try? await center.add(UNNotificationRequest(identifier: "plan-weekly", content: content, trigger: UNCalendarNotificationTrigger(dateMatching: DateComponents(hour: 18, minute: 0, weekday: 1), repeats: true)))
     }
 
     /// A notification every evening at the wrap-up time (scheduled on the phone, so it's on time); tapping it plays the wrap-up.
@@ -576,7 +592,7 @@ final class AppState {
             UserDefaults.standard.set(newest ?? .now, forKey: seenKey)
             return
         }
-        let new = fresh.filter { ($0.date ?? .distantPast) > seen && !dismissedNotices.contains($0.id) && $0.kind != "checkin" && $0.kind != "wrapup" && $0.kind != "reminder" && !($0.kind == "travel" && $0.id.hasSuffix(":remind")) }
+        let new = fresh.filter { ($0.date ?? .distantPast) > seen && !dismissedNotices.contains($0.id) && $0.kind != "checkin" && $0.kind != "wrapup" && $0.kind != "reminder" && $0.kind != "plan" && !($0.kind == "travel" && $0.id.hasSuffix(":remind")) }
         if let newest, newest > seen { UserDefaults.standard.set(newest, forKey: seenKey) }
         guard !new.isEmpty, notificationsAllowed == .authorized || notificationsAllowed == .provisional,
               UIApplication.shared.applicationState != .active else { return }
@@ -1082,7 +1098,7 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
             }
             return
         }
-        guard id.hasPrefix("checkin-"), let question = response.notification.request.content.userInfo["question"] as? String else { return }
+        guard id.hasPrefix("checkin-") || id == "plan-weekly", let question = response.notification.request.content.userInfo["question"] as? String else { return }
         await MainActor.run {
             Self.pendingCheckin = question
             NotificationCenter.default.post(name: .vaaniCheckin, object: question)
