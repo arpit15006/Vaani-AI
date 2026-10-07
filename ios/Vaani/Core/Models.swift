@@ -801,3 +801,25 @@ nonisolated struct Trip: Codable, Equatable, Identifiable, Sendable {
 nonisolated struct TripList: Codable, Sendable {
     let trips: [Trip]
 }
+
+/// What's next and what's due (for Siri and the widget).
+nonisolated struct Glance: Codable, Equatable, Sendable {
+    struct Next: Codable, Equatable, Sendable {
+        let title: String
+        let start: String
+        let at: String
+        var location: String? = nil
+    }
+    struct TripSoon: Codable, Equatable, Sendable {
+        let title: String
+        let start: String
+        let line: String
+    }
+    var next: Next? = nil
+    let meetingsLeft: Int
+    let due: [String]
+    let todos: [String]
+    var trip: TripSoon? = nil
+    let birthdays: [String]
+    let say: String
+}

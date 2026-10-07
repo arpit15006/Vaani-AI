@@ -268,6 +268,25 @@ struct VaaniAPI: Sendable {
         _ = try await request("POST", "api/places", body: Body(id: id, status: status), timeout: 15) as Out
     }
 
+    /// What's next and what's due, in a sentence and as data.
+    func glance() async throws -> Glance {
+        try await request("GET", "api/glance", timeout: 15)
+    }
+
+    /// Adds to a list ("shopping", "to-do"...).
+    func addToList(_ text: String, list: String) async throws {
+        struct Body: Encodable { let list: String; let text: String }
+        struct Out: Decodable {}
+        _ = try await request("POST", "api/lists", body: Body(list: list, text: text), timeout: 15) as Out
+    }
+
+    /// The paired API, for Siri (which runs without the app's screens): nil when not paired.
+    static var paired: VaaniAPI? {
+        guard let token = Keychain.read("token") else { return nil }
+        let server = Keychain.read("server").flatMap(URL.init(string:)) ?? defaultServer
+        return VaaniAPI(server: server, token: token)
+    }
+
     /// Trains, flights and shows coming up (from your email).
     func trips() async throws -> [Trip] {
         let out: TripList = try await request("GET", "api/trips", timeout: 15)
