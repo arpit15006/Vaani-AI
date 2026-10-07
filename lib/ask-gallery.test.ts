@@ -29,6 +29,10 @@ describe("things you can ask", () => {
       "Remind me to buy milk when I get home": "remind_at_place",
       "What bills are due this week?": "list_promises",
       "Reach out to Priya about tomorrow's review": "call_contact",
+      "Help me reply to Priya's email": "reply_options",
+      "WhatsApp Rahul that I'm running late": "whatsapp_message",
+      "Split dinner ₹2,400 with Priya and Rahul": "split_expense",
+      "Add to my journal: finished the deck today": "journal_entry",
     }
     for (const [text, tool] of Object.entries(expect_)) expect(selectToolsForText(text, Object.keys(TOOL_LABELS)), text).toContain(tool)
   })

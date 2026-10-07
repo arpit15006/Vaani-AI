@@ -23,6 +23,7 @@ export const ASK_GALLERY: AskGroup[] = [
     label: "Email",
     asks: [
       { text: "Summarise my unread emails" },
+      { text: "Help me reply to Priya's email" },
       { text: "Unsubscribe me from newsletters I never open", google: true },
       { text: "What does the contract Rahul sent say about payment terms?", google: true },
       { text: "Find the invoice PDF from last month", google: true },
@@ -44,6 +45,7 @@ export const ASK_GALLERY: AskGroup[] = [
     asks: [
       { text: "Reach out to Priya about tomorrow's review" },
       { text: "Keep in touch with Mom every two weeks" },
+      { text: "WhatsApp Rahul that I'm running late" },
       { text: "Whose birthday is this week?", google: true },
       { text: "What did I promise to do this week?" },
     ],
@@ -53,6 +55,7 @@ export const ASK_GALLERY: AskGroup[] = [
     label: "Money and travel",
     asks: [
       { text: "How much did I spend this week?", google: true },
+      { text: "Split dinner ₹2,400 with Priya and Rahul" },
       { text: "When's my next trip?", google: true },
       { text: "What's the PNR for my next train?", google: true },
     ],
@@ -62,6 +65,7 @@ export const ASK_GALLERY: AskGroup[] = [
     label: "Notes and memory",
     asks: [
       { text: "What did we decide in the design review?" },
+      { text: "Add to my journal: finished the deck today" },
       { text: "What do you know about me?" },
       { text: "Remember that I prefer meetings after 11 AM" },
     ],

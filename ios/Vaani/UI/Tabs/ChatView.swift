@@ -864,11 +864,11 @@ struct AskGalleryView: View {
 
     private static let groups: [(title: String, symbol: String, asks: [Ask])] = [
         ("Your Day", "sun.max", [Ask(text: "Plan my week"), Ask(text: "Find a time with Priya next week"), Ask(text: "Clear my afternoon and move everything to tomorrow"), Ask(text: "Protect two hours for deep work tomorrow")]),
-        ("Email", "envelope", [Ask(text: "Summarise my unread emails"), Ask(text: "Unsubscribe me from newsletters I never open", google: true), Ask(text: "What does the contract Rahul sent say about payment terms?", google: true), Ask(text: "Find the invoice PDF from last month", google: true)]),
+        ("Email", "envelope", [Ask(text: "Summarise my unread emails"), Ask(text: "Help me reply to Priya's email"), Ask(text: "Unsubscribe me from newsletters I never open", google: true), Ask(text: "What does the contract Rahul sent say about payment terms?", google: true), Ask(text: "Find the invoice PDF from last month", google: true)]),
         ("Reminders and Lists", "checklist", [Ask(text: "Remind me to take my tablet at 9 PM every day"), Ask(text: "Add milk and eggs to my shopping list"), Ask(text: "Remind me to buy milk when I get home"), Ask(text: "What bills are due this week?", google: true)]),
-        ("People", "person.2", [Ask(text: "Reach out to Priya about tomorrow's review"), Ask(text: "Keep in touch with Mom every two weeks"), Ask(text: "Whose birthday is this week?", google: true), Ask(text: "What did I promise to do this week?")]),
-        ("Money and Travel", "indianrupeesign.circle", [Ask(text: "How much did I spend this week?", google: true), Ask(text: "When's my next trip?", google: true), Ask(text: "What's the PNR for my next train?", google: true)]),
-        ("Notes and Memory", "brain", [Ask(text: "What did we decide in the design review?"), Ask(text: "What do you know about me?"), Ask(text: "Remember that I prefer meetings after 11 AM")]),
+        ("People", "person.2", [Ask(text: "Reach out to Priya about tomorrow's review"), Ask(text: "Keep in touch with Mom every two weeks"), Ask(text: "WhatsApp Rahul that I'm running late"), Ask(text: "Whose birthday is this week?", google: true), Ask(text: "What did I promise to do this week?")]),
+        ("Money and Travel", "indianrupeesign.circle", [Ask(text: "How much did I spend this week?", google: true), Ask(text: "Split dinner \u{20B9}2,400 with Priya and Rahul"), Ask(text: "When's my next trip?", google: true), Ask(text: "What's the PNR for my next train?", google: true)]),
+        ("Notes and Memory", "brain", [Ask(text: "What did we decide in the design review?"), Ask(text: "Add to my journal: finished the deck today"), Ask(text: "What do you know about me?"), Ask(text: "Remember that I prefer meetings after 11 AM")]),
     ]
 
     var body: some View {
