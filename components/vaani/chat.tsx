@@ -493,6 +493,8 @@ function ChatPane({
   useEffect(() => {
     languageRef.current = language
   }, [language])
+  /** Answering "How did the meeting go?": the meeting goes with the next message, once. */
+  const checkinRef = useRef<string | null>(null)
   /* eslint-disable react-hooks/refs */
   const [transport] = useState(
     () =>
@@ -500,7 +502,11 @@ function ChatPane({
         api: "/api/chat",
         // History lives in MongoDB; send only the newest message (or approval decision).
         // The language ref is read when a request is sent, not during render.
-        prepareSendMessagesRequest: ({ id, messages }) => ({ body: { id, message: messages.at(-1), timezone: timeZone, language: languageRef.current } }),
+        prepareSendMessagesRequest: ({ id, messages }) => {
+          const checkin = messages.at(-1)?.role === "user" ? checkinRef.current : null
+          if (checkin) checkinRef.current = null
+          return { body: { id, message: messages.at(-1), timezone: timeZone, language: languageRef.current, ...(checkin && { checkin }) } }
+        },
       }),
   )
   /* eslint-enable react-hooks/refs */
@@ -531,6 +537,25 @@ function ChatPane({
       })
     },
   })
+
+  // Tapping "How did the design review go?" opens /chat?checkin=<event>: she asks here, and the answer
+  // goes with the meeting's details, so follow-ups reach the right people.
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    const id = url.searchParams.get("checkin")
+    if (!id) return
+    url.searchParams.delete("checkin")
+    window.history.replaceState(null, "", url.pathname + url.search)
+    void fetch(`/api/checkins?id=${encodeURIComponent(id)}`)
+      .then((r) => (r.ok ? (r.json() as Promise<{ title: string; body: string }>) : null))
+      .catch(() => null)
+      .then((q) => {
+        if (!q) return
+        checkinRef.current = id
+        setMessages((list) => [...list, { id: `checkin-${id}`, role: "assistant", parts: [{ type: "text", text: `${q.title} ${q.body}` }] } as VaaniUIMessage])
+        inputRef.current?.focus()
+      })
+  }, [setMessages])
 
   // Follow new text only while the reader is at the bottom; scrolling up to read stays put.
   const atBottom = useRef(true)

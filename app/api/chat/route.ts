@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { checkinNote } from "@/lib/server/checkins"
 import { createUIMessageStreamResponse, validateUIMessages } from "ai"
 import type { Db } from "mongodb"
 import { directoryAliases, directoryNames } from "@/lib/people/directory"
@@ -35,6 +36,8 @@ const bodySchema = z.object({
   message: z.unknown(),
   timezone: z.string().max(64).optional(),
   language: z.enum(["auto", "en", "hi", "ta", "te", "bn", "mr"]).optional(),
+  /** Answering an after-meeting check-in: the meeting's id. */
+  checkin: z.string().max(200).optional(),
 })
 
 export async function POST(req: Request) {
@@ -152,12 +155,15 @@ async function turn(req: Request, db: Db, sessionId: string, body: z.infer<typeo
     // A spoken message: the user's people and learned mishearings sharpen the voice hints.
     const spoken = lastUser?.metadata?.voice === true ? lastText : null
     // Independent reads, together: each is a round trip to the database before the first word.
-    const [notes, annotated, directory] = await Promise.all([
+    const [notes, annotated, directory, checkin] = await Promise.all([
       contextNotes(db, session, body.language, lastText),
       // Undone changes, cancelled emails and failed sends are marked in the history itself.
       annotateReversals(db, sessionId, messages),
       spoken ? ctx.people().catch(() => null) : null,
+      // How a meeting went: its details go with the answer, so follow-ups reach the right people.
+      body.checkin && !answered.length ? checkinNote(workspace, body.checkin).catch(() => null) : null,
     ])
+    if (checkin) notes.push(checkin)
     messages = annotated
     let model
     try {
@@ -190,6 +196,7 @@ async function turn(req: Request, db: Db, sessionId: string, body: z.infer<typeo
       contextNotes: notes,
       people: directory ? { names: directoryNames(directory), aliases: directoryAliases(directory) } : undefined,
       quickAnswers: true,
+      ...(checkin && { alsoOffer: ["track_promise", "propose_changes"], prefetch: false }),
       quick: quick ?? undefined,
       // Stop (or leaving the page) ends the model run; what was said so far is saved.
       abortSignal: req.signal,

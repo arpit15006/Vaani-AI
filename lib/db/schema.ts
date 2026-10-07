@@ -15,6 +15,8 @@ export interface SessionDoc {
   google?: GoogleLink
   /** The names of places saved in the paired iPhone app ("Home", "Office"); where they are stays on the phone. */
   places?: string[]
+  /** After-meeting check-ins ("How did it go?"); on unless turned off. */
+  checkins?: boolean
   createdAt: Date
   lastSeenAt: Date
   expiresAt: Date

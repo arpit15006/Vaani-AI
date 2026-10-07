@@ -363,6 +363,8 @@ export async function runVaani(opts: {
   quickAnswers?: boolean
   /** Do the look-up an obvious question needs before asking the model (default on). */
   prefetch?: boolean
+  /** Tools to offer whatever the words (an after-meeting check-in may need promises and batches). */
+  alsoOffer?: string[]
   /** An offline answer to give without calling any model (the day's model budget is spent). */
   quick?: QuickAnswer
   onEnd?: (end: RunEnd) => Promise<void> | void
@@ -384,7 +386,7 @@ export async function runVaani(opts: {
     before: opts.messages.slice(0, -1).slice(-2).map(textOf).filter(Boolean),
     lastAssistant: opts.messages.at(-2)?.role === "assistant" ? textOf(opts.messages.at(-2)) : undefined,
     allTools: Object.keys(tools),
-    used: new Set(opts.messages.flatMap((m) => m.parts.flatMap((p) => (p.type.startsWith("tool-") ? [p.type.slice(5)] : [])))),
+    used: new Set([...opts.messages.flatMap((m) => m.parts.flatMap((p) => (p.type.startsWith("tool-") ? [p.type.slice(5)] : []))), ...(opts.alsoOffer ?? [])]),
     workspace,
     timeZone,
     now: opts.toolDeps?.now?.(),

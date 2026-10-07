@@ -70,6 +70,7 @@ struct TalkView: View {
                 if let chat { ChatView(chat: chat) }
             }
         }
+        .task(id: app.pendingCheckin) { askCheckin() }
         #if DEBUG
         // Screenshots: "-demo -tab talk -screen chat" (or "chat-sample", or "talk" to start talking).
         .task {
@@ -425,6 +426,14 @@ struct TalkView: View {
         if isLive { session?.end() }
         if chat == nil { chat = ChatSession(api: app.isPaired && !app.demo ? app.api : nil, demo: app.demo) }
         chatting = true
+    }
+
+    /// A tapped "How did it go?": the chat opens with her question asked, for you to answer.
+    private func askCheckin() {
+        guard let question = app.pendingCheckin else { return }
+        app.pendingCheckin = nil
+        openChat()
+        chat?.ask(question)
     }
 
     private func decide(_ draft: Proposal, _ approve: Bool, in session: CallSession) {

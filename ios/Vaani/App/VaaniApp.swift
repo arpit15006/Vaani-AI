@@ -1,9 +1,15 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct VaaniApp: App {
     @State private var app = AppState()
     @Environment(\.scenePhase) private var phase
+
+    init() {
+        // Taps on Vaani's own notifications ("How did it go?") come here, even from a cold start.
+        UNUserNotificationCenter.current().delegate = NotificationRouter.shared
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -16,6 +22,7 @@ struct VaaniApp: App {
                 .environment(app)
                 .tint(Theme.text)
                 .onReceive(NotificationCenter.default.publisher(for: .vaaniCallRequested)) { _ in app.takeCallRequest() }
+                .onReceive(NotificationCenter.default.publisher(for: .vaaniCheckin)) { note in app.pendingCheckin = note.object as? String }
                 .onChange(of: phase) { _, now in
                     if now == .background { app.scheduleBriefingDownload() }
                     guard now == .active else { return }

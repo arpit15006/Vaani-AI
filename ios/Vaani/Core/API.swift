@@ -4,6 +4,8 @@ import UIKit
 nonisolated extension Notification.Name {
     /// A request was turned away with 401: this iPhone's key was revoked.
     static let vaaniUnpaired = Notification.Name("vaaniUnpaired")
+    /// A "How did it go?" notification was tapped: the chat asks it (object: the question).
+    static let vaaniCheckin = Notification.Name("vaaniCheckin")
 }
 
 /// Talks to the same backend as the website, with the paired device token.
@@ -261,6 +263,17 @@ struct VaaniAPI: Sendable {
         struct Body: Encodable { let id: String; let status: String }
         struct Out: Decodable {}
         _ = try await request("POST", "api/places", body: Body(id: id, status: status), timeout: 15) as Out
+    }
+
+    /// After-meeting check-ins: on or off, and today's meetings with others still to end.
+    func checkins() async throws -> CheckinPlan {
+        try await request("GET", "api/checkins", timeout: 15)
+    }
+
+    func setCheckins(_ enabled: Bool) async throws {
+        struct Body: Encodable { let enabled: Bool }
+        struct Out: Decodable {}
+        _ = try await request("POST", "api/checkins", body: Body(enabled: enabled), timeout: 15) as Out
     }
 
     /// Who promised what: open ones first (soonest due), then the latest done.

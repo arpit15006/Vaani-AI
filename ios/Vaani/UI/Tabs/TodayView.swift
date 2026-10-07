@@ -120,6 +120,12 @@ struct TodayView: View {
                             }
                         }
                         .accessibilityElement(children: .combine)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            // "How did it go?": answered in the chat.
+                            if notice.kind == "checkin" { app.pendingCheckin = "\(notice.title) \(notice.body)" }
+                        }
+                        .accessibilityAddTraits(notice.kind == "checkin" ? .isButton : [])
                         Spacer(minLength: 0)
                         Button {
                             withAnimation { app.dismiss(notice) }

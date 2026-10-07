@@ -37,10 +37,13 @@ struct SettingsView: View {
                         LabeledContent { Text(app.places.isEmpty ? "None" : "\(app.places.count)").foregroundStyle(Theme.listSecondary) } label: { Label("Places", systemImage: "mappin.and.ellipse") }
                     }
                     .accessibilityIdentifier("places-row")
+                    Toggle(isOn: Binding(get: { app.checkinsEnabled }, set: { on in Task { await app.setCheckins(on) } })) {
+                        Label("After-Meeting Check-Ins", systemImage: "bubble.left.and.text.bubble.right")
+                    }
                 } header: {
                     Text("Reminders").foregroundStyle(Theme.listSecondary)
                 } footer: {
-                    Text("Ask Vaani \u{201C}remind me to buy milk when I get home\u{201D}: she reminds you when you reach a place saved here.").foregroundStyle(Theme.listSecondary)
+                    Text("Ask Vaani \u{201C}remind me to buy milk when I get home\u{201D}: she reminds you when you reach a place saved here. After a meeting with other people, she asks how it went and sets up the follow-ups for your OK.").foregroundStyle(Theme.listSecondary)
                 }
 
                 Section {

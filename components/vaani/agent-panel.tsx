@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, type ReactNode } from "react"
-import { Brain, ChevronDown, Handshake, MapPin, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
+import { Brain, ChevronDown, Handshake, MapPin, MessageCircleQuestion, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
 import { ConnectPanel } from "./connect-panel"
 import { MemoryPanel } from "./memory-panel"
 import { RoutinesPanel } from "./routines-panel"
@@ -11,6 +11,7 @@ import { CallsPanel } from "./calls-panel"
 import { ProposalsPanel, type useProposals } from "./proposals-panel"
 import { PromisesPanel } from "./promises-panel"
 import { PlacesPanel } from "./places-panel"
+import { CheckinsToggle } from "./checkins-toggle"
 import type { DemoState } from "@/lib/workspace/types"
 import { cn } from "@/lib/utils"
 import { VAANI_VERSION } from "@/lib/site/version"
@@ -131,6 +132,9 @@ export function AgentPanel({
       </CollapsibleSection>
       <CollapsibleSection id="promises" icon={Handshake} title="Promises" hint="Who said they'd do what, by when. She reminds you on the day, and offers to nudge people who are late.">
         <PromisesPanel version={memoryVersion} />
+      </CollapsibleSection>
+      <CollapsibleSection id="checkins" icon={MessageCircleQuestion} title="After-meeting check-ins" defaultOpen={false}>
+        <CheckinsToggle />
       </CollapsibleSection>
       <CollapsibleSection id="places" icon={MapPin} title="Reminders at places" hint="'Remind me to buy milk when I get home': your iPhone reminds you when you get there." defaultOpen={false}>
         <PlacesPanel version={memoryVersion} />

@@ -9,6 +9,7 @@ import { syncCalls } from "@/lib/server/outbound"
 import { pushConfigured, runProactivePass, webPushSender } from "@/lib/server/push"
 import { checkReplies } from "@/lib/server/replies"
 import { runPromises } from "@/lib/server/promises"
+import { runCheckins } from "@/lib/server/checkins"
 import { runDueRoutines } from "@/lib/server/routines"
 
 export const maxDuration = 60
@@ -59,8 +60,10 @@ export async function GET(req: Request) {
   const replies = await stage("replies", () => checkReplies(db, { deadline }))
   // Promises due today or overdue: reminders, and nudges ready for the user's OK.
   const promises = await stage("promises", () => runPromises(db, { deadline }))
+  // Meetings with others that just ended: "How did it go? Any follow-ups?"
+  const checkins = await stage("check-ins", () => runCheckins(db, { deadline }))
   if (!push) return Response.json({ error: "VAPID keys are not configured.", emails, calls }, { status: 503 })
   const routines = await stage("routines", () => runDueRoutines(db, { send: webPushSender, deadline }))
   const background = await stage("background agent", () => runBackgroundAgent(db, { send: webPushSender, deadline }))
-  return Response.json({ emails, reminders, calls, replies, promises, routines, background })
+  return Response.json({ emails, reminders, calls, replies, promises, checkins, routines, background })
 }

@@ -33,6 +33,8 @@ struct RootTabView: View {
         }
         .environment(\.showTab, ShowTab { tab = $0 })
         .onAppear(perform: openFirstPage)
+        // "How did it go?" tapped: Talk opens the chat with it asked.
+        .onChange(of: app.pendingCheckin) { _, question in if question != nil { tab = .talk } }
     }
 
     /// Straight after pairing, Today. Screenshots (DEBUG): "-tab people", or the old "-scrollTo briefing".

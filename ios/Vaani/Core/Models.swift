@@ -704,3 +704,18 @@ nonisolated struct SavedPlace: Codable, Equatable, Identifiable, Sendable {
         return same[k] ?? k
     }
 }
+
+/// Today's meetings with other people, for the phone's own "How did it go?" after each.
+nonisolated struct CheckinPlan: Codable, Sendable {
+    struct Meeting: Codable, Sendable {
+        let id: String
+        let title: String
+        /// Local "2026-10-07T16:00".
+        let end: String
+        let people: [String]
+        let question: String
+        let body: String
+    }
+    let enabled: Bool
+    let meetings: [Meeting]
+}

@@ -52,6 +52,10 @@ final class AppState {
     private(set) var places: [SavedPlace] = AppState.storedPlaces
     /// Reminders waiting for a place, from the server.
     private(set) var placeReminders: [PlaceReminder] = []
+    /// After-meeting check-ins ("How did it go?") are on.
+    private(set) var checkinsEnabled = UserDefaults.standard.object(forKey: "vaani.checkins") as? Bool ?? true
+    /// A check-in that was tapped: Talk opens the chat with this question asked.
+    var pendingCheckin: String?
     /// Notices you cleared from Today (kept on this iPhone).
     private(set) var dismissedNotices = Set(UserDefaults.standard.stringArray(forKey: "vaani.dismissedNotices") ?? [])
     /// Whether this iPhone may show Vaani's notifications (asked from Today's card, never out of the blue).
@@ -252,6 +256,56 @@ final class AppState {
         await loadNotices()
         await loadPromises()
         await syncPlaceReminders()
+        await scheduleCheckins()
+    }
+
+    // MARK: After-meeting check-ins
+
+    /// Ten minutes after each of today's meetings with other people: "How did it go?", scheduled on the
+    /// phone (exact, with no push service). Made again on every refresh, so moved or cancelled meetings follow.
+    func scheduleCheckins() async {
+        guard isPaired, !demo, let plan = try? await api.checkins(), isPaired else { return }
+        checkinsEnabled = plan.enabled
+        UserDefaults.standard.set(plan.enabled, forKey: "vaani.checkins")
+        let center = UNUserNotificationCenter.current()
+        let old = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("checkin-") }
+        center.removePendingNotificationRequests(withIdentifiers: old)
+        let settings = await center.notificationSettings()
+        guard plan.enabled, settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm"
+        for m in plan.meetings {
+            guard let end = f.date(from: m.end) else { continue }
+            let at = end.addingTimeInterval(10 * 60)
+            guard at > .now.addingTimeInterval(60) else { continue }
+            let content = UNMutableNotificationContent()
+            content.title = m.question
+            content.body = m.body
+            content.sound = .default
+            content.threadIdentifier = "checkin"
+            content.userInfo = ["question": Self.checkinQuestion(m.question, people: m.people, body: m.body)]
+            let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: at)
+            try? await center.add(UNNotificationRequest(identifier: "checkin-\(m.id)-\(m.end)", content: content, trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false)))
+        }
+    }
+
+    /// The question as the chat asks it: with who was there, so a follow-up email reaches them.
+    static func checkinQuestion(_ question: String, people: [String], body: String) -> String {
+        let with = people.isEmpty ? "" : " You met \(people.joined(separator: ", "))."
+        return "\(question)\(with) \(body)"
+    }
+
+    func setCheckins(_ on: Bool) async {
+        let before = checkinsEnabled
+        checkinsEnabled = on
+        do {
+            try await api.setCheckins(on)
+            if on, notificationsAllowed == .notDetermined { await allowNotifications() }
+            await scheduleCheckins()
+        } catch {
+            checkinsEnabled = before
+        }
     }
 
     // MARK: Places
@@ -366,7 +420,7 @@ final class AppState {
             UserDefaults.standard.set(newest ?? .now, forKey: seenKey)
             return
         }
-        let new = fresh.filter { ($0.date ?? .distantPast) > seen && !dismissedNotices.contains($0.id) }
+        let new = fresh.filter { ($0.date ?? .distantPast) > seen && !dismissedNotices.contains($0.id) && $0.kind != "checkin" }
         if let newest, newest > seen { UserDefaults.standard.set(newest, forKey: seenKey) }
         guard !new.isEmpty, notificationsAllowed == .authorized || notificationsAllowed == .provisional,
               UIApplication.shared.applicationState != .active else { return }
@@ -826,5 +880,21 @@ final class LocationFetcher: NSObject, CLLocationManagerDelegate {
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: any Error) {
         MainActor.assumeIsolated { self.finish(.failure(Failure.unavailable)) }
+    }
+}
+
+/// Notifications Vaani shows on the phone: shown even while the app is open, and a tapped
+/// "How did it go?" opens the chat with the question asked.
+final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = NotificationRouter()
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound, .list]
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let id = response.notification.request.identifier
+        guard id.hasPrefix("checkin-"), let question = response.notification.request.content.userInfo["question"] as? String else { return }
+        await MainActor.run { NotificationCenter.default.post(name: .vaaniCheckin, object: question) }
     }
 }

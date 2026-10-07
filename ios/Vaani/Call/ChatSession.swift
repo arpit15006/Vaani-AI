@@ -56,6 +56,14 @@ final class ChatSession {
         #endif
     }
 
+    /// She asks something first ("How did the design review go?"): the next message answers it, and the
+    /// server reads the question in the history it's sent.
+    func ask(_ question: String) {
+        guard !question.isEmpty, messages.last?.text != question else { return }
+        messages.append(Message(role: .vaani, text: question))
+        save()
+    }
+
     /// Her answer is on its way and can be stopped (not an Approve or Cancel being carried out).
     var canStop: Bool { request != nil }
 
