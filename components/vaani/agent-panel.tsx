@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, type ReactNode } from "react"
-import { Brain, ChevronDown, FileSearch, Gift, ListTodo, Moon, Handshake, MapPin, MessageCircleQuestion, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
+import { Brain, ChevronDown, FileSearch, Gift, ListTodo, Moon, Wallet, Handshake, MapPin, MessageCircleQuestion, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
 import { ConnectPanel } from "./connect-panel"
 import { MemoryPanel } from "./memory-panel"
 import { RoutinesPanel } from "./routines-panel"
@@ -16,6 +16,7 @@ import { BirthdaysPanel } from "./birthdays-panel"
 import { ListsPanel } from "./lists-panel"
 import { WrapUpSetting } from "./wrapup-setting"
 import { FilesPanel } from "./files-panel"
+import { MoneySetting } from "./money-setting"
 import type { DemoState } from "@/lib/workspace/types"
 import { cn } from "@/lib/utils"
 import { VAANI_VERSION } from "@/lib/site/version"
@@ -160,6 +161,9 @@ export function AgentPanel({
       </CollapsibleSection>
       <CollapsibleSection id="files" icon={FileSearch} title="Find files" defaultOpen={false}>
         <FilesPanel />
+      </CollapsibleSection>
+      <CollapsibleSection id="money" icon={Wallet} title="Weekly spending" defaultOpen={false}>
+        <MoneySetting />
       </CollapsibleSection>
       <CollapsibleSection id="memory" icon={Brain} title="What Vaani knows about you">
         <MemoryPanel version={memoryVersion} />

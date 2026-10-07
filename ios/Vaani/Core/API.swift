@@ -274,6 +274,18 @@ struct VaaniAPI: Sendable {
         return out.trips
     }
 
+    /// The weekly spending summary (off unless turned on).
+    func moneySummary() async throws -> Bool {
+        struct Out: Decodable { let enabled: Bool }
+        return (try await request("GET", "api/money", timeout: 15) as Out).enabled
+    }
+
+    func setMoneySummary(_ on: Bool) async throws {
+        struct Body: Encodable { let enabled: Bool }
+        struct Out: Decodable {}
+        _ = try await request("POST", "api/money", body: Body(enabled: on), timeout: 15) as Out
+    }
+
     /// The evening wrap-up: on or off, and when ("21:00").
     func wrapUp() async throws -> WrapUpSettings {
         try await request("GET", "api/wrapup", timeout: 15)

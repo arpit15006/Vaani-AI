@@ -618,6 +618,7 @@ nonisolated struct Notice: Codable, Equatable, Identifiable, Sendable {
         case "wrapup": "moon.stars.fill"
         case "travel": "tram.fill"
         case "focus": "brain.head.profile"
+        case "money": "indianrupeesign.circle.fill"
         default: "bell.fill"
         }
     }

@@ -17,6 +17,8 @@ export interface SessionDoc {
   places?: string[]
   /** After-meeting check-ins ("How did it go?"); on unless turned off. */
   checkins?: boolean
+  /** The weekly spending summary from bank alerts: off unless turned on. */
+  money?: { enabled: boolean }
   /** The evening wrap-up: on unless turned off, at "HH:mm" (default 21:00). */
   wrapUp?: { enabled: boolean; time: string }
   /** When the Sent folder was last looked through for emails waiting on an answer. */
@@ -165,7 +167,7 @@ export interface PushSubDoc {
   expiresAt: Date
 }
 
-export type NoticeKind = "reply" | "reach_out" | "promise" | "checkin" | "place" | "birthday" | "wrapup" | "travel" | "focus"
+export type NoticeKind = "reply" | "reach_out" | "promise" | "checkin" | "place" | "birthday" | "wrapup" | "travel" | "focus" | "money"
 
 /** Something Vaani told the user on her own; _id is "<sessionId>:<kind>:<key>", so each is told once. */
 export interface NoticeDoc {

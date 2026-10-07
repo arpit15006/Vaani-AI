@@ -97,6 +97,7 @@ const WORKING: Record<string, string> = {
   track_promise: "Noting that.",
   upcoming_birthdays: "Checking birthdays.",
   upcoming_trips: "Checking your tickets.",
+  spending_summary: "Adding it up.",
   find_files: "Looking for it.",
   note_decision: "Noting that.",
   recall_decisions: "Looking back.",

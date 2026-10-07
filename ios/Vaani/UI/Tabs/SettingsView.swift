@@ -43,6 +43,9 @@ struct SettingsView: View {
                     Toggle(isOn: Binding(get: { app.wrapUp.enabled }, set: { on in Task { await app.setWrapUp(WrapUpSettings(enabled: on, time: app.wrapUp.time)) } })) {
                         Label("Evening Wrap-Up", systemImage: "moon.stars")
                     }
+                    Toggle(isOn: Binding(get: { app.moneySummary }, set: { on in Task { await app.setMoneySummary(on) } })) {
+                        Label("Weekly Spending Summary", systemImage: "indianrupeesign.circle")
+                    }
                     if app.wrapUp.enabled {
                         DatePicker("Wrap-Up Time", selection: Binding(get: { Self.date(app.wrapUp.time) }, set: { d in Task { await app.setWrapUp(WrapUpSettings(enabled: true, time: Self.hhmm(d))) } }), displayedComponents: .hourAndMinute)
                         Button { app.playWrapUp() } label: { Label("Hear Today's Wrap-Up", systemImage: "play.circle") }

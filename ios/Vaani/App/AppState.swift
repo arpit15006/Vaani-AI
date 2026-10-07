@@ -56,6 +56,8 @@ final class AppState {
     private(set) var birthdays: [BirthdayItem] = []
     /// The evening wrap-up's setting (kept here too, so the daily notification follows it offline).
     private(set) var wrapUp = AppState.storedWrapUp
+    /// The weekly spending summary from bank alerts (off unless turned on).
+    private(set) var moneySummary = false
     /// Trains, flights and shows coming up: on Today, with a reminder before each.
     private(set) var trips: [Trip] = []
     /// Your lists (shopping, to-do...): on Today.
@@ -271,6 +273,7 @@ final class AppState {
         if let b = try? await api.birthdays(), isPaired { birthdays = b }
         if let l = try? await api.lists(), isPaired { lists = l }
         if let w = try? await api.wrapUp(), isPaired { wrapUp = w; Self.storedWrapUp = w }
+        if let m = try? await api.moneySummary(), isPaired { moneySummary = m }
         await scheduleWrapUp()
         if let t = try? await api.trips(), isPaired {
             trips = t
@@ -441,6 +444,12 @@ final class AppState {
         } catch {
             wrapUp = before
         }
+    }
+
+    func setMoneySummary(_ on: Bool) async {
+        let before = moneySummary
+        moneySummary = on
+        do { try await api.setMoneySummary(on) } catch { moneySummary = before }
     }
 
     /// Plays today's wrap-up on the call screen (from its notification, or the button).

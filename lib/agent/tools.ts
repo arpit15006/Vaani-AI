@@ -81,6 +81,8 @@ export interface ToolDeps {
     list: (who?: "me" | "them") => Promise<{ id: string; who: string; line: string }[]>
     set: (id: string, status: "done" | "dropped" | "open") => Promise<boolean>
   }
+  /** Spending from bank and UPI alert emails (worked out on request, never stored). */
+  spending?: (days: number) => Promise<{ text: string; total: number; byCategory: { category: string; amount: number }[] }>
   /** Files in email attachments, and in Drive when the user allowed it. */
   files?: (query: string, from?: string) => Promise<{ files: import("@/lib/workspace/types").FoundFile[]; drive: boolean }>
   /** Notes on meetings and decisions, searchable with conversations. */
@@ -608,6 +610,15 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
           provider: r.provider,
           results: r.results.map((x) => ({ title: x.title, url: x.url, published: x.published, snippet: untrusted(x.snippet) })),
         }
+      },
+    }),
+
+    spending_summary: tool({
+      description: 'How much the user spent ("how much did I spend this week?", "what did I spend on food?"), from bank and UPI alert emails, by category. Say the summary\'s figures as they are.',
+      inputSchema: z.object({ days: z.number().int().min(1).max(31).default(7) }),
+      execute: async ({ days }) => {
+        if (!deps.spending) return { unavailable: "Spending comes from bank alert emails: connect Google first." }
+        return await deps.spending(days)
       },
     }),
 

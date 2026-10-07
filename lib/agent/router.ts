@@ -64,6 +64,12 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(prep|prepare|brief(ing)?|ready for|get ready|context for|before (my|the) (meeting|call|review|1:1))\b/i,
     devanagari: /तैयारी|तैयार कर|तयारी|प्रेप|ब्रीफ/,
   },
+  // Spending from bank alerts.
+  {
+    tools: ["spending_summary"],
+    when: /\b(spen[dt]|spending|expenses?|kharch\w*|how much (did|have) i (pay|paid|spend)|money (went|summary)|budget this week)\b/i,
+    devanagari: /खर्च|पैसे कहाँ|कितना खर्च/,
+  },
   // Files: email attachments, and Drive when allowed.
   {
     tools: ["find_files"],

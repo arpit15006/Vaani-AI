@@ -20,6 +20,7 @@ import { addFocusRule, describeFocus, listFocusRules, planFocusDay, stopFocusRul
 import { publicTrip, upcomingTrips } from "./trips"
 import { addNote, recall } from "./notes"
 import { DRIVE_SCOPE } from "@/lib/google/oauth"
+import { spending } from "./money"
 import { collections } from "@/lib/db/mongo"
 import { waLink } from "@/lib/voice/whatsapp"
 import { webSearch } from "@/lib/search"
@@ -73,6 +74,7 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
       ),
     weather: (city, days) => cached(db, cacheKey("weather", { city, days }), 30 * MINUTE, () => getWeather(city, days)),
     ...(session.google && { trips: async () => (await upcomingTrips(db, session)).map((t) => { const p = publicTrip(t); return { title: p.title, start: p.start, place: p.place, reference: p.reference, seat: p.seat, line: p.line } }) }),
+    ...(session.google && { spending: async (days: number) => { const s = await spending(workspace, days); return { text: s.text, total: s.total, byCategory: s.byCategory } } }),
     ...(session.google && {
       files: async (query: string, from?: string) => {
         const drive = session.google!.scopes.includes(DRIVE_SCOPE)
