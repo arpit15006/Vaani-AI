@@ -17,6 +17,7 @@ import { estimateTokens, fitHistory, historyBudget, historyDigest } from "./budg
 import { currentTask } from "./task"
 import { leakGuard } from "./leak-guard"
 import { contextNote, INSTRUCTIONS, VOICE_NOTE } from "./instructions"
+import { computeDayPlan, planLines, type DayChangeInput } from "./day-plan"
 import { APPROVAL_REQUIRED, createTools, validateChange, type CallContactInput, type ToolDeps } from "./tools"
 import { guestNotice } from "./describe"
 import type { VaaniMetadata, VaaniTrace, VaaniUIMessage } from "./types"
@@ -621,6 +622,13 @@ export async function runVaani(opts: {
             const filled = [r.email && r.email !== input.email?.trim().toLowerCase() && `email ${r.email}`, r.phone && !input.phone && `WhatsApp ${r.phone}`].filter(Boolean)
             const reasons = [filled.length && `From your contacts: ${filled.join(", ")}`, r.note?.replace(/\.$/, ""), ...timeWarnings].filter(Boolean)
             return reasons.length ? { type: "user-approval" as const, reason: reasons.join(". ") } : ("user-approval" as const)
+          },
+          // The day changed: the plan is worked out by code now and shown on the card; the same plan runs.
+          change_day: async (input: DayChangeInput) => {
+            const plan = await (opts.toolDeps?.dayPlan ? opts.toolDeps.dayPlan(input) : computeDayPlan(workspace, input, timeZone, opts.toolDeps?.now?.())).catch(() => null)
+            if (!plan) return "user-approval" as const
+            if (!plan.items.length) return { type: "denied" as const, reason: `There's nothing left on ${input.date}${input.fromTime || input.untilTime ? " in that part of the day" : ""} to ${input.action}. Tell the user.` }
+            return { type: "user-approval" as const, reason: planLines(plan) }
           },
           delete_event: async (input: { eventId: string }) => {
             const existing = await workspace.getEvent(input.eventId).catch(() => null)

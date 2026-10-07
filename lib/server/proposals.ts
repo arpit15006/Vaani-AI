@@ -1,6 +1,7 @@
 import { asSchema, type Tool } from "ai"
 import type { Db } from "mongodb"
 import { describeProposal } from "@/lib/agent/proposals"
+import { planLines, type DayChangeInput } from "@/lib/agent/day-plan"
 import { createTools, type CallContactInput } from "@/lib/agent/tools"
 import { createProposal, transitionProposal } from "@/lib/db/proposals"
 import { collections } from "@/lib/db/mongo"
@@ -103,6 +104,13 @@ export async function propose(
     input = { ...input, ...(r.phone && { phone: r.phone }), ...(r.email && { email: r.email }), ...(r.channels && { channels: r.channels }) }
     reachNote = r.note
   }
+  // The day changed: the plan is part of what's approved, worked out (and kept) now.
+  let plan: string | undefined
+  if (p.tool === "change_day" && deps.dayPlan) {
+    const dp = await deps.dayPlan(input as DayChangeInput)
+    if (!dp.items.length) throw new ProposalError(`There's nothing left on ${String(input.date)} to ${String(input.action)}.`, 400)
+    plan = planLines(dp)
+  }
   const meeting = p.tool === "call_contact" && typeof input.meetingId === "string" && /^[A-Za-z0-9_@.-]{3,200}$/.test(input.meetingId) ? await workspace.getEvent(input.meetingId).catch(() => null) : null
   const warning = [p.warning, reachNote?.replace(/\.$/, ""), await warningFor(workspace, session.timeZone, p.tool, input, existing ?? meeting)].filter(Boolean).join(". ") || undefined
   const doc = await createProposal(db, {
@@ -113,7 +121,7 @@ export async function propose(
     sourceLabel: p.sourceLabel,
     tool: p.tool,
     input,
-    summary: describeProposal(p.tool, input, (existing ?? meeting)?.title, (existing ?? meeting)?.start, existing ?? meeting ?? undefined),
+    summary: `${describeProposal(p.tool, input, (existing ?? meeting)?.title, (existing ?? meeting)?.start, existing ?? meeting ?? undefined)}${plan ? `: ${plan}` : ""}`,
     warning,
   })
   if (p.notify !== false && pushConfigured()) {

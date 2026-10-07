@@ -10,6 +10,7 @@ import { createRoutine, deleteRoutine, listRoutines } from "@/lib/db/routines"
 import type { SessionDoc } from "@/lib/db/schema"
 import { saveWorkspace } from "@/lib/db/sessions"
 import { cached, cacheKey } from "@/lib/db/tool-cache"
+import { computeDayPlan } from "@/lib/agent/day-plan"
 import { webSearch } from "@/lib/search"
 import { detectLang, LANGS, type LangCode } from "@/lib/voice/languages"
 import { isHinglish } from "@/lib/voice/speech"
@@ -60,6 +61,8 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
         }),
       ),
     weather: (city, days) => cached(db, cacheKey("weather", { city, days }), 30 * MINUTE, () => getWeather(city, days)),
+    // Worked out once and kept for the approval: the plan on the card is the plan that runs.
+    dayPlan: (input) => cached(db, cacheKey("day-plan", { sessionId, ...input }), 30 * MINUTE, () => computeDayPlan(workspace, input, timeZone, deps.now?.())),
     // Every change is logged so it can be undone; emails wait out a short undo window.
     recordAction: async (a) => {
       // Persist the sandbox the moment it changes, so Undo works even while Vaani is still talking.

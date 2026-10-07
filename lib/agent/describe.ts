@@ -3,7 +3,7 @@
 import type { ActionTool } from "@/lib/db/schema"
 
 /** Tools that change the user's world. The agent can propose them; only the user can approve them. */
-export const APPROVAL_REQUIRED = ["create_event", "update_event", "delete_event", "send_email", "call_contact"] as const
+export const APPROVAL_REQUIRED = ["create_event", "update_event", "delete_event", "send_email", "call_contact", "change_day"] as const
 
 const s = (v: unknown) => (typeof v === "string" ? v : "")
 
@@ -61,6 +61,13 @@ export function describeProposal(
       const invite = input.eventId ? ` with a calendar invite (.ics)${meeting}${event?.joinUrl ? " and its Meet link" : ""}` : ""
       return `Email ${s(input.to)}: "${s(input.subject)}"${invite}`
     }
+    case "change_day": {
+      const part = input.fromTime || input.untilTime ? ` (${input.fromTime ? `from ${s(input.fromTime)}` : ""}${input.fromTime && input.untilTime ? " " : ""}${input.untilTime ? `until ${s(input.untilTime)}` : ""})` : ""
+      const where = input.action === "cancel" ? "Cancel" : "Move"
+      const to = input.action !== "cancel" && input.moveFrom ? ` to ${s(input.moveFrom)}${input.moveTo && input.moveTo !== input.moveFrom ? `-${s(input.moveTo)}` : ""}` : input.action !== "cancel" ? " to the next free times" : ""
+      const tell = input.tellGuests === false ? "; guests aren't told" : `; guests are told${input.reason ? `: "${s(input.reason)}"` : ""}`
+      return `${where} the meetings on ${s(input.date)}${part}${to}${tell}`
+    }
     case "call_contact":
     {
       const by = Array.isArray(input.channels) && input.channels.length ? (input.channels as string[]).map((c) => (c === "email" ? "email" : "WhatsApp")).join(" and ") : null
@@ -104,6 +111,8 @@ const spokenClock = (hhmm: string) => {
  */
 export function spokenSummary(summary: string, opts: { voice: boolean }): string {
   let out = summary
+    // A day's plan: "→" said as "to".
+    .replace(/ → /g, " to ")
     // "Thu 2026-10-08" on the card: the spoken date names the day itself.
     .replace(/\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?=\d{4}-\d{2}-\d{2})/g, "")
     .replace(/(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/g, (_m, d: string, t: string) => `${spokenDay(d)} at ${spokenClock(t)}`)

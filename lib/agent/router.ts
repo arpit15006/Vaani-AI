@@ -64,6 +64,12 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(prep|prepare|brief(ing)?|ready for|get ready|context for|before (my|the) (meeting|call|review|1:1))\b/i,
     devanagari: /तैयारी|तैयार कर|तयारी|प्रेप|ब्रीफ/,
   },
+  // The day changed: move or cancel what's left of it in one go.
+  {
+    tools: ["change_day"],
+    when: /\b(sick|unwell|ill|not feeling well|fever|emergency|day off|off today|clear (my|the) (day|calendar|schedule|morning|afternoon|evening)|(move|reschedule|push|shift|cancel|postpone) (all|everything|every meeting|my (whole|entire) day|all my|the rest of)|(can'?t|cannot|won'?t) (make|do) (it|anything|any of) today|tabiyat|bimar|chutti)\b/i,
+    devanagari: /बीमार|तबियत|तबीयत|छुट्टी|सब (मीटिंग|कुछ) (कैंसल|रद्द|आगे|शिफ्ट)|सारी मीटिंग|पूरा दिन|आजारी|सुट्टी/,
+  },
   // The same message to several people ("tell the team", "ask Priya and Rahul"): one card for all of them.
   {
     tools: ["propose_changes"],

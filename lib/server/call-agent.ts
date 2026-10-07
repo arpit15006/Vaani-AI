@@ -32,7 +32,7 @@ const DAY = 24 * 60 * 60_000
 /** A turn's model work stops here, under the route's 60 s limit, so there's always time to answer. */
 const TURN_TIMEOUT_MS = 45_000
 /** Tools that change something (proposed or not), or save a memory: a "done" after them is about something real. */
-const WRITES = new Set(["create_event", "update_event", "delete_event", "send_email", "call_contact", "propose_changes", "remember", "forget"])
+const WRITES = new Set(["create_event", "update_event", "delete_event", "send_email", "call_contact", "change_day", "propose_changes", "remember", "forget"])
 export const CALL_TURNS_PER_DAY = 150
 const HISTORY_TURNS = 12
 const MAX_STEPS = 6
@@ -89,6 +89,7 @@ const WORKING: Record<string, string> = {
   list_routines: "Checking your routines.",
   call_contact: "Setting that up.",
   reach_outs: "Checking your conversations.",
+  change_day: "Working out new times.",
   cancel_check_back: "Calling that off.",
   send_email: "Writing it.",
   create_event: "Setting that up.",

@@ -2,7 +2,7 @@ import { asSchema, tool, type Tool } from "ai"
 import { z } from "zod"
 import { getWeather, summarizeWeather } from "@/lib/weather"
 import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
-import { findFreeSlots, startsInPast } from "@/lib/scheduling"
+import { findConflicts, findFreeSlots, startsInPast } from "@/lib/scheduling"
 import { WorkspaceError, type CalendarEvent, type Email, type OutgoingEmail, type Workspace } from "@/lib/workspace/types"
 import { webSearch, type SearchOptions, type SearchResponse } from "@/lib/search"
 import { compactEmailBody } from "./budget"
@@ -12,6 +12,7 @@ import { APPROVAL_REQUIRED, guestsOf, unescapeNewlines, wantsMeet } from "./desc
 import { EMAIL_RE, recipientProblem, splitRecipients } from "@/lib/email/recipients"
 import { ICS_FILENAME } from "@/lib/email/ics"
 import { buildDirectory, findPeople, type PersonMatch } from "@/lib/people/directory"
+import { computeDayPlan, guestEmail, type DayChangeInput, type DayPlan } from "./day-plan"
 
 export type CheckBackInput = { at: string; ask: string; onlyIfUnanswered?: boolean }
 export type CallContactInput = { name: string; phone?: string; email?: string; channels?: ("email" | "whatsapp")[]; purpose: "remind" | "message" | "reschedule" | "ask" | "schedule"; message: string; meetingId?: string; mayReschedule?: boolean; wantedTime?: string; checkBack?: CheckBackInput; meetingTitle?: string; durationMinutes?: number; between?: { from: string; to: string } }
@@ -74,6 +75,8 @@ export interface ToolDeps {
     /** Calls off the check-backs still to come with someone; what was called off. */
     cancelCheckBack?: (name: string) => Promise<{ name: string; at: string }[]>
   }
+  /** The plan for a day that changed, cached so the one approved is the one that runs. */
+  dayPlan?: (input: DayChangeInput) => Promise<DayPlan>
   /** User's timezone, for "now" in slot search. */
   timeZone?: string
   /** Clock, injectable for tests. */
@@ -171,6 +174,17 @@ const callContactInput = z.object({
     .optional()
     .describe("Only when the user asks you to follow up or check back later. Skipped if they email back or talk to Vaani first."),
 })
+const changeDayInput = z.object({
+  date,
+  action: z.enum(["move", "cancel"]).default("move"),
+  fromTime: time.optional().describe("Only meetings starting from then (\"my afternoon\": 12:00)"),
+  untilTime: time.optional().describe("Only meetings starting before then"),
+  moveFrom: date.optional().describe("Days to move them to; default the next 3 working days"),
+  moveTo: date.optional(),
+  reason: z.string().max(120).optional().describe('Told to the guests, about the user in third person, e.g. "Arpit is unwell"'),
+  tellGuests: z.boolean().default(true),
+})
+
 // Each change names its tool and gives that tool's own fields. The fields aren't repeated here: every
 // schema is sent on every model call, and repeating all five made this one tool ~1K tokens. Each change
 // is checked against its tool's real schema (validateChange) before approval and again before it runs.
@@ -483,6 +497,64 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
         const cancelled = await deps.outbound.cancelCheckBack(name)
         return cancelled.length ? { cancelled } : { cancelled: [], note: `No check-back with ${name} is coming up.` }
       },
+    }),
+
+    change_day: tool({
+      description:
+        "When the user's day changes (\"I'm sick today, move everything\", \"clear my afternoon\", \"cancel all my meetings tomorrow\"): moves each meeting still ahead that day to free times in the next working days (or cancels them), and emails each meeting's guests why. Code plans every time; the user approves the whole plan on one card. Use this, not update_event one by one.",
+      inputSchema: changeDayInput,
+      execute: async (input) => {
+        const now = deps.now?.() ?? new Date()
+        const plan = await (deps.dayPlan ? deps.dayPlan(input) : computeDayPlan(workspace, input, deps.timeZone ?? "UTC", now))
+        const local = nowLocal(deps.timeZone ?? "UTC", now)
+        const owner = workspace.owner()
+        const done: { title: string; from: string; to?: string; actionId?: string }[] = []
+        const skipped: { title: string; why: string }[] = []
+        let emailed = 0
+        for (const item of plan.items) {
+          if (input.action === "move" && !item.to) {
+            skipped.push({ title: item.title, why: item.problem ?? "no free time" })
+            continue
+          }
+          // The calendar as it is now: a meeting moved or deleted since the card is left alone.
+          const current = await workspace.getEvent(item.id).catch(() => null)
+          if (!current || current.start !== item.start) {
+            skipped.push({ title: item.title, why: current ? "it was moved since" : "it's gone from the calendar" })
+            continue
+          }
+          try {
+            if (input.action === "cancel") {
+              const deleted = await workspace.deleteEvent(item.id)
+              done.push({ title: item.title, from: item.start, actionId: await deps.recordAction?.({ tool: "delete_event", before: deleted }) })
+            } else {
+              const to = item.to!
+              if (startsInPast(to.start, local)) throw new WorkspaceError("that time has passed")
+              const sameDay = await workspace.listEvents({ from: `${to.start.slice(0, 10)}T00:00`, to: `${to.start.slice(0, 10)}T23:59` })
+              if (findConflicts(sameDay, to.start, to.end, item.id).length) throw new WorkspaceError("something else is there now")
+              const updated = await workspace.updateEvent(item.id, { start: to.start, end: to.end })
+              done.push({ title: item.title, from: item.start, to: to.start, actionId: await deps.recordAction?.({ tool: "update_event", before: current, after: updated }) })
+            }
+          } catch (err) {
+            skipped.push({ title: item.title, why: err instanceof Error ? err.message : "it didn't go through" })
+            continue
+          }
+          // Guests Vaani invited hear from Google itself; the others get a short note with the reason.
+          if (input.tellGuests !== false && item.guests.length && !item.invited) {
+            const mail = guestEmail({ userName: owner.name, title: item.title, start: item.start, to: item.to?.start, reason: input.reason })
+            const email = { to: item.guests.slice(0, 10).join(", "), subject: mail.subject, body: mail.body }
+            try {
+              if (deps.scheduleEmail) await deps.scheduleEmail(email)
+              else await workspace.sendEmail(email)
+              emailed++
+            } catch {
+              skipped.push({ title: item.title, why: "the email to its guests didn't go" })
+            }
+          }
+        }
+        return { done, skipped, emailedGuests: emailed, actionId: done.find((d) => d.actionId)?.actionId }
+      },
+      // Titles are other people's words.
+      toModelOutput: ({ output }) => ({ type: "json" as const, value: { ...output, done: output.done.map((d) => ({ ...d, title: untrusted(d.title) })), skipped: output.skipped.map((d) => ({ ...d, title: untrusted(d.title) })) } }),
     }),
 
     web_search: tool({
