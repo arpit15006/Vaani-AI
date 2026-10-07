@@ -81,6 +81,8 @@ export interface ToolDeps {
     list: (who?: "me" | "them") => Promise<{ id: string; who: string; line: string }[]>
     set: (id: string, status: "done" | "dropped" | "open") => Promise<boolean>
   }
+  /** Files in email attachments, and in Drive when the user allowed it. */
+  files?: (query: string, from?: string) => Promise<{ files: import("@/lib/workspace/types").FoundFile[]; drive: boolean }>
   /** Notes on meetings and decisions, searchable with conversations. */
   notes?: {
     add: (n: { about: string; text: string; people?: string[] }) => Promise<{ id: string }>
@@ -607,6 +609,26 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
           results: r.results.map((x) => ({ title: x.title, url: x.url, published: x.published, snippet: untrusted(x.snippet) })),
         }
       },
+    }),
+
+    find_files: tool({
+      description: 'Find a file: "the PDF Rahul sent about the contract", "my boarding pass", "last month\'s invoice". Searches email attachments (and Google Drive when the user allowed it); each result has a link to open it.',
+      inputSchema: z.object({
+        query: z.string().min(1).max(100).describe('Key words, e.g. "contract", "invoice", "boarding pass"'),
+        from: z.string().max(120).optional().describe("Sender's email address (from find_contact) when the user named someone"),
+        type: z.enum(["pdf", "doc", "sheet", "slides", "image", "any"]).default("any"),
+      }),
+      execute: async ({ query, from, type }) => {
+        if (!deps.files) return { unavailable: "Finding files needs a connected Google account." }
+        const ext = { pdf: "filename:pdf", doc: "(filename:doc OR filename:docx)", sheet: "(filename:xls OR filename:xlsx OR filename:csv)", slides: "(filename:ppt OR filename:pptx)", image: "(filename:jpg OR filename:jpeg OR filename:png)", any: "" }[type]
+        const r = await deps.files([query, ext].filter(Boolean).join(" "), from)
+        return {
+          files: r.files.map((f) => ({ ...f, where: f.where === "drive" ? "Google Drive" : "email" })),
+          ...(!r.files.length && { note: `Nothing found for "${query}".${r.drive ? "" : " Only email attachments were searched: Google Drive isn't connected (the user can allow it under Find files in Vaani)."}` }),
+        }
+      },
+      // File names, subjects and senders are other people's words.
+      toModelOutput: ({ output }) => ({ type: "json" as const, value: "files" in output && output.files ? { ...output, files: output.files.map((f) => ({ ...f, title: untrusted(f.title), names: f.names.map(untrusted), ...(f.from && { from: untrusted(f.from) }) })) } : output }),
     }),
 
     note_decision: tool({

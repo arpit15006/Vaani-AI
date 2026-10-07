@@ -14,6 +14,7 @@ import {
   type OutgoingEmail,
   type SentEmail,
   type Contact,
+  type FoundFile,
   type Workspace,
 } from "./types"
 
@@ -429,6 +430,41 @@ export class GoogleWorkspace implements Workspace {
   async listEmails(opts: { query?: string; unreadOnly?: boolean; primaryOnly?: boolean; limit: number }): Promise<Email[]> {
     const q = [opts.query, opts.unreadOnly ? "is:unread" : "", "in:inbox", opts.primaryOnly ? "category:primary" : ""].filter(Boolean).join(" ")
     return this.search(q, opts.limit)
+  }
+
+  /** Emails with attachments matching a search, with the files' names (one light read each). */
+  async findAttachments(query: string, limit: number): Promise<FoundFile[]> {
+    const q = `has:attachment ${query}`.trim()
+    const list = await this.call<{ messages?: { id: string }[] }>(`${GMAIL}?${new URLSearchParams({ maxResults: String(limit), q })}`)
+    type Part = { filename?: string; parts?: Part[]; headers?: { name: string; value: string }[] }
+    const got = await Promise.allSettled(
+      (list.messages ?? []).map((m) => this.call<{ id: string; internalDate: string; payload: Part }>(`${GMAIL}/${m.id}?format=full&fields=id,internalDate,payload(headers,filename,parts(filename,parts(filename)))`)),
+    )
+    const out: FoundFile[] = []
+    for (const r of got) {
+      if (r.status !== "fulfilled") continue
+      const m = r.value
+      const names: string[] = []
+      const walk = (p: Part) => {
+        if (p.filename) names.push(p.filename)
+        p.parts?.forEach(walk)
+      }
+      walk(m.payload)
+      if (!names.length) continue
+      const header = (n: string) => m.payload.headers?.find((h) => h.name.toLowerCase() === n)?.value ?? ""
+      out.push({ where: "email", names: [...new Set(names)].slice(0, 6), title: header("subject") || "(no subject)", from: header("from"), when: nowLocal(this.timeZone, new Date(Number(m.internalDate))), url: `https://mail.google.com/mail/u/0/#all/${m.id}` })
+    }
+    return out
+  }
+
+  /** Google Drive files by name or contents (names and links only). Needs the Drive permission. */
+  async searchDrive(query: string, limit: number): Promise<FoundFile[]> {
+    const safe = query.replace(/\\/g, "").replace(/'/g, "\\'").slice(0, 100)
+    const q = `(name contains '${safe}' or fullText contains '${safe}') and trashed = false`
+    const res = await this.call<{ files?: { id: string; name: string; modifiedTime?: string; webViewLink?: string; owners?: { displayName?: string }[] }[] }>(
+      `https://www.googleapis.com/drive/v3/files?${new URLSearchParams({ q, pageSize: String(limit), orderBy: "modifiedTime desc", fields: "files(id,name,modifiedTime,webViewLink,owners(displayName))" })}`,
+    )
+    return (res.files ?? []).map((f) => ({ where: "drive" as const, names: [f.name], title: f.name, ...(f.owners?.[0]?.displayName && { from: f.owners[0].displayName }), when: f.modifiedTime ? nowLocal(this.timeZone, new Date(f.modifiedTime)) : "", url: f.webViewLink ?? `https://drive.google.com/file/d/${f.id}/view` }))
   }
 
   /** What the user sent, from Gmail or anywhere else, since a moment. */

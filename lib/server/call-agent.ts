@@ -97,6 +97,7 @@ const WORKING: Record<string, string> = {
   track_promise: "Noting that.",
   upcoming_birthdays: "Checking birthdays.",
   upcoming_trips: "Checking your tickets.",
+  find_files: "Looking for it.",
   note_decision: "Noting that.",
   recall_decisions: "Looking back.",
   protect_time: "Setting that up.",
@@ -118,7 +119,7 @@ const WORKING: Record<string, string> = {
   delete_event: "Setting that up.",
 }
 /** Reading these means untrusted text is in play: no saving memories on its say-so this turn (or the next few minutes). */
-const UNTRUSTED_READS = new Set(["list_emails", "read_email", "web_search", "meeting_prep", "list_events", "find_free_slots", "find_contact", "reach_outs"])
+const UNTRUSTED_READS = new Set(["list_emails", "read_email", "web_search", "meeting_prep", "list_events", "find_free_slots", "find_contact", "reach_outs", "find_files", "recall_decisions", "upcoming_trips"])
 /** After an untrusted read, memory stays locked this long: the history the phone sends back is plain text, so it can't show what was read. */
 const UNTRUSTED_HOLD_MS = 20 * 60_000
 const untrustedKey = (sessionId: string) => `untrusted-read:${sessionId}`

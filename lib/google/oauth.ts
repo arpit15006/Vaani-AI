@@ -19,6 +19,9 @@ export const GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/contacts.other.readonly", // sensitive
 ]
 
+/** Optional, asked for only when the user wants Vaani to find their Drive files (names and links, never contents). */
+export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.metadata.readonly"
+
 export interface GoogleLink {
   sub: string
   email: string
@@ -42,7 +45,7 @@ function client(redirectUri?: string) {
 }
 
 /** Consent URL plus the state and PKCE verifier the callback must present. */
-export async function startGoogleAuth(redirectUri: string) {
+export async function startGoogleAuth(redirectUri: string, opts: { drive?: boolean } = {}) {
   const c = client(redirectUri)
   const { codeVerifier, codeChallenge } = await c.generateCodeVerifierAsync()
   const state = randomBytes(24).toString("base64url")
@@ -50,7 +53,7 @@ export async function startGoogleAuth(redirectUri: string) {
     access_type: "offline", // we need a refresh token
     prompt: "consent", // Google only returns a refresh token on consent
     include_granted_scopes: true,
-    scope: GOOGLE_SCOPES,
+    scope: opts.drive ? [...GOOGLE_SCOPES, DRIVE_SCOPE] : GOOGLE_SCOPES,
     state,
     code_challenge: codeChallenge,
     code_challenge_method: CodeChallengeMethod.S256,

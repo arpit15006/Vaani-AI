@@ -12,7 +12,8 @@ export async function GET(req: Request) {
   const sessionId = await readSessionId()
   if (!sessionId || !(await touchSession(await getDb(), sessionId))) return back("no-session")
 
-  const { url, state, verifier } = await startGoogleAuth(redirectUriFor(req))
+  // ?drive=1: also Google Drive (read-only names and links), for "find the PDF Rahul sent".
+  const { url, state, verifier } = await startGoogleAuth(redirectUriFor(req), { drive: new URL(req.url).searchParams.get("drive") === "1" })
   ;(await cookies()).set(OAUTH_COOKIE, `${state}.${verifier}`, {
     httpOnly: true,
     sameSite: "lax", // sent on Google's top-level redirect back to us

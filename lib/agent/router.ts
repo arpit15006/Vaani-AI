@@ -64,6 +64,12 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(prep|prepare|brief(ing)?|ready for|get ready|context for|before (my|the) (meeting|call|review|1:1))\b/i,
     devanagari: /तैयारी|तैयार कर|तयारी|प्रेप|ब्रीफ/,
   },
+  // Files: email attachments, and Drive when allowed.
+  {
+    tools: ["find_files"],
+    when: /\b(find|where('s| is)|search|look for|dhundh\w*)\b.{0,40}\b(pdf|file|files|doc|document|attachment|sheet|spreadsheet|slides|deck|presentation|invoice|receipt|resume|cv|contract|photo|image|boarding pass)\b|\b(pdf|attachment)\b/i,
+    devanagari: /फाइल|फ़ाइल|पीडीएफ|दस्तावेज़|अटैचमेंट/,
+  },
   // Decisions and notes from meetings and conversations.
   {
     tools: ["note_decision", "recall_decisions"],

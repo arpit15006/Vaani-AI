@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { getToolName, type DynamicToolUIPart, type ToolUIPart } from "ai"
-import { Ticket, Gift, MapPin,
+import { FileSearch, Ticket, Gift, MapPin,
   Brain,
   BrainCog,
   CalendarSearch,
@@ -57,6 +57,7 @@ const TOOL_ICONS: Record<string, typeof Mail> = {
   track_promise: ListChecks,
   upcoming_birthdays: Gift,
   upcoming_trips: Ticket,
+  find_files: FileSearch,
   note_decision: ClipboardList,
   recall_decisions: ClipboardList,
   protect_time: CalendarClock,
@@ -334,8 +335,11 @@ export function ToolCall({
   const running = status.text === "running"
 
   const output = (part.state === "output-available" ? part.output : null) as
-    | { actionId?: string; scheduled?: { actionId: string; sendAt: string }; calling?: { id: string; status: string; name: string; via?: "phone" | "link"; emailed?: boolean; whatsappUrl?: string | null }; unavailable?: string; whatsapp?: { url: string; label: string } }
+    | { actionId?: string; scheduled?: { actionId: string; sendAt: string }; calling?: { id: string; status: string; name: string; via?: "phone" | "link"; emailed?: boolean; whatsappUrl?: string | null }; unavailable?: string; whatsapp?: { url: string; label: string }; files?: { where: string; title: string; names: string[]; from?: string; url: string }[] }
     | null
+
+  // Files found: each opens in Gmail or Drive.
+  if (output?.files?.length && getToolName(part) === "find_files") return <FilesFound files={output.files} />
 
   // A message ready on WhatsApp (a list, a wish): it opens for the user to tap Send.
   if (output?.whatsapp?.url?.startsWith("https://wa.me/")) return <WhatsAppReady toolCallId={part.toolCallId} url={output.whatsapp.url} label={output.whatsapp.label} />
@@ -438,6 +442,24 @@ export function ToolCall({
 const OCCURRENCE = /^(Changes|Deletes) [^\n]*?(?=\. |$)/
 const occurrenceNote = (reason?: string) => reason?.match(OCCURRENCE)?.[0] ?? null
 const warningOf = (reason?: string) => (reason ? reason.replace(OCCURRENCE, "").replace(/^\.\s*/, "").trim() || null : null)
+
+/** Files found for the user: each one opens where it is (Gmail or Google Drive). */
+function FilesFound({ files }: { files: { where: string; title: string; names: string[]; from?: string; url: string }[] }) {
+  return (
+    <ul className="w-full max-w-md space-y-1 rounded-2xl border border-border/70 bg-background/70 p-2 text-xs shadow-xs backdrop-blur">
+      {files.map((f) => (
+        <li key={f.url}>
+          <a href={f.url.startsWith("https://mail.google.com/") || f.url.startsWith("https://drive.google.com/") || f.url.startsWith("https://docs.google.com/") ? f.url : "#"} target="_blank" rel="noopener noreferrer" className="flex min-h-11 flex-col justify-center rounded-xl px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none">
+            <span className="truncate font-medium">{f.names.join(", ")}</span>
+            <span className="truncate text-muted-foreground">
+              {f.where === "Google Drive" ? "Google Drive" : `${f.title}${f.from ? ` · ${f.from.replace(/<.*>/, "").trim()}` : ""}`}
+            </span>
+          </a>
+        </li>
+      ))}
+    </ul>
+  )
+}
 
 /** A WhatsApp message Vaani got ready: opened for you to tap Send (or a button, if the browser held the tab back). */
 function WhatsAppReady({ toolCallId, url, label }: { toolCallId: string; url: string; label: string }) {

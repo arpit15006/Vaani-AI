@@ -19,6 +19,7 @@ import { addItems, checkOff, listMessage, showLists } from "./lists"
 import { addFocusRule, describeFocus, listFocusRules, planFocusDay, stopFocusRule } from "./focus"
 import { publicTrip, upcomingTrips } from "./trips"
 import { addNote, recall } from "./notes"
+import { DRIVE_SCOPE } from "@/lib/google/oauth"
 import { collections } from "@/lib/db/mongo"
 import { waLink } from "@/lib/voice/whatsapp"
 import { webSearch } from "@/lib/search"
@@ -26,7 +27,7 @@ import { detectLang, LANGS, type LangCode } from "@/lib/voice/languages"
 import { isHinglish } from "@/lib/voice/speech"
 import { getWeather } from "@/lib/weather"
 import { DemoWorkspace } from "@/lib/workspace/demo"
-import type { Contact } from "@/lib/workspace/types"
+import type { Contact, Workspace } from "@/lib/workspace/types"
 import { defaultCountryCode } from "@/lib/voice/phone"
 import { cancelCheckBacks, checkReach, groupReachOuts, listContacts as listPhoneContacts, matchPhones, publicCall, reachOuts, startCall } from "./outbound"
 import { sharedQuota } from "./quotas"
@@ -72,6 +73,14 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
       ),
     weather: (city, days) => cached(db, cacheKey("weather", { city, days }), 30 * MINUTE, () => getWeather(city, days)),
     ...(session.google && { trips: async () => (await upcomingTrips(db, session)).map((t) => { const p = publicTrip(t); return { title: p.title, start: p.start, place: p.place, reference: p.reference, seat: p.seat, line: p.line } }) }),
+    ...(session.google && {
+      files: async (query: string, from?: string) => {
+        const drive = session.google!.scopes.includes(DRIVE_SCOPE)
+        const q = `${query}${from && /^[^\s@]+@[^\s@]+$/.test(from) ? ` from:${from}` : ""}`
+        const [mail, files] = await Promise.all([(workspace as Workspace).findAttachments?.(q, 6).catch(() => []) ?? [], drive ? ((workspace as Workspace).searchDrive?.(query, 6).catch(() => []) ?? []) : []])
+        return { files: [...mail, ...files].slice(0, 10), drive }
+      },
+    }),
     notes: {
       add: async (n) => ({ id: (await addNote(db, session, { ...n, source: "chat" }))._id }),
       recall: (query) => recall(db, sessionId, query),
