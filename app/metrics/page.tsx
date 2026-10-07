@@ -5,7 +5,8 @@ import { ThemeToggle } from "@/components/ui/theme-toggle"
 import { VaaniMark } from "@/components/vaani/brand"
 import { PRIMARY_MODEL } from "@/lib/agent/model"
 import { TOOL_LABELS } from "@/lib/agent/tool-labels"
-import { getEvalRuns, getMetrics, getRouterComparison, type Metrics } from "@/lib/db/metrics"
+import { getAssistantMetrics, getEvalRuns, getMetrics, getRouterComparison, PAID_PRICE, type AssistantMetrics, type Metrics } from "@/lib/db/metrics"
+import { NOTIFY_KINDS } from "@/lib/notify-kinds"
 import type { EvalRunDoc } from "@/lib/db/schema"
 import { getDb } from "@/lib/db/mongo"
 
@@ -15,15 +16,15 @@ export const metadata: Metadata = {
 }
 
 const CACHE_MS = 60_000
-type PageData = { metrics: Metrics; evals: EvalRunDoc[]; router: { on: EvalRunDoc; off: EvalRunDoc } | null; redteam: EvalRunDoc | null }
+type PageData = { metrics: Metrics; assistant: AssistantMetrics | null; evals: EvalRunDoc[]; router: { on: EvalRunDoc; off: EvalRunDoc } | null; redteam: EvalRunDoc | null }
 let cached: { at: number; data: PageData } | null = null
 
 async function load(): Promise<PageData | null> {
   if (cached && Date.now() - cached.at < CACHE_MS) return cached.data
   try {
     const db = await getDb()
-    const [metrics, evals, router, redteam] = await Promise.all([getMetrics(db), getEvalRuns(db), getRouterComparison(db), getEvalRuns(db, "redteam", 1)])
-    cached = { at: Date.now(), data: { metrics, evals, router, redteam: redteam[0] ?? null } }
+    const [metrics, assistant, evals, router, redteam] = await Promise.all([getMetrics(db), getAssistantMetrics(db).catch(() => null), getEvalRuns(db), getRouterComparison(db), getEvalRuns(db, "redteam", 1)])
+    cached = { at: Date.now(), data: { metrics, assistant, evals, router, redteam: redteam[0] ?? null } }
     return cached.data
   } catch (err) {
     console.error("[vaani] metrics unavailable:", err instanceof Error ? err.message : err)
@@ -281,6 +282,43 @@ const seconds = (ms: number | null) => (ms === null ? "-" : `${(ms / 1000).toFix
 const compact = (n: number | null) => (n === null ? "-" : new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n))
 const pct = (part: number, whole: number) => (whole ? `${Math.round((part / whole) * 100)}%` : "-")
 
+const APPROVAL_LABELS: Record<string, string> = { approved: "Approved", rejected: "Rejected", pending: "Still waiting", failed: "Approved, then failed", running: "Running" }
+const KIND_LABELS: Record<string, string> = Object.fromEntries([...NOTIFY_KINDS, ["place", "Place reminders"]])
+
+/** Approvals, what the tokens would cost on a paid plan, and what Vaani did on her own. */
+function Assistant({ a }: { a: AssistantMetrics }) {
+  const decided = a.approvals.filter((x) => x.status === "approved" || x.status === "rejected" || x.status === "failed").reduce((n, x) => n + x.count, 0)
+  const approved = a.approvals.filter((x) => x.status === "approved" || x.status === "failed").reduce((n, x) => n + x.count, 0)
+  const proposed = a.approvals.reduce((n, x) => n + x.count, 0)
+  const told = a.proactive.reduce((n, x) => n + x.count, 0)
+  return (
+    <>
+      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Assistant">
+        <Stat label="Approval rate" value={decided ? pct(approved, decided) : "–"} note={`${proposed.toLocaleString()} changes proposed on her own, ${decided.toLocaleString()} answered`} />
+        <Stat label="Cost on a paid plan" value={`$${a.tokens.usd.toFixed(2)}`} note={`last 7 days; actually $0 (free tiers)`} />
+        <Stat label="Per 1,000 turns" value={`$${a.tokens.usdPer1000Turns.toFixed(2)}`} note={`at $${PAID_PRICE.input.toFixed(2)} / $${PAID_PRICE.output.toFixed(2)} per million tokens in / out (Groq, gpt-oss-120b)`} />
+        <Stat label="Told you on her own" value={told.toLocaleString()} note="last 3 days: replies, bills, birthdays, trips…" />
+      </section>
+      <div className="grid gap-10 lg:grid-cols-2">
+        <section className="space-y-4">
+          <div>
+            <h2 className="font-medium">What happened to her proposals</h2>
+            <p className="text-sm text-muted-foreground">Changes from routines, inbox triage, follow-ups and promise nudges. Nothing runs until the user approves it.</p>
+          </div>
+          <Bars rows={a.approvals.map((x) => ({ label: APPROVAL_LABELS[x.status] ?? x.status, value: x.count }))} total={proposed} unit="proposals" />
+        </section>
+        <section className="space-y-4">
+          <div>
+            <h2 className="font-medium">Done on her own</h2>
+            <p className="text-sm text-muted-foreground">Updates sent without being asked, by kind. Most are worked out by code; the model is called only where it has to read.</p>
+          </div>
+          <Bars rows={a.proactive.map((x) => ({ label: KIND_LABELS[x.kind] ?? x.kind, value: x.count }))} total={told} unit="updates" />
+        </section>
+      </div>
+    </>
+  )
+}
+
 function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
     <div className="rounded-xl border p-4">
@@ -395,6 +433,8 @@ export default async function MetricsPage() {
               </div>
               <Surfaces rows={m.surfaces ?? []} />
             </section>
+
+            {data?.assistant && <Assistant a={data.assistant} />}
 
             <section className="space-y-4">
               <div>

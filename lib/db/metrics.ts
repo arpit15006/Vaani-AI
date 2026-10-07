@@ -132,3 +132,37 @@ export async function getRouterComparison(db: Db) {
   )
   return on ? { on, off } : null
 }
+
+/** Groq's listed price for gpt-oss-120b on a paid plan (USD per million tokens), for "what it would cost". Vaani runs on the free tier. */
+export const PAID_PRICE = { input: 0.15, output: 0.6 }
+
+export interface AssistantMetrics {
+  /** Changes Vaani proposed on her own (routines, triage, follow-ups, promises): what the user did with them. */
+  approvals: { status: string; count: number }[]
+  /** All model tokens in the window, and what they'd cost at the paid price. */
+  tokens: { input: number; output: number; turns: number; usd: number; usdPer1000Turns: number }
+  /** What Vaani told the user on her own in the last 3 days (notices are kept 3 days), by kind. */
+  proactive: { kind: string; count: number }[]
+}
+
+export async function getAssistantMetrics(db: Db, days = 7, now = new Date()): Promise<AssistantMetrics> {
+  const since = new Date(now.getTime() - days * 24 * 60 * 60_000)
+  const c = collections(db)
+  const [approvals, tokens, proactive] = await Promise.all([
+    c.proposals.aggregate<{ _id: string; count: number }>([{ $match: { createdAt: { $gte: since } } }, { $group: { _id: "$status", count: { $sum: 1 } } }, { $sort: { count: -1, _id: 1 } }]).toArray(),
+    c.runs
+      .aggregate<{ input: number; output: number; turns: number }>([
+        { $match: { createdAt: { $gte: since } } },
+        { $group: { _id: null, input: { $sum: { $ifNull: ["$inputTokens", 0] } }, output: { $sum: { $ifNull: ["$outputTokens", 0] } }, turns: { $sum: 1 } } },
+      ])
+      .toArray(),
+    c.notices.aggregate<{ _id: string; count: number }>([{ $group: { _id: "$kind", count: { $sum: 1 } } }, { $sort: { count: -1, _id: 1 } }]).toArray(),
+  ])
+  const t = tokens[0] ?? { input: 0, output: 0, turns: 0 }
+  const usd = (t.input * PAID_PRICE.input + t.output * PAID_PRICE.output) / 1_000_000
+  return {
+    approvals: approvals.map((a) => ({ status: a._id, count: a.count })),
+    tokens: { input: t.input, output: t.output, turns: t.turns, usd, usdPer1000Turns: t.turns ? (usd / t.turns) * 1000 : 0 },
+    proactive: proactive.map((p) => ({ kind: p._id, count: p.count })),
+  }
+}

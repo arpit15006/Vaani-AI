@@ -5,7 +5,7 @@ import { ChatOwnershipError, claimApprovals, claimTurn, getChat, getLatestChat, 
 import { createRoutine } from "./routines"
 import { CLIENT_OPTIONS, collections, ensureIndexes } from "./mongo"
 import { hitLimit } from "./rate-limit"
-import { getMetrics } from "./metrics"
+import { getAssistantMetrics, getMetrics } from "./metrics"
 import { cached, cacheKey } from "./tool-cache"
 import { addMemory, deleteMemory, listMemories, MAX_MEMORIES, memoryNote, memoryOwner, MemoryLimitError, updateMemory } from "./memories"
 import { recordRun } from "./runs"
@@ -262,6 +262,24 @@ describe("metrics", () => {
     expect(m.models).toEqual([{ name: "openai/gpt-oss-120b", turns: 8 }, { name: "openai/gpt-oss-20b", turns: 2 }])
     expect(m.tools).toEqual([{ name: "list_events", calls: 5 }])
     expect(m.outcomes).toEqual([{ name: "completed", turns: 9 }, { name: "unverified-claim", turns: 1 }])
+  })
+
+  it("the assistant's numbers: what happened to her proposals, the paid-plan cost, and updates by kind", async () => {
+    const now = new Date("2026-09-26T12:00:00Z")
+    await recordRun(db, { sessionId: "s", chatId: "c", inputTokens: 1_000_000, outputTokens: 100_000, model: "m", durationMs: 1, tools: [], outcome: "completed" }, new Date(now.getTime() - 60_000))
+    await recordRun(db, { sessionId: "s", chatId: "c", inputTokens: 1_000_000, outputTokens: 100_000, model: "m", durationMs: 1, tools: [], outcome: "completed" }, new Date(now.getTime() - 120_000))
+    const p = (status: string, at = now) => ({ _id: `prp_${crypto.randomUUID()}`, sessionId: "s", status, createdAt: new Date(at.getTime() - 60_000) })
+    await collections(db).proposals.insertMany([p("approved"), p("approved"), p("rejected"), p("pending"), p("approved", new Date("2026-09-01T00:00:00Z"))] as never)
+    await collections(db).notices.insertMany([{ _id: "n1", kind: "reply" }, { _id: "n2", kind: "reply" }, { _id: "n3", kind: "birthday" }] as never)
+    const a = await getAssistantMetrics(db, 7, now)
+    expect(a.approvals).toEqual([{ status: "approved", count: 2 }, { status: "pending", count: 1 }, { status: "rejected", count: 1 }])
+    // 2M in at $0.15 + 0.2M out at $0.60 = $0.42; $210 per 1,000 turns.
+    expect(a.tokens).toMatchObject({ input: 2_000_000, output: 200_000, turns: 2 })
+    expect(a.tokens.usd).toBeCloseTo(0.42)
+    expect(a.tokens.usdPer1000Turns).toBeCloseTo(210)
+    expect(a.proactive).toEqual([{ kind: "reply", count: 2 }, { kind: "birthday", count: 1 }])
+    const empty = await getAssistantMetrics(client.db(`t_${crypto.randomUUID().slice(0, 8)}`), 7, now)
+    expect(empty).toEqual({ approvals: [], tokens: { input: 0, output: 0, turns: 0, usd: 0, usdPer1000Turns: 0 }, proactive: [] })
   })
 
   it("handles an empty window", async () => {
