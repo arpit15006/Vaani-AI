@@ -486,6 +486,18 @@ describe("claimsUnperformedAction", () => {
     expect(claimsUnperformedAction(msg("Tomorrow you have a 1:1 with Rahul and dinner with Ananya.", ["list_events"]))).toBe(false)
     expect(claimsUnperformedAction(msg("You have a meeting scheduled at 11."))).toBe(false)
   })
+
+  it("the assistant's own tools count as doing it (the journal, lists, reminders, a bill split); a read never does", () => {
+    for (const t of ["journal_entry", "add_to_list", "set_reminder", "track_promise", "note_decision", "keep_in_touch", "split_expense", "whatsapp_message", "remind_at_place"])
+      expect(claimsUnperformedAction(msg("Done, I've added that.", [t])), t).toBe(false)
+    for (const t of ["show_lists", "read_journal", "upcoming_birthdays", "reply_options"]) expect(claimsUnperformedAction(msg("Done, I've added that.", [t])), t).toBe(true)
+  })
+
+  it("the read-only list names real tools (a typo would make a write look like a read)", async () => {
+    const { READ_ONLY_TOOLS } = await import("./tool-kinds")
+    const { TOOL_LABELS } = await import("./tool-labels")
+    for (const name of READ_ONLY_TOOLS) expect(Object.keys(TOOL_LABELS), `${name} is a real tool`).toContain(name)
+  })
 })
 
 describe("plannedChanges", () => {

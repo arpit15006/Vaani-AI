@@ -4,6 +4,7 @@
 // and a change (an email, a meeting) is never made until the user says yes:
 // it becomes a proposal she reads back, and the phone confirms it by voice.
 
+import { changesSomething } from "@/lib/agent/tool-kinds"
 import { isStepCount, streamText, type LanguageModel, type Tool, type ToolSet } from "ai"
 import type { Db } from "mongodb"
 import { contextNote, INSTRUCTIONS } from "@/lib/agent/instructions"
@@ -33,8 +34,6 @@ import { recallHistory, remembersLookup, saveLookups, type Lookup } from "./turn
 const DAY = 24 * 60 * 60_000
 /** A turn's model work stops here, under the route's 60 s limit, so there's always time to answer. */
 const TURN_TIMEOUT_MS = 45_000
-/** Tools that change something (proposed or not), or save a memory: a "done" after them is about something real. */
-const WRITES = new Set(["create_event", "update_event", "delete_event", "send_email", "call_contact", "change_day", "protect_time", "unsubscribe", "propose_changes", "remember", "forget"])
 export const CALL_TURNS_PER_DAY = 150
 const HISTORY_TURNS = 12
 const MAX_STEPS = 6
@@ -297,7 +296,7 @@ export async function* callAgentTurn(
         }
       } else if (part.type === "tool-call") {
         called.push({ name: part.toolName, state: "called" })
-        if (WRITES.has(part.toolName)) wrote = true
+        if (changesSomething(part.toolName)) wrote = true
         if (UNTRUSTED_READS.has(part.toolName)) await markUntrusted(db, session._id, now)
         if (!announced && !spoken) {
           announced = true

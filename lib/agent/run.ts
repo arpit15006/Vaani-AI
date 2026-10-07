@@ -13,6 +13,7 @@ import {
   type ModelMessage,
   type Tool,
 } from "ai"
+import { changesSomething } from "./tool-kinds"
 import { estimateTokens, fitHistory, historyBudget, historyDigest } from "./budget"
 import { currentTask } from "./task"
 import { leakGuard } from "./leak-guard"
@@ -187,7 +188,6 @@ export function plannedChanges(steps: { toolCalls: { toolName: string; input: un
 
 export type RunOutcome = "completed" | "awaiting-approval" | "error" | "aborted" | "unverified-claim"
 
-const WRITE_TOOLS = new Set(["create_event", "update_event", "delete_event", "send_email", "remember", "forget", "create_routine", "delete_routine", "propose_changes"])
 // "I'll keep that in mind" / "noted" without a remember call is a promise the chat can't keep.
 const MEMORY_CLAIM = /\b(i'?ll|i will|i'?ve|i have)\s+(remember|keep\b.{0,30}\bin mind|noted|saved)|\byaad rakh(ungi|unga|oongi|lungi|liya)\b/i
 const ACTION_CLAIM = /\b(i'?ve|i have|done|successfully)\b.{0,40}\b(deleted|removed|cancel+ed|added|created|scheduled|booked|moved|rescheduled|updated|sent|emailed)\b|\b(deleted|removed|cancel+ed|added|scheduled|rescheduled|sent)\b.{0,20}\b(for you|successfully)\b|\b(delete|hata|add|bhej|schedule) kar (diya|di|dia)\b/i
@@ -204,7 +204,7 @@ export function claimsUnperformedAction(message: { parts: { type: string; text?:
     .join(" ")
     .replace(/[\u2018\u2019\u02BC]/g, "'")
   if (!ACTION_CLAIM.test(text) && !MEMORY_CLAIM.test(text)) return false
-  const wrote = message.parts.some((p) => p.type.startsWith("tool-") && WRITE_TOOLS.has(p.type.slice(5)))
+  const wrote = message.parts.some((p) => p.type.startsWith("tool-") && changesSomething(p.type.slice(5)))
   return !wrote
 }
 
@@ -746,8 +746,8 @@ export async function runVaani(opts: {
         const pending = opts.messages.at(-1)
         const approvedWrite =
           pending?.role === "assistant" &&
-          pending.parts.some((p) => isToolUIPart(p) && WRITE_TOOLS.has(getToolName(p)) && "approval" in p && p.approval?.approved === true)
-        const wrote = approvedWrite || steps.some((st) => st.toolCalls.some((c) => WRITE_TOOLS.has(c.toolName)))
+          pending.parts.some((p) => isToolUIPart(p) && changesSomething(getToolName(p)) && "approval" in p && p.approval?.approved === true)
+        const wrote = approvedWrite || steps.some((st) => st.toolCalls.some((c) => changesSomething(c.toolName)))
         const hinglish = isHinglish(lastUserText)
         const correction = (text: string) => {
           const id = `vaani-correction-${Math.random().toString(36).slice(2, 8)}`
