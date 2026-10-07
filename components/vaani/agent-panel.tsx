@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react"
 import { Bell, Brain, HeartHandshake, ChevronDown, FileSearch, Mic, Gift, ListTodo, Moon, Wallet, Handshake, MapPin, MessageCircleQuestion, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
 import { ConnectPanel } from "./connect-panel"
 import { MemoryPanel } from "./memory-panel"
@@ -17,6 +17,7 @@ import { ListsPanel } from "./lists-panel"
 import { WrapUpSetting } from "./wrapup-setting"
 import { FilesPanel } from "./files-panel"
 import { MoneySetting } from "./money-setting"
+import { NotificationSettings } from "./notification-settings"
 import { RemindersPanel } from "./reminders-panel"
 import { RecorderPanel } from "./recorder-panel"
 import { NewsTopics } from "./news-topics"
@@ -110,88 +111,179 @@ export function CollapsibleSection({
   )
 }
 
-/** Everything Vaani does on its own: requests awaiting approval, routines, memory, connected apps. */
+type AgentTab = "today" | "people" | "automations" | "settings"
+const AGENT_TABS: { id: AgentTab; label: string }[] = [
+  { id: "today", label: "Today" },
+  { id: "people", label: "People" },
+  { id: "automations", label: "Automations" },
+  { id: "settings", label: "Settings" },
+]
+
+/** Everything Vaani does on its own, in four tabs: what's on today, people, what runs by itself, and settings. */
 export function AgentPanel({
   proposals,
   triage,
   memoryVersion,
   onWorkspace,
+  focus = 0,
 }: {
   proposals: ReturnType<typeof useProposals>
   triage: ReturnType<typeof useTriage>
   memoryVersion: number
   onWorkspace?: (w: DemoState) => void
+  /** Bumped to bring the requests waiting for an OK into view (a notification asked to review them). */
+  focus?: number
 }) {
+  const [tab, setTab] = useState<AgentTab>("today")
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("vaani_agent_tab")
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- restoring the last tab once after hydration
+      if (saved && AGENT_TABS.some((t) => t.id === saved)) setTab(saved as AgentTab)
+    } catch {}
+  }, [])
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- an outside request to show what's waiting
+    if (focus) setTab("today")
+  }, [focus])
+  const choose = (t: AgentTab) => {
+    setTab(t)
+    try {
+      localStorage.setItem("vaani_agent_tab", t)
+    } catch {}
+  }
+  // Arrow keys move between tabs (the WAI-ARIA tabs pattern).
+  const onKey = (e: KeyboardEvent, i: number) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return
+    e.preventDefault()
+    const next = AGENT_TABS[(i + (e.key === "ArrowRight" ? 1 : AGENT_TABS.length - 1)) % AGENT_TABS.length]
+    choose(next.id)
+    document.getElementById(`agent-tab-${next.id}`)?.focus()
+  }
   return (
     <div className="space-y-5">
-      <CollapsibleSection id="recorder" icon={Mic} title="Record a meeting" hint="In the room: Vaani writes the summary, decisions and who does what." defaultOpen={false}>
-        <RecorderPanel />
-      </CollapsibleSection>
-      <CollapsibleSection id="morning-call" icon={PhoneCall} title="Morning call" hint="Vaani calls you with your briefing at the time you choose, on your iPhone or this browser.">
-        <MorningCallPanel />
-        <div className="mt-4">
-          <NewsTopics />
-        </div>
-      </CollapsibleSection>
-      <CollapsibleSection id="wrapup" icon={Moon} title="Evening wrap-up" defaultOpen={false}>
-        <WrapUpSetting />
-      </CollapsibleSection>
-      <CollapsibleSection id="calls" icon={MessagesSquare} title="Conversations she has for you" hint="Ask in chat: 'reach out to Priya about tomorrow'. She sends a link by email or WhatsApp, and shows you what she'll say first.">
-        <CallsPanel version={memoryVersion} />
-      </CollapsibleSection>
-      <CollapsibleSection
-        id="approvals"
-        icon={ShieldCheck}
-        title="Waiting for your OK"
-        hint="From routines, inbox triage and connected apps. Nothing runs until you approve."
-        badge={proposals.pending}
-      >
-        <ProposalsPanel state={proposals} onWorkspace={onWorkspace} />
-      </CollapsibleSection>
-      <CollapsibleSection id="reminders" icon={Bell} title="Reminders" hint="Ones that repeat: 'my tablet at 9 PM every day'.">
-        <RemindersPanel version={memoryVersion} />
-      </CollapsibleSection>
-      <CollapsibleSection id="lists" icon={ListTodo} title="Lists" hint="Shopping, to-do, anything. Or just say: 'add milk to my shopping list'.">
-        <ListsPanel version={memoryVersion} />
-      </CollapsibleSection>
-      <CollapsibleSection id="promises" icon={Handshake} title="Promises" hint="Who said they'd do what, by when. She reminds you on the day, and offers to nudge people who are late.">
-        <PromisesPanel version={memoryVersion} />
-      </CollapsibleSection>
-      <CollapsibleSection id="touch" icon={HeartHandshake} title="Stay in touch" hint="A nudge when it's been a while.">
-        <TouchPanel version={memoryVersion} />
-      </CollapsibleSection>
-      <CollapsibleSection id="birthdays" icon={Gift} title="Birthdays this week" hint="From your Google Contacts. A wish is ready to send.">
-        <BirthdaysPanel version={memoryVersion} />
-      </CollapsibleSection>
-      <CollapsibleSection id="checkins" icon={MessageCircleQuestion} title="After-meeting check-ins" defaultOpen={false}>
-        <CheckinsToggle />
-      </CollapsibleSection>
-      <CollapsibleSection id="places" icon={MapPin} title="Reminders at places" hint="'Remind me to buy milk when I get home': your iPhone reminds you when you get there." defaultOpen={false}>
-        <PlacesPanel version={memoryVersion} />
-      </CollapsibleSection>
-      <CollapsibleSection id="triage" icon={Inbox} title="Inbox triage and meeting prep" hint="Runs on its own every 15 minutes once notifications are on.">
-        <TriagePanel state={triage} onDone={() => void proposals.refresh()} />
-      </CollapsibleSection>
-      <CollapsibleSection id="routines" icon={Repeat} title="Routines" hint="Recurring tasks Vaani runs on its own. Ask for one in chat.">
-        <RoutinesPanel version={memoryVersion} onRan={() => void proposals.refresh()} />
-      </CollapsibleSection>
-      <CollapsibleSection id="files" icon={FileSearch} title="Find files" defaultOpen={false}>
-        <FilesPanel />
-      </CollapsibleSection>
-      <CollapsibleSection id="money" icon={Wallet} title="Weekly spending" defaultOpen={false}>
-        <MoneySetting />
-      </CollapsibleSection>
-      <CollapsibleSection id="memory" icon={Brain} title="What Vaani knows about you">
-        <MemoryPanel version={memoryVersion} />
-      </CollapsibleSection>
-      <CollapsibleSection
-        id="apps"
-        icon={Plug}
-        title="Connected apps (MCP)"
-        hint="Use Vaani from Cursor, VS Code or any MCP client. They read on their own; changes wait for your OK here."
-      >
-        <ConnectPanel />
-      </CollapsibleSection>
+      <div role="tablist" aria-label="Agent sections" className="flex gap-1 rounded-full border border-border/60 bg-muted/40 p-1">
+        {AGENT_TABS.map((t, i) => (
+          <button
+            key={t.id}
+            id={`agent-tab-${t.id}`}
+            role="tab"
+            type="button"
+            aria-selected={tab === t.id}
+            aria-controls={`agent-panel-${t.id}`}
+            tabIndex={tab === t.id ? 0 : -1}
+            onClick={() => choose(t.id)}
+            onKeyDown={(e) => onKey(e, i)}
+            className={cn(
+              "relative inline-flex min-h-10 flex-1 cursor-pointer items-center justify-center gap-1 rounded-full px-2 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none",
+              tab === t.id ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {t.label}
+            {t.id === "today" && proposals.pending > 0 && (
+              <span className="rounded-full bg-amber-500/15 px-1.5 text-[10px] text-amber-700 tabular-nums dark:text-amber-300" aria-label={`${proposals.pending} waiting for your OK`}>
+                {proposals.pending}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      <div role="tabpanel" id={`agent-panel-${tab}`} aria-labelledby={`agent-tab-${tab}`} className="space-y-5">
+        {tab === "today" && (
+          <>
+            {proposals.pending > 0 && (
+              <CollapsibleSection id="approvals" icon={ShieldCheck} title="Waiting for your OK" hint="Nothing runs until you approve." badge={proposals.pending}>
+                <ProposalsPanel state={proposals} onWorkspace={onWorkspace} />
+              </CollapsibleSection>
+            )}
+            <CollapsibleSection id="lists" icon={ListTodo} title="Lists" hint="Shopping, to-do, anything. Or just say: 'add milk to my shopping list'.">
+              <ListsPanel version={memoryVersion} />
+            </CollapsibleSection>
+            <CollapsibleSection id="promises" icon={Handshake} title="Promises and bills" hint="Who said they'd do what, and bills due. Reminded on the day.">
+              <PromisesPanel version={memoryVersion} />
+            </CollapsibleSection>
+            <CollapsibleSection id="reminders" icon={Bell} title="Reminders" hint="Ones that repeat: 'my tablet at 9 PM every day'.">
+              <RemindersPanel version={memoryVersion} />
+            </CollapsibleSection>
+            <CollapsibleSection id="birthdays" icon={Gift} title="Birthdays this week" hint="From your Google Contacts. A wish is ready to send." defaultOpen={false}>
+              <BirthdaysPanel version={memoryVersion} />
+            </CollapsibleSection>
+            <CollapsibleSection id="places" icon={MapPin} title="Reminders at places" hint="Your iPhone reminds you when you get there." defaultOpen={false}>
+              <PlacesPanel version={memoryVersion} />
+            </CollapsibleSection>
+            <CollapsibleSection id="recorder" icon={Mic} title="Record a meeting" hint="Vaani writes the summary, decisions and who does what." defaultOpen={false}>
+              <RecorderPanel />
+            </CollapsibleSection>
+            {proposals.pending === 0 && (
+              <CollapsibleSection id="approvals" icon={ShieldCheck} title="Waiting for your OK" hint="From routines, inbox triage, conversations and connected apps." defaultOpen={false}>
+                <ProposalsPanel state={proposals} onWorkspace={onWorkspace} />
+              </CollapsibleSection>
+            )}
+          </>
+        )}
+
+        {tab === "people" && (
+          <>
+            <CollapsibleSection id="calls" icon={MessagesSquare} title="Conversations she has for you" hint="Ask in chat: 'reach out to Priya about tomorrow'. She sends a link and shows you what she'll say first.">
+              <CallsPanel version={memoryVersion} />
+            </CollapsibleSection>
+            <CollapsibleSection id="touch" icon={HeartHandshake} title="Stay in touch" hint="A nudge when it's been a while.">
+              <TouchPanel version={memoryVersion} />
+            </CollapsibleSection>
+          </>
+        )}
+
+        {tab === "automations" && (
+          <>
+            <CollapsibleSection id="morning-call" icon={PhoneCall} title="Morning call" hint="Your briefing at the time you choose, on your iPhone or this browser.">
+              <MorningCallPanel />
+              <div className="mt-4">
+                <NewsTopics />
+              </div>
+            </CollapsibleSection>
+            <CollapsibleSection id="wrapup" icon={Moon} title="Evening wrap-up">
+              <WrapUpSetting />
+            </CollapsibleSection>
+            <CollapsibleSection id="checkins" icon={MessageCircleQuestion} title="After-meeting check-ins">
+              <CheckinsToggle />
+            </CollapsibleSection>
+            <CollapsibleSection id="routines" icon={Repeat} title="Routines" hint="Recurring tasks Vaani runs on its own. Ask for one in chat.">
+              <RoutinesPanel version={memoryVersion} onRan={() => void proposals.refresh()} />
+            </CollapsibleSection>
+            <CollapsibleSection id="triage" icon={Inbox} title="Inbox triage and meeting prep" hint="Runs on its own every 15 minutes once notifications are on." defaultOpen={false}>
+              <TriagePanel state={triage} onDone={() => void proposals.refresh()} />
+            </CollapsibleSection>
+            <CollapsibleSection id="money" icon={Wallet} title="Weekly spending" defaultOpen={false}>
+              <MoneySetting />
+            </CollapsibleSection>
+          </>
+        )}
+
+        {tab === "settings" && (
+          <>
+            <CollapsibleSection id="notifications" icon={Bell} title="Notifications" hint="Which updates notify you, and when to stay quiet.">
+              <NotificationSettings />
+            </CollapsibleSection>
+            <CollapsibleSection id="memory" icon={Brain} title="What Vaani knows about you">
+              <MemoryPanel version={memoryVersion} />
+            </CollapsibleSection>
+            <CollapsibleSection id="files" icon={FileSearch} title="Find files" defaultOpen={false}>
+              <FilesPanel />
+            </CollapsibleSection>
+            <CollapsibleSection
+              id="apps"
+              icon={Plug}
+              title="Connected apps (MCP)"
+              hint="Use Vaani from Cursor, VS Code or any MCP client. They read on their own; changes wait for your OK here."
+              defaultOpen={false}
+            >
+              <ConnectPanel />
+            </CollapsibleSection>
+          </>
+        )}
+      </div>
+
       {/* Who made it, and which Vaani this is. */}
       <a
         href="/about-us#creator"

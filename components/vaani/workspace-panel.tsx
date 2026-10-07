@@ -53,12 +53,14 @@ function GooglePanel({
   memoryVersion,
   proposals,
   triage,
+  focusAgent,
 }: {
   account: GoogleAccount
   onDisconnect: () => void
   memoryVersion: number
   proposals: ReturnType<typeof useProposals>
   triage: ReturnType<typeof useTriage>
+  focusAgent: number
 }) {
   const has = (scope: string) => account.scopes.some((s) => s.endsWith(scope))
   const access = [
@@ -108,7 +110,7 @@ function GooglePanel({
             </p>
           </div>
         </CollapsibleSection>
-        <AgentPanel proposals={proposals} triage={triage} memoryVersion={memoryVersion} />
+        <AgentPanel proposals={proposals} triage={triage} memoryVersion={memoryVersion} focus={focusAgent} />
         <Button variant="outline" size="sm" className="rounded-full" onClick={onDisconnect}>
           <LogOut /> Disconnect Google
         </Button>
@@ -148,7 +150,7 @@ export function WorkspacePanel({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- external request to show the Agent tab
     if (focusAgent) setTab("agent")
   }, [focusAgent])
-  if (google) return <GooglePanel account={google} onDisconnect={onDisconnectGoogle} memoryVersion={memoryVersion} proposals={proposals} triage={triage} />
+  if (google) return <GooglePanel account={google} onDisconnect={onDisconnectGoogle} memoryVersion={memoryVersion} proposals={proposals} triage={triage} focusAgent={focusAgent} />
 
   const byDay = new Map<string, DemoState["events"]>()
   for (const e of [...state.events].sort((a, b) => a.start.localeCompare(b.start))) {
@@ -244,7 +246,7 @@ export function WorkspacePanel({
       </div>
 
       <div id="ws-tabpanel" role="tabpanel" aria-labelledby={`ws-tab-${tab}`} className="flex-1 space-y-5 overflow-y-auto p-4">
-        {tab === "agent" && <AgentPanel proposals={proposals} triage={triage} memoryVersion={memoryVersion} onWorkspace={onWorkspace} />}
+        {tab === "agent" && <AgentPanel proposals={proposals} triage={triage} memoryVersion={memoryVersion} onWorkspace={onWorkspace} focus={focusAgent} />}
 
         {tab === "calendar" &&
           (byDay.size === 0 ? (
