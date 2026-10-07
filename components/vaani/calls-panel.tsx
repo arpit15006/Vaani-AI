@@ -38,6 +38,8 @@ interface PublicCall {
   checksBackOn?: string | null
   /** A check-back sent a fresh link before this one was opened. */
   superseded?: boolean
+  /** Sent with the same message to several people: reported back together. */
+  grouped?: boolean
   /** They wrote back to the link's email instead (or as well). */
   emailReply?: { subject: string; summary: string; receivedAt: string } | null
   confirms: string | null
@@ -206,6 +208,7 @@ function CallRow({ call, onChange }: { call: PublicCall; onChange: (c: PublicCal
           </p>
           <p className="text-xs text-muted-foreground">
             {call.checksBackOn ? "Checking back · " : ""}
+            {call.grouped ? "Group message · " : ""}
             {ago(call.startedAt ?? call.createdAt)}
             {call.durationSecs ? ` · ${Math.max(1, Math.round(call.durationSecs / 60))} min` : ""}
             {call.meeting ? ` · ${call.meeting.title}` : ""}

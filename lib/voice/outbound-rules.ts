@@ -259,3 +259,47 @@ export function tidySummary(summary: string | null | undefined, link: boolean): 
   if (link) s = s.replace(/\b(?:phone )?call\b(?!ed|ing|s)/gi, "conversation").replace(/\bcalled\b/gi, "talked to")
   return s.replace(/\bVaani,? Vaani\b/g, "Vaani").replace(/\s{2,}/g, " ")
 }
+
+type GroupMember = Pick<OutboundCallDoc, "contact" | "status" | "outcome" | "purpose" | "meeting"> & { provider?: OutboundCallDoc["provider"]; openedAt?: Date | null; supersededBy?: string }
+
+/** How one person in a group answered, in a few words: "yes", "can't (she's travelling)", "hasn't opened the link yet". */
+export function memberLine(c: GroupMember, today: string): string {
+  const link = c.provider === "link"
+  const notes = c.outcome?.notes?.replace(/\s+/g, " ").trim().replace(/[.!?]+$/, "")
+  if (c.status === "queued" || c.status === "calling") return link ? (c.openedAt ? "is talking to me now" : "hasn't opened the link yet") : "hasn't answered yet"
+  const settled = c.outcome && c.outcome.kind !== "unknown" && c.outcome.kind !== "no_answer"
+  if (c.status === "failed" && !settled) return "didn't get it (it didn't go through)"
+  if (c.status === "no_answer" || c.outcome?.kind === "no_answer") return link ? "didn't open the link" : "didn't answer"
+  switch (c.outcome?.kind) {
+    case "agreed":
+      return c.purpose === "ask" ? (notes ? `yes (${notes})` : "yes") : c.meeting ? `all set${notes ? ` (${notes})` : ""}` : notes ? `got it (${notes})` : "got it"
+    case "declined":
+      return notes ? `can't (${notes})` : "can't"
+    case "reschedule":
+      return c.outcome.proposedStart ? `asked for ${spokenWhen(c.outcome.proposedStart, today)}${notes ? ` (${notes})` : ""}` : `wants another time${notes ? ` (${notes})` : ""}`
+    case "callback_later":
+      return notes ? `couldn't talk yet (${notes})` : "couldn't talk yet"
+    case "message_left":
+      return "got a voicemail"
+    default:
+      return notes ? `talked (${notes})` : "talked, but I couldn't tell how it ended"
+  }
+}
+
+/**
+ * One report for a message sent to several people: who answered and how, and who hasn't yet. The
+ * title counts the answers ("3 of 4 got back"); for a question, the yeses too.
+ */
+export function groupSummary(calls: GroupMember[], today: string): { title: string; say: string; done: boolean } {
+  const live = calls.filter((c) => c.status === "queued" || c.status === "calling")
+  const answered = calls.filter((c) => c.status !== "queued" && c.status !== "calling" && c.outcome && ["agreed", "declined", "reschedule", "message_left", "callback_later"].includes(c.outcome.kind))
+  const asked = calls.some((c) => c.purpose === "ask")
+  const yes = calls.filter((c) => c.outcome?.kind === "agreed").length
+  const n = calls.length
+  // Everyone settled: a question's result ("2 of 3 said yes"); before that, how many are in so far.
+  const title = live.length === 0 && asked ? `${yes} of ${n} said yes` : answered.length === n ? `All ${n} got back` : `${answered.length} of ${n} got back${asked && answered.length ? `, ${yes} yes` : ""}`
+  // Answers first, then who's still to come.
+  const order = [...calls].sort((a, b) => Number(live.includes(a)) - Number(live.includes(b)))
+  const lines = order.map((c) => `${firstName(c.contact.name)}: ${memberLine(c, today)}`)
+  return { title, say: `${title}. ${lines.join(". ")}.`, done: live.length === 0 }
+}

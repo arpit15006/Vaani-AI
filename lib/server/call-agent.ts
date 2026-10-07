@@ -24,6 +24,7 @@ import type { ProposalDoc, SessionDoc } from "@/lib/db/schema"
 import { quickAnswer } from "@/lib/offline/answer"
 import { cleanForSpeech, isHinglish, takeSentences } from "@/lib/voice/speech"
 import { agentContext, contextNotes } from "./agent-context"
+import { groupReachOuts } from "./outbound"
 import { approveProposal, propose, ProposalError, publicProposal, rejectProposal } from "./proposals"
 import { recallHistory, remembersLookup, saveLookups, type Lookup } from "./turn-memory"
 
@@ -388,11 +389,17 @@ export async function confirmOnCall(db: Db, session: SessionDoc, ids: string[], 
   let say: string
   const followUp = done.map((p) => p.followUp).filter(Boolean).join(" ")
   const calling = done.find((p) => p.tool === "call_contact")
+  // The same message to several people: one report back for them all.
+  const reached = done.filter((p) => p.tool === "call_contact").map((p) => (p.result as { calling?: { id?: string } } | undefined)?.calling?.id ?? "").filter(Boolean)
+  const grouped = reached.length >= 2 ? await groupReachOuts(db, session, reached).catch(() => null) : null
   const link = (calling?.result as { calling?: { via?: string; name?: string; emailed?: boolean; whatsappUrl?: string | null; note?: string } } | undefined)?.calling
   const who = link?.name?.trim().split(/\s+/)[0] || "them"
   const sent = link ? [link.emailed && `I've emailed ${who} a link to talk to me`, link.whatsappUrl && (link.emailed ? "the WhatsApp message is on screen for you to send" : `The WhatsApp message for ${who} is on screen: tap Send`)].filter(Boolean).join(", and ") : ""
   const linkSay = link?.via === "link" ? `Done. ${sent}.${link.note ? ` ${link.note}` : ""} I'll let you know how it goes.` : null
-  if (!failedOnes.length) say = calling ? (linkSay ?? "Done. I'm calling them now, and I'll ring you with how it went.") : emailed ? "Done. It's sending now, and you can still undo it in Vaani for a few seconds." : followUp ? `Done. ${followUp}` : "Done."
+  // WhatsApp can't be sent for the user: those wait on screen for a tap each.
+  const toTap = done.filter((p) => p.tool === "call_contact" && (p.result as { calling?: { whatsappUrl?: string | null; emailed?: boolean } } | undefined)?.calling?.whatsappUrl).length
+  const groupSay = grouped ? `Done. ${toTap === reached.length ? `The WhatsApp messages for all ${reached.length} are on screen: tap Send on each` : `I've sent it to all ${reached.length}${toTap ? `, and ${toTap} WhatsApp message${toTap === 1 ? " is" : "s are"} on screen for you to send` : ""}`}. I'll tell you once they've answered.` : null
+  if (!failedOnes.length) say = groupSay ?? (calling ? (linkSay ?? "Done. I'm calling them now, and I'll ring you with how it went.") : emailed ? "Done. It's sending now, and you can still undo it in Vaani for a few seconds." : followUp ? `Done. ${followUp}` : "Done.")
   else if (!done.length) say = `That didn't go through: ${(failedOnes[0].error ?? "something went wrong").replace(/\.$/, "")}.`
   else say = `I did ${done.length} of them, but one didn't go through: ${(failedOnes[0].error ?? "something went wrong").replace(/\.$/, "")}.`
   return { say, proposals: results.map(publicProposal) }

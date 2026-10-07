@@ -418,6 +418,9 @@ nonisolated struct OutboundCall: Codable, Equatable, Identifiable, Sendable {
     /// A check-back sent a fresh link before this one was opened.
     var superseded: Bool? = nil
 
+    /// Sent with the same message to several people: reported back together.
+    var grouped: Bool? = nil
+
     /// They wrote back to the link's email: what they said.
     struct EmailReply: Codable, Equatable, Sendable {
         let subject: String

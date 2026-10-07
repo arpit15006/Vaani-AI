@@ -16,7 +16,7 @@ import { confirmationMessage, isTalkToken, talkEmail, talkMessage, talkToken, wa
 import { afterDialTwiml, callStatus, conferenceTwiml, dial, scriptToken, sipHandoverTwiml, sorryTwiml, twilioConfig, type TwilioCallStatus } from "@/lib/voice/twilio"
 import { variablesFor } from "@/lib/voice/agent-def"
 import { soundsAlike } from "@/lib/voice/names"
-import { CALL_HOURS, callbackFor, CONFIRM_CALL_SECS, plainError, tidySummary, confirmMessage, endFor, firstName, MAX_CALL_SECS, MINUTES_PER_MONTH, purposeLine, scriptFor, settle, spokenWhen, startProblem, asOutcome, parseProposedTime } from "@/lib/voice/outbound-rules"
+import { CALL_HOURS, callbackFor, groupSummary, CONFIRM_CALL_SECS, plainError, tidySummary, confirmMessage, endFor, firstName, MAX_CALL_SECS, MINUTES_PER_MONTH, purposeLine, scriptFor, settle, spokenWhen, startProblem, asOutcome, parseProposedTime } from "@/lib/voice/outbound-rules"
 import { defaultCountryCode, formatPhone, normalizePhone, samePhone } from "@/lib/voice/phone"
 import { cachedContacts } from "@/lib/db/people"
 import { memoryOwner } from "@/lib/db/memories"
@@ -911,6 +911,12 @@ async function followThrough(db: Db, claimed: OutboundCallDoc, now: Date): Promi
   const lines = callbackFor(fresh, today, { localNow, changeReady })
   // Checking back: "I checked back with Yagnik.", so it's clear which conversation this is.
   if (claimed.checksBackOn) lines.say = lines.say.replace(/^I spoke to /, "I checked back with ")
+  // One of several people sent the same message: reported together, unless a decision waits on this one.
+  if (claimed.groupId && !lines.question && !proposalId) {
+    await done({ followUp: { status: "none" } })
+    await settleGroup(db, claimed.groupId, now)
+    return (await col.findOne({ _id: claimed._id })) ?? claimed
+  }
   let callbackId = claimed.followCallbackId
   if (!callbackId) {
     callbackId = await callbackBriefing(db, session, fresh, { ...lines, proposalIds: proposalId ? [proposalId] : [] }, now)
@@ -1099,6 +1105,8 @@ export async function syncCalls(db: Db, opts: { deadline?: number; now?: Date } 
     console.error("[vaani] check-backs failed:", err instanceof Error ? err.message : err)
     return 0
   })
+  // Groups with some answers in after a few hours: what's in so far.
+  if (!(opts.deadline && Date.now() > opts.deadline)) await settleGroups(db, now).catch((err) => console.error("[vaani] group reports failed:", err instanceof Error ? err.message : err))
   // Settled calls whose follow-through was cut off (the worker died, the database blinked): finish them now.
   for (let i = 0; i < 10; i++) {
     if (opts.deadline && Date.now() > opts.deadline) break
@@ -1112,6 +1120,54 @@ export async function syncCalls(db: Db, opts: { deadline?: number; now?: Date } 
     finished++
   }
   return { checked, finished }
+}
+
+// ---- One message, many people ----
+
+/** A report of whoever has answered by then, when not everyone has. */
+export const GROUP_PARTIAL_MS = 3 * 60 * 60_000
+
+/**
+ * Ties conversations that went out together with the same message ("tell the team…"): from then on
+ * they're reported once, together. Fewer than two (the rest failed to send): nothing to group.
+ */
+export async function groupReachOuts(db: Db, session: SessionDoc, callIds: string[], now = new Date()): Promise<string | null> {
+  const ids = [...new Set(callIds.filter((id) => /^oc_[a-f0-9]{12}$/.test(id)))]
+  const col = collections(db).outboundCalls
+  const calls = ids.length >= 2 ? await col.find({ _id: { $in: ids }, sessionId: session._id, groupId: { $exists: false } }, { projection: { _id: 1 } }).toArray() : []
+  if (calls.length < 2) return null
+  const groupId = `rg_${randomBytes(6).toString("hex")}`
+  await collections(db).reachGroups.insertOne({ _id: groupId, sessionId: session._id, callIds: calls.map((c) => c._id), createdAt: now, partialAt: new Date(now.getTime() + GROUP_PARTIAL_MS), expiresAt: new Date(now.getTime() + KEEP_MS) })
+  await col.updateMany({ _id: { $in: calls.map((c) => c._id) } }, { $set: { groupId } })
+  return groupId
+}
+
+/**
+ * The group's report, if it's due: everyone settled (the final one), or `partial` and some have
+ * answered by the time it's due. Each once (claimed first), so two workers never send it twice.
+ */
+async function settleGroup(db: Db, groupId: string, now: Date, partial = false): Promise<void> {
+  const groups = collections(db).reachGroups
+  const g = await groups.findOne({ _id: groupId })
+  if (!g || g.finalAt) return
+  // In the order they were sent, whatever order the database returns them in.
+  const calls = (await collections(db).outboundCalls.find({ _id: { $in: g.callIds } }).toArray()).sort((a, b) => g.callIds.indexOf(a._id) - g.callIds.indexOf(b._id))
+  const session = await collections(db).sessions.findOne({ _id: g.sessionId })
+  if (!session || !calls.length) return
+  const today = nowLocal(calls[0].timeZone, now).slice(0, 10)
+  const report = groupSummary(calls.map((c) => ({ ...c, openedAt: c.talk?.openedAt ?? null })), today)
+  const answered = calls.some((c) => c.status !== "queued" && c.status !== "calling")
+  if (!report.done && !(partial && answered && !g.partialSentAt && g.partialAt <= now)) return
+  const field = report.done ? "finalAt" : "partialSentAt"
+  const claimed = await groups.updateOne({ _id: groupId, [field]: { $exists: false } }, { $set: { [field]: now, summary: report.say } })
+  if (!claimed.modifiedCount) return
+  await notify(db, session, { key: `${groupId}:${field}`, title: report.title, body: report.say.slice(report.title.length + 2), url: "/chat" })
+}
+
+/** The sweep: groups waiting a few hours with some answers in get what's in so far. */
+async function settleGroups(db: Db, now: Date): Promise<void> {
+  const due = await collections(db).reachGroups.find({ finalAt: { $exists: false }, partialSentAt: { $exists: false }, partialAt: { $lte: now } }).limit(10).toArray()
+  for (const g of due) await settleGroup(db, g._id, now, true)
 }
 
 // ---- Checking back later ----
@@ -1276,6 +1332,7 @@ export async function reachOuts(db: Db, session: SessionDoc, name?: string, now 
       status: live ? (c.talk?.openedAt ? "talking now" : c.provider === "link" ? "link sent, not opened yet" : "calling") : c.supersededBy ? "replaced by a check-back" : pub.status === "done" ? "talked" : pub.status.replace("_", " "),
       ...(!live && !c.supersededBy && { outcome: line }),
       ...((c.outcome?.notes || c.summary) && !live && { said: [c.outcome?.notes, tidySummary(c.summary, c.provider === "link")].filter(Boolean).join(" ").slice(0, 400) }),
+      ...(c.groupId && { group: "sent with the same message to several people" }),
       ...(c.emailReply && { emailReply: `Wrote back by email (${c.emailReply.receivedAt.replace("T", " ")}): ${c.emailReply.summary}` }),
       ...(c.checkBack && { checkBack: { at: c.checkBack.at.replace("T", " "), status: c.checkBack.status === "starting" ? "scheduled" : c.checkBack.status, ...(c.checkBack.note && { note: c.checkBack.note }) } }),
     }
@@ -1489,6 +1546,8 @@ export function publicCall(c: OutboundCallDoc) {
     checksBackOn: c.checksBackOn ?? null,
     /** A check-back sent a fresh link before this one was opened. */
     superseded: Boolean(c.supersededBy),
+    /** Sent with the same message to several people: reported back together. */
+    grouped: Boolean(c.groupId),
     /** They wrote back to the link's email: what they said. */
     emailReply: c.emailReply ? { subject: c.emailReply.subject, summary: c.emailReply.summary, receivedAt: c.emailReply.receivedAt } : null,
   }

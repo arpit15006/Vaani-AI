@@ -17,7 +17,7 @@ import { getWeather } from "@/lib/weather"
 import { DemoWorkspace } from "@/lib/workspace/demo"
 import type { Contact } from "@/lib/workspace/types"
 import { defaultCountryCode } from "@/lib/voice/phone"
-import { cancelCheckBacks, checkReach, listContacts as listPhoneContacts, matchPhones, publicCall, reachOuts, startCall } from "./outbound"
+import { cancelCheckBacks, checkReach, groupReachOuts, listContacts as listPhoneContacts, matchPhones, publicCall, reachOuts, startCall } from "./outbound"
 import { sharedQuota } from "./quotas"
 import { modeOf } from "./session-payload"
 import { buildWorkspace } from "./workspace"
@@ -85,6 +85,7 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
         },
         check: (input) => checkReach(db, session, input, { workspace, timeZone }),
         list: (name) => reachOuts(db, session, name),
+        group: (ids) => groupReachOuts(db, session, ids),
         cancelCheckBack: (name) => cancelCheckBacks(db, session, { name }),
       },
     }),

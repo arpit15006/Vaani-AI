@@ -28,6 +28,8 @@ export type ReachOut = {
   checkBack?: { at: string; status: string; note?: string }
   /** They answered the link's email by writing back (their words). */
   emailReply?: string
+  /** Part of one message to several people. */
+  group?: string
 }
 
 export interface ToolDeps {
@@ -67,6 +69,8 @@ export interface ToolDeps {
     check?: (input: CallContactInput) => Promise<{ problem?: string; phone?: string; email?: string; channels?: ("email" | "whatsapp")[]; note?: string }>
     /** Recent conversations, newest first, optionally only with someone by name. */
     list?: (name?: string) => Promise<ReachOut[]>
+    /** Ties conversations sent together with one message, so they're reported back once. */
+    group?: (callIds: string[]) => Promise<string | null>
     /** Calls off the check-backs still to come with someone; what was called off. */
     cancelCheckBack?: (name: string) => Promise<{ name: string; at: string }[]>
   }
@@ -256,7 +260,10 @@ export function createTools(workspace: Workspace, deps: ToolDeps = {}) {
             results.push({ tool: change.tool, ok: false, error: err instanceof Error ? err.message : String(err) })
           }
         }
-        return { results }
+        // The same message to several people: one report back for them all.
+        const reached = results.flatMap((r) => (r.ok && r.tool === "call_contact" ? [(r.result as { calling?: { id?: string } })?.calling?.id ?? ""] : [])).filter(Boolean)
+        if (reached.length >= 2) await deps.outbound?.group?.(reached).catch(() => null)
+        return { results, ...(reached.length >= 2 && { reportBack: `You'll tell the user once, when the ${reached.length} of them have answered (or what's in after a few hours).` }) }
       },
     }),
   }
@@ -434,7 +441,7 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
 
     call_contact: tool({
       description:
-        'Reach out to someone for the user ("tell Priya I\'m late", "ask Rahul if 4 works", even "call Priya"): Vaani sends them a link (by email and/or WhatsApp) and they talk to her in the browser, to be reminded of a meeting, get a message, be asked to move a meeting, or answer a question. She reports back and never agrees to anything without the user. First find_contact for their email and number. Unless the user already said, ask once: "By email, WhatsApp, or both?" (email goes from their Gmail by itself; WhatsApp opens for them to tap Send); offer only what you have an address or number for, and ask for a missing one. Pass both phone and email whenever find_contact gave them (keep them on a retry), and the whole message as you\'d say it out loud, about the user in third person. For a meeting, pass its real id from list_events (look it up first; never a placeholder), set mayReschedule when they may pick another time, and pass wantedTime when the user named the new time. In the message, name days ("Saturday 3 October at 12 pm"), never "today" or "tomorrow": they may open it hours later. The approval card shows the script first. Afterwards say what was sent; never make up what the person said.',
+        'Reach out to someone for the user ("tell Priya I\'m late", "ask Rahul if 4 works", even "call Priya"): Vaani sends them a link (by email and/or WhatsApp) and they talk to her in the browser, to be reminded of a meeting, get a message, be asked to move a meeting, or answer a question. She reports back and never agrees to anything without the user. First find_contact for their email and number. Unless the user already said, ask once: "By email, WhatsApp, or both?" (email goes from their Gmail by itself; WhatsApp opens for them to tap Send); offer only what you have an address or number for, and ask for a missing one. Pass both phone and email whenever find_contact gave them (keep them on a retry), and the whole message as you\'d say it out loud, about the user in third person. Several people, same message ("tell the team…"): one call_contact per person inside propose_changes (one approval; she reports back once for all). For a meeting, pass its real id from list_events (look it up first; never a placeholder), set mayReschedule when they may pick another time, and pass wantedTime when the user named the new time. In the message, name days ("Saturday 3 October at 12 pm"), never "today" or "tomorrow": they may open it hours later. The approval card shows the script first. Afterwards say what was sent; never make up what the person said.',
       inputSchema: callContactInput,
       execute: async (input) => {
         if (!deps.outbound) return { unavailable: "Phone calls need a connected Google account with a phone line set up. Offer to email instead." }

@@ -543,6 +543,12 @@ export async function runVaani(opts: {
               const valid = await validateChange(tools as unknown as Record<string, Tool>, change)
               if (!valid.success) return { type: "denied" as const, reason: `Change ${i + 1} (${change.tool}) is invalid: ${valid.error}. Fix it and call propose_changes again.` }
               const v = valid.value
+              // Reaching someone in a batch ("tell the team…"): the same checks as on its own, before the card.
+              if (change.tool === "call_contact") {
+                const r = await opts.toolDeps?.outbound?.check?.(v as CallContactInput).catch(() => null)
+                if (r?.problem) return { type: "denied" as const, reason: `Change ${i + 1} (call_contact for ${String(v.name)}): ${r.problem} Ask the user, then call propose_changes again.` }
+                if (r?.note) warnings.push(`Change ${i + 1}: ${r.note.replace(/\.$/, "")}`)
+              }
               let slot: (Slot & { checkPast: boolean }) | null = null
               if (change.tool === "create_event") {
                 const start = `${v.date}T${v.startTime}`

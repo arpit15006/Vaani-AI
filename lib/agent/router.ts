@@ -64,6 +64,12 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(prep|prepare|brief(ing)?|ready for|get ready|context for|before (my|the) (meeting|call|review|1:1))\b/i,
     devanagari: /तैयारी|तैयार कर|तयारी|प्रेप|ब्रीफ/,
   },
+  // The same message to several people ("tell the team", "ask Priya and Rahul"): one card for all of them.
+  {
+    tools: ["propose_changes"],
+    when: /\b(tell|ask|remind\w*|message|msg|text|whatsapp|ping|inform|let)\b.{0,60}\b(team|everyone|everybody|all of (them|us)|both|group|each of|guys|sab(ko|se)?|dono)\b|\b(tell|ask|remind|message|ping|inform)\s+[A-Z][a-z]+\s*(,|and|&|aur)\s*[A-Z][a-z]+/i,
+    devanagari: /(सबको|सभी को|टीम|दोनों|सब लोगों|सगळ्यांना).{0,40}(बता|पूछ|याद|मैसेज|बोल|कह|सांग|विचार)|(बता|पूछ|याद|मैसेज|बोल|कह|सांग|विचार).{0,40}(सबको|सभी को|टीम|दोनों|सगळ्यांना)/,
+  },
   // What came of reaching someone: "did Priya get back?", "what did Rahul say?", "don't follow up with him".
   {
     tools: ["reach_outs", "cancel_check_back"],

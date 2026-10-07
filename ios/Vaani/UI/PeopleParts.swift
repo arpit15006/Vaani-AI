@@ -421,6 +421,7 @@ struct OutboundCallDetail: View {
         parts.append(call.isLink ? "By link" : call.contact.shown)
         if let secs = call.durationSecs, secs > 0 { parts.append(Duration.seconds(secs).formatted(.time(pattern: .minuteSecond))) }
         if call.checksBackOn != nil { parts.append("Checking back") }
+        if call.grouped == true { parts.append("Group message") }
         return parts.joined(separator: " · ")
     }
 }
