@@ -10,6 +10,8 @@ import { nowLocal } from "@/lib/time"
 import { tidySummary } from "@/lib/voice/outbound-rules"
 
 const KEEP_MS = 365 * 24 * 60 * 60_000
+/** Notes and journal lines kept per account: years of a line a day, and a ceiling for a runaway script. */
+export const MAX_NOTES = 3000
 const STOP = new Set(["what", "did", "we", "i", "they", "decide", "decided", "about", "the", "and", "with", "on", "for", "to", "a", "an", "of", "in", "my", "me", "our", "was", "is", "that", "this", "last", "time", "meeting", "call", "talk", "say", "said", "discuss", "discussed", "agree", "agreed", "kya", "tha", "hua"])
 const terms = (s: string) => [...new Set((s.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? []).filter((w) => !STOP.has(w)))]
 
@@ -28,6 +30,7 @@ export async function addNote(db: Db, session: SessionDoc, n: { about: string; t
     createdAt: now,
     expiresAt: new Date(now.getTime() + KEEP_MS),
   }
+  if ((await collections(db).notes.countDocuments({ sessionId: session._id })) >= MAX_NOTES) throw new Error("That's a lot of notes already. Older ones go after a year.")
   // The same check-in answered twice (a retry): kept once.
   if (n.eventId && (await collections(db).notes.findOne({ sessionId: session._id, eventId: n.eventId, text }))) return doc
   await collections(db).notes.insertOne(doc)

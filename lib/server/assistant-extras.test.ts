@@ -1,12 +1,15 @@
 // The newer assistant tools against the real agent context: WhatsApp messages in the user's words.
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { MongoMemoryServer } from "mongodb-memory-server"
 import { MongoClient, type Db } from "mongodb"
 import { CLIENT_OPTIONS, collections, ensureIndexes } from "@/lib/db/mongo"
 import { createSession } from "@/lib/db/sessions"
 import type { SessionDoc } from "@/lib/db/schema"
 import { agentContext } from "./agent-context"
+
+// The caller check reaches the database through getDb(): this test's database.
+vi.mock("@/lib/db/mongo", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/db/mongo")>()), getDb: async () => db }))
 
 let server: MongoMemoryServer
 let client: MongoClient
@@ -77,5 +80,28 @@ describe("splitting a bill", () => {
     expect((await collections(db).sessions.findOne({ _id: me._id }))?.upiId).toBe("arpit@okhdfc")
     const fresh = await collections(db).sessions.findOne({ _id: me._id })
     expect((await agentContext(db, fresh!).deps.split!({ total: 900, people: ["Priya"], includeMe: true, what: "cab" })).messages[0].url).toContain("450")
+  })
+})
+
+describe("limits", () => {
+  it("changes per session are limited (a person never meets it; a script stops there); looking isn't", async () => {
+    const { requireCaller, WRITES_PER_10_MIN } = await import("./caller")
+    const { createPairCode, redeemPairCode } = await import("./calls")
+    const code = await createPairCode(db, me)
+    const paired = await redeemPairCode(db, code.code, "iPhone")
+    const req = (method: string) => new Request("https://vaani.example/api/lists", { method, headers: { authorization: `Bearer ${paired!.token}` } })
+    for (let i = 0; i < WRITES_PER_10_MIN; i++) expect(await requireCaller(req("POST"))).not.toBeInstanceOf(Response)
+    const stopped = await requireCaller(req("POST"))
+    expect(stopped).toBeInstanceOf(Response)
+    expect((stopped as Response).status).toBe(429)
+    expect((stopped as Response).headers.get("Retry-After")).toBeTruthy()
+    // Reading still works.
+    expect(await requireCaller(req("GET"))).not.toBeInstanceOf(Response)
+  }, 60_000)
+
+  it("notes stop at the cap", async () => {
+    const { MAX_NOTES } = await import("./notes")
+    await collections(db).notes.insertMany(Array.from({ length: MAX_NOTES }, (_, i) => ({ _id: `nt_${i}`, sessionId: me._id, about: "x", people: [], text: "x", source: "chat", day: "2026-10-01", createdAt: new Date(), expiresAt: new Date(Date.now() + 86_400_000) })) as never)
+    await expect(agentContext(db, me).deps.notes!.journal("One more line")).rejects.toThrow(/a lot of notes/)
   })
 })
