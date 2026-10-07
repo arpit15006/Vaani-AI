@@ -79,7 +79,7 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
         }),
       ),
     weather: (city, days) => cached(db, cacheKey("weather", { city, days }), 30 * MINUTE, () => getWeather(city, days)),
-    ...(session.google && { trips: async () => (await upcomingTrips(db, session)).map((t) => { const p = publicTrip(t); return { title: p.title, start: p.start, place: p.place, reference: p.reference, seat: p.seat, line: p.line } }) }),
+    ...(session.google && { trips: async () => (await upcomingTrips(db, session)).map((t) => { const p = publicTrip(t); return { kind: p.kind, title: p.title, start: p.start, place: p.place, reference: p.reference, seat: p.seat, line: p.line } }) }),
     ...(session.google && {
       bulk: {
         senders: async (days: number) => {

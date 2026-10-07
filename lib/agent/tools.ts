@@ -114,7 +114,7 @@ export interface ToolDeps {
     recall: (query: string) => Promise<{ day: string; about: string; with: string[]; what: string; from: string }[]>
   }
   /** Trips and shows found in the user's email. */
-  trips?: () => Promise<{ title: string; start: string; place: string | null; reference: string | null; seat: string | null; line: string }[]>
+  trips?: () => Promise<{ kind?: string; title: string; start: string; place: string | null; reference: string | null; seat: string | null; line: string }[]>
   /** Protected time ("keep 2 hours for study every day"). */
   focus?: {
     add: (r: { title: string; minutes: number; days?: number[]; from?: string; to?: string; prefer?: "morning" | "afternoon" | "evening" | "any" }) => Promise<{ id: string; rule: string; placed: { date: string; start?: string; result: string }[] }>

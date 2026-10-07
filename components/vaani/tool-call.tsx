@@ -1,5 +1,6 @@
 "use client"
 
+import { BirthdaysCard, ListsCard, SpendingCard, TripsCard } from "./result-cards"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { getToolName, type DynamicToolUIPart, type ToolUIPart } from "ai"
 import { Bell, Wallet, FileSearch, Ticket, Gift, MapPin,
@@ -347,6 +348,14 @@ export function ToolCall({
   const output = (part.state === "output-available" ? part.output : null) as
     | { actionId?: string; scheduled?: { actionId: string; sendAt: string }; calling?: { id: string; status: string; name: string; via?: "phone" | "link"; emailed?: boolean; whatsappUrl?: string | null }; unavailable?: string; whatsapp?: { url: string; label: string }; files?: { where: string; title: string; names: string[]; from?: string; url: string }[] }
     | null
+
+  // Results worth seeing, not just reading: birthdays with a wish, tickets, lists to tick, spending as bars.
+  const rich = output as { birthdays?: Parameters<typeof BirthdaysCard>[0]["birthdays"]; trips?: Parameters<typeof TripsCard>[0]["trips"]; lists?: Parameters<typeof ListsCard>[0]["lists"]; total?: number; byCategory?: { category: string; amount: number }[] } | null
+  const tool = getToolName(part)
+  if (tool === "upcoming_birthdays" && rich?.birthdays?.length) return <BirthdaysCard birthdays={rich.birthdays} />
+  if (tool === "upcoming_trips" && rich?.trips?.length) return <TripsCard trips={rich.trips} />
+  if (tool === "show_lists" && rich?.lists?.some((l) => l.items.length)) return <ListsCard lists={rich.lists} />
+  if (tool === "spending_summary" && rich?.byCategory?.length && typeof rich.total === "number") return <SpendingCard total={rich.total} byCategory={rich.byCategory} days={(part.input as { days?: number } | undefined)?.days ?? 7} />
 
   // Files found: each opens in Gmail or Drive.
   if (output?.files?.length && getToolName(part) === "find_files") return <FilesFound files={output.files} />
