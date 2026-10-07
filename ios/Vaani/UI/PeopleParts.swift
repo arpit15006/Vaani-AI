@@ -52,13 +52,13 @@ struct ChangeApproval: View {
                         .font(Theme.sans(13))
                         .foregroundStyle(free ? Theme.answer : Theme.attention)
                 }
-                Text("Nothing changes until you say so. Then she lets \(call.contact.firstName) know.")
+                Text(call.schedule == nil ? "Nothing changes until you say so. Then she lets \(call.contact.firstName) know." : "Nothing is booked until you say so. Then \(call.contact.firstName) gets the invite.")
                     .font(Theme.sans(13))
                     .foregroundStyle(Theme.secondary)
             }
             HStack(spacing: 10) {
                 Button { decide(false) } label: {
-                    Text("Keep It")
+                    Text(call.schedule == nil ? "Keep It" : "Not Now")
                         .font(Theme.sans(15, .semibold))
                         .foregroundStyle(Theme.text)
                         .frame(maxWidth: .infinity, minHeight: 46)
@@ -66,10 +66,10 @@ struct ChangeApproval: View {
                         .glassEffect(.regular.interactive(), in: .capsule)
                 }
                 .pressable()
-                .accessibilityHint("Leaves the meeting where it is")
+                .accessibilityHint(call.schedule == nil ? "Leaves the meeting where it is" : "Doesn't book it")
                 Button { decide(true) } label: {
                     Group {
-                        if busy { ProgressView().controlSize(.small).tint(Theme.ink) } else { Label("Move It", systemImage: "checkmark") }
+                        if busy { ProgressView().controlSize(.small).tint(Theme.ink) } else { Label(call.schedule == nil ? "Move It" : "Book It", systemImage: "checkmark") }
                     }
                     .font(Theme.sans(15, .semibold))
                     .foregroundStyle(Theme.ink)
@@ -78,7 +78,7 @@ struct ChangeApproval: View {
                     .contentShape(Capsule())
                 }
                 .pressable()
-                .accessibilityHint("Moves the meeting and lets them know")
+                .accessibilityHint(call.schedule == nil ? "Moves the meeting and lets them know" : "Books it and sends them the invite")
             }
             .disabled(busy)
             .opacity(busy ? 0.6 : 1)

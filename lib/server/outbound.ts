@@ -237,6 +237,10 @@ export interface CallInput {
   short?: boolean
   /** Reach them again later unless they get back first ("check back tomorrow at 11"). */
   checkBack?: CheckBackInput
+  /** Finding a time to meet (purpose "schedule"): what it's called, how long, and the days to look in. */
+  meetingTitle?: string
+  durationMinutes?: number
+  between?: { from: string; to: string }
   /** Set by the server only: this conversation checks back on that one. */
   checksBackOn?: string
 }
@@ -343,7 +347,8 @@ export async function checkReach(db: Db, session: SessionDoc, input: CallInput, 
     const r = await resolveReach(db, session, input, { workspace: deps.workspace, timeZone: deps.timeZone, link })
     if (!input.message.trim()) return { problem: "I need a name and what to tell them." }
     const local = nowLocal(deps.timeZone, deps.now ?? new Date())
-    wantedFrom(input, local, await meetingFor(input, deps.workspace, r.name, r.email, local))
+    const sched = scheduleFrom(input, local, r.name)
+    wantedFrom(input, local, await meetingFor(input, deps.workspace, r.name, r.email, local), sched?.durationMinutes)
     checkBackFrom(input, local, deps.timeZone)
     if (!link) return { ...(r.phone && { phone: r.phone }) }
     return { ...(r.phone && r.channels.includes("whatsapp") && { phone: r.phone }), ...(r.email && r.channels.includes("email") && { email: r.email }), channels: r.channels, ...(r.note && { note: r.note }) }
@@ -354,12 +359,33 @@ export async function checkReach(db: Db, session: SessionDoc, input: CallInput, 
 }
 
 /** The time the user wants the meeting moved to, checked: a real time, still ahead. */
-function wantedFrom(input: CallInput, local: string, meeting?: { start: string; end: string }): { start: string; end: string } | undefined {
+function wantedFrom(input: CallInput, local: string, meeting?: { start: string; end: string }, minutes?: number): { start: string; end: string } | undefined {
   if (!input.wantedTime) return undefined
   const start = parseProposedTime(input.wantedTime)
   if (!start) throw new OutboundError("I need the new time as a date and a time.", 400)
   if (start <= local) throw new OutboundError(`${spokenWhen(start)} has already passed. Which time do you want?`, 400)
-  return { start, end: endFor(start, meeting) }
+  return { start, end: endFor(start, meeting, minutes) }
+}
+
+/** How far ahead a time to meet may be looked for. */
+const SCHEDULE_MAX_DAYS = 14
+
+/** Finding a time to meet: the meeting and the days to look in, checked (still ahead, within two weeks). */
+function scheduleFrom(input: CallInput, local: string, name: string): OutboundCallDoc["schedule"] {
+  if (input.purpose !== "schedule") return undefined
+  const today = local.slice(0, 10)
+  const isDay = (d?: string) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`))
+  if ((input.between?.from && !isDay(input.between.from)) || (input.between?.to && !isDay(input.between.to))) throw new OutboundError("I need the days to look in as dates.", 400)
+  let from = input.between?.from ?? today
+  const to = input.between?.to ?? addMinutes(`${from}T00:00`, 6 * 24 * 60).slice(0, 10)
+  if (to < today) throw new OutboundError("Those days have already passed. Which days should I look at?", 400)
+  if (from > to) throw new OutboundError("The first day comes after the last one. Which days should I look at?", 400)
+  if (to > addMinutes(`${today}T00:00`, SCHEDULE_MAX_DAYS * 24 * 60).slice(0, 10)) throw new OutboundError("I can look for a time within the next two weeks. Pick nearer days.", 400)
+  if (from < today) from = today
+  const minutes = Math.round(Number(input.durationMinutes ?? 30))
+  const durationMinutes = Number.isFinite(minutes) ? Math.min(240, Math.max(15, minutes)) : 30
+  const title = (input.meetingTitle?.trim().replace(/\s+/g, " ") || `Meeting with ${firstName(name)}`).slice(0, 120)
+  return { title, durationMinutes, from, to }
 }
 
 /** A check-back no sooner than this after the request (the link has barely gone), and no later than two weeks. */
@@ -416,18 +442,23 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
   if (problem) throw new OutboundError(problem, 429)
   if (!(await hitLimit(db, "outbound-start", session._id, 12, DAY_MS, now.getTime())).ok) throw new OutboundError("That's a lot of calls today. More tomorrow.", 429)
 
-  const wanted = wantedFrom(input, local, meeting)
+  const schedule = scheduleFrom(input, local, name)
+  const wanted = wantedFrom(input, local, meeting, schedule?.durationMinutes)
   const checkBack = checkBackFrom(input, local, deps.timeZone)
-  const mayReschedule = Boolean(input.mayReschedule) || input.purpose === "reschedule" || Boolean(wanted)
+  const mayReschedule = Boolean(input.mayReschedule) || input.purpose === "reschedule" || Boolean(wanted) || Boolean(schedule)
   let options: { start: string; end: string }[] = []
-  if (mayReschedule) {
+  if (schedule) {
+    // The user's open times in the days asked for: one a day, up to four, working hours.
+    const events = await deps.workspace.listEvents({ from: `${schedule.from}T00:00`, to: `${schedule.to}T23:59` }).catch(() => [])
+    options = findFreeSlots(events, { fromDate: schedule.from, toDate: schedule.to, durationMinutes: schedule.durationMinutes, dayStart: "09:00", dayEnd: "18:00", now: local, max: 4, perDay: 1 }).filter((o) => o.start !== wanted?.start)
+  } else if (mayReschedule) {
     const toDate = addMinutes(local, 5 * 24 * 60).slice(0, 10)
     const events = await deps.workspace.listEvents({ from: `${today}T00:00`, to: `${toDate}T23:59` }).catch(() => [])
     const duration = meeting ? Math.max(15, minutesBetween(meeting.start, meeting.end)) : 30
     options = findFreeSlots(events.filter((e) => e.id !== meeting?.id), { fromDate: today, toDate, durationMinutes: duration, dayStart: "09:00", dayEnd: "18:00", now: local, max: 3, perDay: 1 }).filter((o) => o.start !== wanted?.start)
   }
 
-  const script = scriptFor({ userName: owner.name, contactName: name, purpose: input.purpose, message, meeting, mayReschedule, options, wanted })
+  const script = scriptFor({ userName: owner.name, contactName: name, purpose: input.purpose, message, meeting, mayReschedule, options, wanted, ...(schedule && { schedule }) })
   const doc: OutboundCallDoc = {
     _id: `oc_${randomBytes(6).toString("hex")}`,
     sessionId: session._id,
@@ -441,6 +472,7 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
     options,
     ...(wanted && { wanted }),
     ...(checkBack && { checkBack }),
+    ...(schedule && { schedule }),
     ...(input.checksBackOn && { checksBackOn: input.checksBackOn }),
     script,
     status: "queued",
@@ -459,8 +491,9 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
     // "Arpit's assistant", "Hi Priya": first names, as people say them.
     userName: firstName(owner.name),
     contactName: firstName(name),
-    purpose: purposeLine(input.purpose, meeting, today, wanted),
+    purpose: purposeLine(input.purpose, meeting, today, wanted, schedule),
     message,
+    ...(schedule && scheduleVariables(schedule)),
     ...(meeting && { meeting: { title: meeting.title, when: spokenWhen(meeting.start, today) } }),
     mayReschedule,
     options: options.map((o) => spokenWhen(o.start, today)),
@@ -643,6 +676,12 @@ const weekdayOf = (day: string) => WEEKDAYS[new Date(`${day}T12:00:00Z`).getUTCD
 /** "Friday 2026-10-02, 00:15": the weekday too, so "tomorrow" said after midnight can be pinned down. */
 const todayLine = (local: string) => `${weekdayOf(local.slice(0, 10))} ${local.slice(0, 10)}, ${local.slice(11, 16)}`
 
+/** Finding a time: the meeting line and the rule for times, in place of a meeting to move. */
+const scheduleVariables = (s: NonNullable<OutboundCallDoc["schedule"]>) => ({
+  meetingLine: `none yet: you're finding a time for the ${s.title} (${s.durationMinutes} minutes)`,
+  rule: "offer the open times; if they suggest another, check it with check_time first; once they pick one, say you'll confirm with the user and report it as reschedule with that time",
+})
+
 /** The agent's variables that depend on the clock, said relative to now ("tomorrow" sent last night is "today"). */
 function timeVariables(call: OutboundCallDoc, local: string): Record<string, string> {
   const today = local.slice(0, 10)
@@ -665,8 +704,9 @@ function timeVariables(call: OutboundCallDoc, local: string): Record<string, str
     callId: call._id,
     userName: "",
     contactName: "",
-    purpose: alreadyThere && call.meeting ? `let them know the ${call.meeting.title} has already been moved to ${spokenWhen(call.meeting.start, today)}` : purposeLine(call.purpose, call.meeting, today, wanted),
+    purpose: alreadyThere && call.meeting ? `let them know the ${call.meeting.title} has already been moved to ${spokenWhen(call.meeting.start, today)}` : purposeLine(call.purpose, call.meeting, today, wanted, call.schedule),
     message: call.message,
+    ...(call.schedule && scheduleVariables(call.schedule)),
     ...(call.meeting && { meeting: { title: call.meeting.title, when: `${spokenWhen(call.meeting.start, today)}${call.meeting.end <= local ? " (already over)" : ""}` } }),
     mayReschedule: call.mayReschedule,
     // Times she may offer that have since passed are offered no more.
@@ -757,7 +797,7 @@ export async function toolCheckTime(db: Db, body: { call_id?: unknown; date?: un
   // Each check reads the calendar: a few per call is plenty for a real conversation.
   const counted = await collections(db).outboundCalls.updateOne({ _id: call._id, $or: [{ timeChecks: { $exists: false } }, { timeChecks: { $lt: MAX_TIME_CHECKS } }] }, { $inc: { timeChecks: 1 } })
   if (counted.modifiedCount === 0) return { free: false, say: "Say you'll check with them and get back about the time." }
-  const end = endFor(start, call.meeting)
+  const end = endFor(start, call.meeting, call.schedule?.durationMinutes)
   const ws = buildWorkspace(session, call.timeZone)
   const day = start.slice(0, 10)
   const events = await ws.listEvents({ from: `${day}T00:00`, to: `${day}T23:59` }).catch(() => null)
@@ -783,7 +823,7 @@ export async function toolReportOutcome(db: Db, body: { call_id?: unknown; outco
   const notes = typeof body.notes === "string" ? body.notes.trim().replace(/\s+/g, " ").slice(0, 300) : ""
   const outcome: OutboundCallDoc["outcome"] = {
     kind,
-    ...(proposedStart && { proposedStart, proposedEnd: endFor(proposedStart, call.meeting) }),
+    ...(proposedStart && { proposedStart, proposedEnd: endFor(proposedStart, call.meeting, call.schedule?.durationMinutes) }),
     ...(proposedStart && call.outcome?.proposedStart === proposedStart && call.outcome.free !== undefined && { free: call.outcome.free }),
     ...(notes && { notes }),
   }
@@ -867,7 +907,7 @@ async function followThrough(db: Db, claimed: OutboundCallDoc, now: Date): Promi
     await col.updateOne({ _id: claimed._id }, { $set: { outcome: o } })
   }
   // They asked to move a meeting the call didn't carry: find it now, so there's a change to approve.
-  if (o.kind === "reschedule" && o.proposedStart && !claimed.meeting) {
+  if (o.kind === "reschedule" && o.proposedStart && !claimed.meeting && !claimed.schedule) {
     const found = await meetingWith(buildWorkspace(session, claimed.timeZone), claimed.contact.name, claimed.contact.email, nowLocal(claimed.timeZone, now)).catch(() => undefined)
     if (found) {
       const proposedEnd = endFor(o.proposedStart, found)
@@ -888,6 +928,31 @@ async function followThrough(db: Db, claimed: OutboundCallDoc, now: Date): Promi
     // An earlier run made the change before it was cut off.
     proposalId = claimed.followProposalId
     changeReady = true
+  } else if (o.kind === "reschedule" && o.proposedStart && o.proposedStart > localNow && claimed.schedule) {
+    // A time to meet was found: booking it, with them invited (and a Meet link), is the user's yes.
+    changeReady = false
+    try {
+      const p = await propose(db, session, {
+        source: "call",
+        sourceLabel: `Conversation with ${firstName(claimed.contact.name)}`,
+        tool: "create_event",
+        input: {
+          title: claimed.schedule.title,
+          date: o.proposedStart.slice(0, 10),
+          startTime: o.proposedStart.slice(11, 16),
+          durationMinutes: claimed.schedule.durationMinutes,
+          ...(claimed.contact.email && { attendees: [claimed.contact.email] }),
+          meet: true,
+        },
+        notify: false,
+      })
+      proposalId = p._id
+      changeReady = true
+      await col.updateOne({ _id: claimed._id }, { $set: { followProposalId: p._id } })
+      if (!/Couldn't check/.test(p.warning ?? "")) await col.updateOne({ _id: claimed._id }, { $set: { "outcome.free": !/Clashes with/.test(p.warning ?? "") } })
+    } catch (err) {
+      console.error("[vaani] booking proposal failed:", err instanceof Error ? err.message : err)
+    }
   } else if (o.kind === "reschedule" && o.proposedStart && o.proposedStart > localNow && claimed.meeting && !claimed.meetingGone) {
     changeReady = false
     try {
@@ -932,7 +997,7 @@ async function followThrough(db: Db, claimed: OutboundCallDoc, now: Date): Promi
   const who = firstName(claimed.contact.name)
   await notify(db, session, {
     key: `${claimed._id}:outcome`,
-    title: lines.question ? `${who} suggested another time` : claimed.provider === "link" ? (claimed.status === "no_answer" ? `${who} didn't open the link` : `Talked to ${who}`) : `Called ${who}`,
+    title: lines.question ? (claimed.schedule ? `${who} picked a time` : `${who} suggested another time`) : claimed.provider === "link" ? (claimed.status === "no_answer" ? `${who} didn't open the link` : `Talked to ${who}`) : `Called ${who}`,
     body: lines.say.slice(0, 180),
     url: proposalId ? "/chat?review=1" : "/chat",
   })
@@ -992,6 +1057,7 @@ export async function afterProposalDecided(db: Db, session: SessionDoc, proposal
     return `${firstName(call.contact.name)} hasn't been told; tell me what to say to them.`
   }
   await col.updateOne({ _id: call._id }, { $set: { "followUp.status": "approved", updatedAt: now } })
+  if (call.schedule) return toldOfBooking(db, session, call, proposal, now)
   const start = call.outcome?.proposedStart
   if (!call.meeting || !start) return null
   const ws = buildWorkspace(session, call.timeZone)
@@ -1034,6 +1100,29 @@ export async function afterProposalDecided(db: Db, session: SessionDoc, proposal
   } catch (err) {
     return `I couldn't let ${who} know${err instanceof OutboundError ? `: ${err.message.replace(/\.$/, "")}` : ""}. You might want to tell them yourself.`
   }
+}
+
+/**
+ * A meeting found with someone is booked: invited by address, Google emails them the invitation (with
+ * the Meet link). With only a number, a WhatsApp message with the time and link waits for the user.
+ */
+async function toldOfBooking(db: Db, session: SessionDoc, call: OutboundCallDoc, proposal: ProposalDoc, now: Date): Promise<string> {
+  const col = collections(db).outboundCalls
+  const who = firstName(call.contact.name)
+  const start = call.outcome?.proposedStart
+  if (call.contact.email) {
+    await col.updateOne({ _id: call._id }, { $set: { "followUp.status": "told", "followUp.toldBy": "invite", updatedAt: now } })
+    return `Google is sending ${who} the invitation${proposal.input.meet !== false ? " with the Meet link" : ""}.`
+  }
+  if (call.provider === "link" && call.contact.phone && start) {
+    const userName = session.google?.name?.trim() || "your contact"
+    const joinUrl = (proposal.result as { joinUrl?: string } | undefined)?.joinUrl
+    const text = `Hi ${who}, ${firstName(userName)} is fine with ${spokenWhen(start)}, so the ${call.schedule!.title} is booked.${joinUrl ? ` Join here: ${joinUrl}` : ""} Thanks!`
+    const whatsappUrl = waLink(call.contact.phone, confirmationMessage({ userName, contactName: call.contact.name, text }))
+    await col.updateOne({ _id: call._id }, { $set: { "followUp.status": "told", "followUp.toldBy": "whatsapp", "followUp.whatsappUrl": whatsappUrl, updatedAt: now } })
+    return `A WhatsApp message for ${who} is ready on screen: tap Send to let them know.`
+  }
+  return `It's booked, but I have no email or number to tell ${who}. You might want to let them know.`
 }
 
 // ---- Keeping up with calls in progress ----
@@ -1519,6 +1608,8 @@ export function publicCall(c: OutboundCallDoc) {
     message: c.message,
     script: c.script,
     meeting: c.meeting ?? null,
+    /** Finding a time to meet: the meeting and the days looked in. */
+    schedule: c.schedule ?? null,
     mayReschedule: c.mayReschedule,
     options: c.options,
     startedAt: c.startedAt?.toISOString() ?? null,

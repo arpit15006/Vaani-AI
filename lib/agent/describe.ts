@@ -76,6 +76,10 @@ export function describeProposal(
       const cb = input.checkBack as { at?: unknown; ask?: unknown; onlyIfUnanswered?: unknown } | undefined
       const cbAt = s(cb?.at).replace("T", " ").slice(0, 16)
       const checkBack = cb && cbAt ? `; checks back on ${weekdayOf(cbAt)}${cbAt} ${cb.onlyIfUnanswered ? "if there's no answer" : `unless ${s(input.name).split(" ")[0]} gets back first`}, asking: "${s(cb.ask).slice(0, 120)}"` : ""
+      // Finding a time: what, how long and the days, so a wrong week is the user's to catch here.
+      const between = input.between as { from?: unknown; to?: unknown } | undefined
+      const days = between?.from ? ` between ${weekdayOf(s(between.from))}${s(between.from)} and ${weekdayOf(s(between.to))}${s(between.to)}` : ""
+      if (input.purpose === "schedule") return `Find a time with ${s(input.name)}${reach ? ` (${reach})` : ""} for "${s(input.meetingTitle) || `Meeting with ${s(input.name).split(" ")[0]}`}" (${Number(input.durationMinutes ?? 30)} min)${days}${wanted} ${by ? `by ${by} ` : ""}and say: "${s(input.message).slice(0, 160)}${s(input.message).length > 160 ? "…" : ""}"; books nothing until you say yes${checkBack}`
       return `Reach out to ${s(input.name)}${reach ? ` (${reach})` : ""}${about}${wanted} ${by ? `by ${by} ` : ""}and say: "${s(input.message).slice(0, 160)}${s(input.message).length > 160 ? "…" : ""}"${checkBack}`
     }
   }

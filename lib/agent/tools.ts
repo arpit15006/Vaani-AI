@@ -14,7 +14,7 @@ import { ICS_FILENAME } from "@/lib/email/ics"
 import { buildDirectory, findPeople, type PersonMatch } from "@/lib/people/directory"
 
 export type CheckBackInput = { at: string; ask: string; onlyIfUnanswered?: boolean }
-export type CallContactInput = { name: string; phone?: string; email?: string; channels?: ("email" | "whatsapp")[]; purpose: "remind" | "message" | "reschedule" | "ask"; message: string; meetingId?: string; mayReschedule?: boolean; wantedTime?: string; checkBack?: CheckBackInput }
+export type CallContactInput = { name: string; phone?: string; email?: string; channels?: ("email" | "whatsapp")[]; purpose: "remind" | "message" | "reschedule" | "ask" | "schedule"; message: string; meetingId?: string; mayReschedule?: boolean; wantedTime?: string; checkBack?: CheckBackInput; meetingTitle?: string; durationMinutes?: number; between?: { from: string; to: string } }
 
 /** A conversation as the model sees it in reach_outs: who, what came of it, and what's still to come. */
 export type ReachOut = {
@@ -146,7 +146,7 @@ const callContactInput = z.object({
     .max(2)
     .optional()
     .describe('How the talk link reaches them, as the user chose: "email" (sent from their Gmail) and/or "whatsapp" (opens for the user to tap Send)'),
-  purpose: z.enum(["remind", "message", "reschedule", "ask"]).describe("remind: about a meeting; message: pass something on; reschedule: ask to move a meeting; ask: ask a question"),
+  purpose: z.enum(["remind", "message", "reschedule", "ask", "schedule"]).describe("remind: about a meeting; message: pass something on; reschedule: ask to move a meeting; ask: ask a question; schedule: find a time to meet (offers the user's free times, books nothing until the user's yes)"),
   message: z
     .string()
     .min(5)
@@ -159,6 +159,9 @@ const callContactInput = z.object({
     .max(20)
     .optional()
     .describe('When the user named the time they want the meeting moved to: "YYYY-MM-DD HH:MM" (24-hour, resolved from the context time). Vaani asks for it first.'),
+  meetingTitle: z.string().max(120).optional().describe("schedule: the meeting's title"),
+  durationMinutes: z.number().int().min(15).max(240).optional().describe("schedule: its length (default 30)"),
+  between: z.object({ from: date, to: date }).optional().describe("schedule: the days to look in (\"next week\": its Monday to Friday)"),
   checkBack: z
     .object({
       at: z.string().max(20).describe('"YYYY-MM-DD HH:MM", resolved from the context time'),

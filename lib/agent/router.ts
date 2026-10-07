@@ -79,8 +79,8 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
   // Reaching someone for the user (a talk link by email or WhatsApp).
   {
     tools: ["call_contact"],
-    when: /\b(remind\w*|tell|ask|let (him|her|them|\w+) know|message|msg|text|whatsapp|reach( out)?|contact|call|talk to|speak to|ping|inform|follow ?up|check with|check(ing)? back|pass (it|this|that) on|batao|bata do|bol\w*|puch\w*|yaad dila\w*)\b/i,
-    devanagari: /बता|बोल|कह|पूछ|याद दिला|मैसेज|मेसेज|संदेश|व्हाट्स|वॉट्स|कॉल|फ़ोन|फोन|संपर्क|सांग|विचार|कळव|आठवण/,
+    when: /\b(find (a |some )?(time|slot)s?( to meet)? with|when (is|are|can) \w+ (free|meet)|set up (a )?(time|meeting|call|chat) with|meet(ing)? with \w+ (sometime|some time|whenever|next week|this week)|remind\w*|tell|ask|let (him|her|them|\w+) know|message|msg|text|whatsapp|reach( out)?|contact|call|talk to|speak to|ping|inform|follow ?up|check with|check(ing)? back|pass (it|this|that) on|batao|bata do|bol\w*|puch\w*|yaad dila\w*)\b/i,
+    devanagari: /समय निकाल|टाइम (तय|फिक्स|निकाल)|कब फ्री|मिलने का समय|बता|बोल|कह|पूछ|याद दिला|मैसेज|मेसेज|संदेश|व्हाट्स|वॉट्स|कॉल|फ़ोन|फोन|संपर्क|सांग|विचार|कळव|आठवण/,
   },
 ]
 

@@ -41,7 +41,7 @@ function slotFor(tool: ActionTool, input: Record<string, unknown>, existing: Cal
   // Reaching someone to ask for a time: is the user free then themselves?
   if (tool === "call_contact" && typeof input.wantedTime === "string") {
     const start = parseProposedTime(input.wantedTime)
-    if (start) return { start, end: endFor(start, existing ?? undefined), excludeId: existing?.id, moves: true }
+    if (start) return { start, end: endFor(start, existing ?? undefined, typeof input.durationMinutes === "number" ? input.durationMinutes : undefined), excludeId: existing?.id, moves: true }
   }
   if (tool === "update_event" && existing && (input.newDate || input.newStartTime || input.newDurationMinutes)) {
     const start = `${input.newDate ?? existing.start.slice(0, 10)}T${input.newStartTime ?? existing.start.slice(11)}`
@@ -186,7 +186,8 @@ export async function rejectProposal(db: Db, session: SessionDoc, id: string) {
 
 /** A reschedule that came from a phone call: the contact is told once the user decides. The sentence is kept for Vaani to say. */
 async function afterDecision(db: Db, session: SessionDoc, p: ProposalDoc, approved: boolean, now = new Date()) {
-  if (p.source !== "call" || p.tool !== "update_event") return
+  // A move, or a meeting found with someone (booked: they're told).
+  if (p.source !== "call" || (p.tool !== "update_event" && p.tool !== "create_event")) return
   try {
     const { afterProposalDecided } = await import("./outbound")
     const said = await afterProposalDecided(db, session, p, approved, now)

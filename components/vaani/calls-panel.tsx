@@ -12,7 +12,9 @@ interface PublicCall {
   id: string
   status: CallStatus
   contact: { name: string; phone: string; shown: string; email: string | null }
-  purpose: "remind" | "message" | "reschedule" | "ask"
+  purpose: "remind" | "message" | "reschedule" | "ask" | "schedule"
+  /** Finding a time to meet: the meeting and the days looked in. */
+  schedule?: { title: string; durationMinutes: number; from: string; to: string } | null
   message: string
   script: { opening: string; says: string; ifAsked: string }
   meeting: { id: string; title: string; start: string; end: string } | null
@@ -24,7 +26,7 @@ interface PublicCall {
   summary: string | null
   outcome: { kind: OutcomeKind; proposedStart?: string; proposedEnd?: string; free?: boolean; notes?: string } | null
   transcript: { role: "agent" | "user"; text: string; at: number }[]
-  followUp: { proposalId?: string; callbackId?: string; status: "none" | "waiting" | "approved" | "rejected" | "told" | "expired" | "failed"; toldBy?: "email" | "call" | "whatsapp"; whatsappUrl?: string; note?: string } | null
+  followUp: { proposalId?: string; callbackId?: string; status: "none" | "waiting" | "approved" | "rejected" | "told" | "expired" | "failed"; toldBy?: "email" | "call" | "whatsapp" | "invite"; whatsappUrl?: string; note?: string } | null
   /** "link": a WhatsApp link they talk to Vaani through in the browser. */
   via?: "phone" | "link"
   openedAt?: string | null
@@ -99,7 +101,7 @@ function outcomeLine(c: PublicCall): string | null {
     case "agreed":
       return "They're fine with it"
     case "reschedule":
-      return o.proposedStart ? `Asked for ${formatTime(o.proposedStart)}` : "Asked for another time"
+      return o.proposedStart ? `${c.schedule ? "Picked" : "Asked for"} ${formatTime(o.proposedStart)}` : c.schedule ? "Wants to meet; no time yet" : "Asked for another time"
     case "declined":
       return "Can't make it"
     case "message_left":
@@ -239,7 +241,7 @@ function CallRow({ call, onChange }: { call: PublicCall; onChange: (c: PublicCal
       )}
       {call.followUp?.note && <p className="text-xs text-amber-800 dark:text-amber-200">{call.followUp.note}</p>}
       {call.followUp?.status === "told" && !call.followUp.whatsappUrl && (
-        <p className="text-xs text-muted-foreground">{call.contact.name} has been told{call.followUp.toldBy === "call" ? " by phone" : call.followUp.toldBy === "email" ? " by email" : call.followUp.toldBy === "whatsapp" ? " on WhatsApp" : ""}.</p>
+        <p className="text-xs text-muted-foreground">{call.contact.name} has been told{call.followUp.toldBy === "call" ? " by phone" : call.followUp.toldBy === "email" ? " by email" : call.followUp.toldBy === "whatsapp" ? " on WhatsApp" : call.followUp.toldBy === "invite" ? " by the Google invitation" : ""}.</p>
       )}
       {call.emailReply && (
         <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-3 py-1.5 text-xs text-emerald-800 dark:text-emerald-200">

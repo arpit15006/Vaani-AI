@@ -462,7 +462,7 @@ export interface PhoneContactDoc {
 }
 
 export type OutboundStatus = "queued" | "calling" | "done" | "no_answer" | "voicemail" | "failed"
-export type OutboundPurpose = "remind" | "message" | "reschedule" | "ask"
+export type OutboundPurpose = "remind" | "message" | "reschedule" | "ask" | "schedule"
 export type OutcomeKind = "agreed" | "reschedule" | "declined" | "message_left" | "callback_later" | "no_answer" | "unknown"
 
 /** A phone call Vaani makes on the user's behalf; _id is "oc_<hex>". */
@@ -483,6 +483,8 @@ export interface OutboundCallDoc {
   wanted?: { start: string; end: string }
   /** The meeting was deleted from the calendar after the link went out. */
   meetingGone?: boolean
+  /** Finding a time to meet ("find a time with Priya next week"): what, how long, and the days to look in. */
+  schedule?: { title: string; durationMinutes: number; from: string; to: string }
   /** Shown before the call: how she opens, and what she does if asked. */
   script: { opening: string; says: string; ifAsked: string }
   status: OutboundStatus
@@ -525,7 +527,7 @@ export interface OutboundCallDoc {
     callbackId?: string
     /** "expired" / "failed": the change can't be made any more (time passed, request gone, meeting deleted); `note` says why. */
     status: "none" | "waiting" | "approved" | "rejected" | "told" | "expired" | "failed"
-    toldBy?: "email" | "call" | "whatsapp"
+    toldBy?: "email" | "call" | "whatsapp" | "invite"
     whatsappUrl?: string
     note?: string
   }

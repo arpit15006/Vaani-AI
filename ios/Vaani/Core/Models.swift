@@ -421,6 +421,15 @@ nonisolated struct OutboundCall: Codable, Equatable, Identifiable, Sendable {
     /// Sent with the same message to several people: reported back together.
     var grouped: Bool? = nil
 
+    /// Finding a time to meet ("find a time with Priya next week"): the meeting and the days looked in.
+    struct Schedule: Codable, Equatable, Sendable {
+        let title: String
+        let durationMinutes: Int
+        let from: String
+        let to: String
+    }
+    var schedule: Schedule? = nil
+
     /// They wrote back to the link's email: what they said.
     struct EmailReply: Codable, Equatable, Sendable {
         let subject: String
@@ -440,6 +449,10 @@ nonisolated struct OutboundCall: Codable, Equatable, Identifiable, Sendable {
 
     /// "Move Meeting with Utkarsh to Sat 3 Oct, 12:00 pm?"
     var changeQuestion: String {
+        if let schedule {
+            guard let start = outcome?.proposedStart else { return "Book \(schedule.title)?" }
+            return "Book \(schedule.title) for \(Self.spoken(local: start))?"
+        }
         let title = meeting?.title ?? "the meeting"
         guard let start = outcome?.proposedStart else { return "Move \(title)?" }
         return "Move \(title) to \(Self.spoken(local: start))?"
@@ -503,7 +516,7 @@ nonisolated struct OutboundCall: Codable, Equatable, Identifiable, Sendable {
         if superseded == true { return "Not opened, so the check-back sent it again" }
         switch outcome?.kind {
         case "agreed": return "They're fine with it"
-        case "reschedule": return outcome?.proposedStart.map { "Asked for \(Self.spoken(local: $0))" } ?? "Asked to move it"
+        case "reschedule": return outcome?.proposedStart.map { "\(schedule == nil ? "Asked for" : "Picked") \(Self.spoken(local: $0))" } ?? (schedule == nil ? "Asked to move it" : "Wants to meet, no time yet")
         case "declined": return "Can't make it"
         case "message_left": return "Left a voicemail"
         case "callback_later": return "Couldn't talk; try later"

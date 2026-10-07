@@ -254,7 +254,7 @@ describe("asking for it", () => {
         },
       },
     })
-    const changes = TEAM.map((p) => ({ tool: "call_contact", input: { ...p, channels: ["email"], purpose: "ask", message: "The demo moved to 5 PM. Can you make it?" } }))
+    const changes = TEAM.map((p) => ({ tool: "call_contact" as const, input: { ...p, channels: ["email"], purpose: "ask", message: "The demo moved to 5 PM. Can you make it?" } }))
     const out = (await tools.propose_changes.execute!({ changes }, { toolCallId: "t", messages: [], context: {} } as never)) as { results: { ok: boolean }[]; reportBack?: string }
     expect(out.results.every((r) => r.ok)).toBe(true)
     expect(grouped).toEqual([["oc_000000000001", "oc_000000000002", "oc_000000000003"]])

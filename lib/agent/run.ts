@@ -614,7 +614,7 @@ export async function runVaani(opts: {
             let timeWarnings: string[] = []
             if (wanted) {
               const meeting = input.meetingId ? await workspace.getEvent(input.meetingId).catch(() => null) : null
-              const check = await calendarCheck(workspace, localNow(), wanted, meeting ? minutesBetween(meeting.start, meeting.end) : 30, { exclude: meeting ? [meeting.id] : [] })
+              const check = await calendarCheck(workspace, localNow(), wanted, meeting ? minutesBetween(meeting.start, meeting.end) : (input.durationMinutes ?? 30), { exclude: meeting ? [meeting.id] : [] })
               if (check.denied) return { type: "denied" as const, reason: `${check.denied} Then call call_contact again.` }
               timeWarnings = check.warnings
             }

@@ -169,6 +169,9 @@ export function variablesFor(v: {
   options: string[]
   /** The time the user asked for, spoken ("Saturday at 12 pm"). */
   wanted?: string
+  /** Instead of the usual meeting line and moving rule (finding a time for a new meeting). */
+  meetingLine?: string
+  rule?: string
   today: string
   /** Today's weekday ("Friday"). */
   weekday: string
@@ -180,8 +183,8 @@ export function variablesFor(v: {
     contact_name: v.contactName,
     purpose: v.purpose,
     message: v.message,
-    meeting: v.meeting ? `${v.meeting.title}, ${v.meeting.when}` : "none",
-    reschedule_rule: v.mayReschedule ? "if they ask for another time, take it, check it, and say you'll confirm with the user" : "don't offer to move it; if they ask, say you'll check and get back",
+    meeting: v.meetingLine ?? (v.meeting ? `${v.meeting.title}, ${v.meeting.when}` : "none"),
+    reschedule_rule: v.rule ?? (v.mayReschedule ? "if they ask for another time, take it, check it, and say you'll confirm with the user" : "don't offer to move it; if they ask, say you'll check and get back"),
     options: v.options.length ? v.options.join("; ") : "none to offer; say you'll check",
     wanted: v.wanted || "none",
     today: v.today,

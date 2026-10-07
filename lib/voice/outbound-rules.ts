@@ -27,6 +27,8 @@ export type Draft = {
   options: { start: string; end: string }[]
   /** The time the user asked for, when they named one. */
   wanted?: { start: string }
+  /** Finding a time to meet: what and how long. */
+  schedule?: { title: string; durationMinutes: number }
 }
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
@@ -57,10 +59,12 @@ export function spokenWhen(local: string, today?: string): string {
 export const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? name
 
 /** What she's calling about, for the prompt and the card. */
-export function purposeLine(purpose: OutboundPurpose, meeting?: { title: string; start: string }, today?: string, wanted?: { start: string }): string {
+export function purposeLine(purpose: OutboundPurpose, meeting?: { title: string; start: string }, today?: string, wanted?: { start: string }, schedule?: { title: string; durationMinutes: number }): string {
   const about = meeting ? `the ${meeting.title} ${spokenWhen(meeting.start, today)}` : "something"
   const to = wanted ? ` to ${spokenWhen(wanted.start, today)}` : ""
   switch (purpose) {
+    case "schedule":
+      return `find a time for a ${schedule?.durationMinutes ?? 30}-minute meeting (${schedule?.title ?? "a meeting"}): offer the open times, or take the time they suggest and check it with check_time; once they pick one, report it as reschedule with that time`
     case "remind":
       return `remind them about ${about}`
     case "reschedule":
@@ -83,7 +87,9 @@ export function scriptFor(d: Draft): { opening: string; says: string; ifAsked: s
   const says = d.message.trim().replace(/\s+/g, " ")
   const first = d.wanted ? `She asks for ${spokenWhen(d.wanted.start)} first. ` : ""
   const offers = d.options.length ? ` She can offer ${d.options.map((o) => spokenWhen(o.start)).join(", ")}.` : ""
-  const ifAsked = d.mayReschedule
+  const ifAsked = d.schedule
+    ? `${first}${d.options.length ? `She offers ${d.options.map((o) => spokenWhen(o.start)).join(", ")}. ` : `She asks when they're free. `}If ${contact} suggests another time, she checks your calendar first. Nothing is booked until you say yes; then ${contact} gets the invite.`
+    : d.mayReschedule
     ? `${first}If ${contact} asks for another time, she'll take it, check your calendar, say she'll confirm with you, and then ask you.${offers} She never agrees to anything for you.`
     : `If ${contact} asks to move it, she'll say she'll check with you and get back. She never agrees to anything for you.`
   return { opening, says, ifAsked }
@@ -140,7 +146,7 @@ export interface Settled {
  * itself, then the post-call analysis, then the shape of the transcript
  * (nobody spoke: no answer).
  */
-export function settle(call: Pick<OutboundCallDoc, "outcome" | "reported" | "meeting">, conv: Conversation): Settled {
+export function settle(call: Pick<OutboundCallDoc, "outcome" | "reported" | "meeting"> & { schedule?: OutboundCallDoc["schedule"] }, conv: Conversation): Settled {
   const transcript = (conv.transcript ?? [])
     .filter((t) => t.message?.trim())
     .map((t) => ({ role: t.role, text: t.message!.trim().slice(0, 600), at: Math.max(0, Math.round(t.time_in_call_secs ?? 0)) }))
@@ -157,7 +163,7 @@ export function settle(call: Pick<OutboundCallDoc, "outcome" | "reported" | "mee
     const kind = asOutcome(collected.outcome?.value) ?? (voicemail ? "message_left" : !spoke ? "no_answer" : "unknown")
     const proposedStart = kind === "reschedule" ? parseProposedTime(collected.proposed_time?.value) : null
     const notes = typeof collected.notes?.value === "string" ? collected.notes.value.trim().slice(0, 300) : undefined
-    outcome = { kind, ...(proposedStart && { proposedStart, proposedEnd: endFor(proposedStart, call.meeting) }), ...(notes && { notes }) }
+    outcome = { kind, ...(proposedStart && { proposedStart, proposedEnd: endFor(proposedStart, call.meeting, call.schedule?.durationMinutes) }), ...(notes && { notes }) }
   }
   if (voicemail && outcome.kind !== "reschedule") outcome = { ...outcome, kind: "message_left" }
   if (!spoke && !voicemail) outcome = { ...outcome, kind: "no_answer" }
@@ -166,9 +172,9 @@ export function settle(call: Pick<OutboundCallDoc, "outcome" | "reported" | "mee
   return { status, durationSecs, transcript, summary, outcome }
 }
 
-/** A moved meeting keeps its length; a time with no meeting is a 30-minute slot. */
-export function endFor(start: string, meeting?: { start: string; end: string }): string {
-  return addMinutes(start, meeting ? Math.max(5, minutesBetween(meeting.start, meeting.end)) : 30)
+/** A moved meeting keeps its length; a new one (`minutes`) is as long as asked; otherwise a 30-minute slot. */
+export function endFor(start: string, meeting?: { start: string; end: string }, minutes?: number): string {
+  return addMinutes(start, meeting ? Math.max(5, minutesBetween(meeting.start, meeting.end)) : minutes && minutes > 0 ? minutes : 30)
 }
 
 /** Outside the hours a meeting would normally be moved to (same as check_time). */
@@ -180,7 +186,7 @@ const offHours = (local: string) => Number(local.slice(11, 13)) < 8 || Number(lo
  * `changeReady: false`: the change couldn't be set up, so there's nothing a yes could do.
  */
 export function callbackFor(
-  call: Pick<OutboundCallDoc, "contact" | "outcome" | "status" | "meeting" | "summary" | "purpose"> & { provider?: OutboundCallDoc["provider"]; error?: string; meetingGone?: boolean },
+  call: Pick<OutboundCallDoc, "contact" | "outcome" | "status" | "meeting" | "summary" | "purpose"> & { provider?: OutboundCallDoc["provider"]; error?: string; meetingGone?: boolean; schedule?: OutboundCallDoc["schedule"] },
   today: string,
   opts: { localNow?: string; changeReady?: boolean } = {},
 ): { say: string; question?: string } {
@@ -202,17 +208,29 @@ export function callbackFor(
     case "message_left":
       return { say: `${who} didn't pick up, so I left the message on their voicemail.${notes}` }
     case "agreed": {
+      // Finding a time, and they agreed to meet but no time came of it.
+      if (call.schedule) return { say: `I spoke to ${who}. They're happy to meet for the ${call.schedule.title}, but we didn't settle on a time.${notes} Want me to ask again with other times?` }
       // A question's answer is in the notes; with none, "agreed" is a yes.
       const said = call.meeting ? " They're all set for it." : call.purpose === "ask" ? (notes ? "" : " They said yes.") : " They've got the message."
       return { say: `I spoke to ${who}.${said}${notes}` }
     }
     case "declined":
+      if (call.schedule) return { say: `I spoke to ${who}. None of those times work for them.${notes} Want me to ask about other days?` }
       return call.meeting ? { say: `I spoke to ${who}. They can't make the ${call.meeting.title}.${notes} Want me to find another time?` } : { say: `I spoke to ${who}. They said no.${notes}` }
     case "callback_later":
       return link
         ? { say: `${who} opened my link but couldn't talk just now.${notes || " They asked to talk later."} Want me to send it again later?` }
         : { say: `${who} couldn't talk just now.${notes || " They asked me to try again later."}` }
     case "reschedule": {
+      if (call.schedule) {
+        const what = `the ${call.schedule.title}`
+        if (!o.proposedStart) return { say: `I spoke to ${who}. They'd like to meet for ${what}, but we didn't settle on a time.${notes}` }
+        const at = spokenWhen(o.proposedStart, today)
+        if (opts.localNow && o.proposedStart <= opts.localNow) return { say: `I spoke to ${who}. They picked ${at} for ${what}, but that time has already passed, so nothing is booked.${notes} Want me to ask again?` }
+        const fits = offHours(o.proposedStart) ? " That's outside working hours." : o.free === false ? " That clashes with something in your calendar." : o.free ? " You're free then." : ""
+        if (opts.changeReady === false) return { say: `I spoke to ${who}. They can do ${at} for ${what}.${fits}${notes} I couldn't set that up for you to approve, so nothing is booked.` }
+        return { say: `I spoke to ${who}. They can do ${at} for ${what}.${fits}${notes}`, question: `Shall I book it${call.contact.email ? ` and send ${who} the invite` : ""}?` }
+      }
       const meeting = call.meeting ? `the ${call.meeting.title}` : "a meeting"
       if (!o.proposedStart) return { say: `I spoke to ${who}. They'd like to move ${meeting}, but we didn't settle on a time.${notes}` }
       const when = spokenWhen(o.proposedStart, today)
