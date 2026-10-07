@@ -27,10 +27,7 @@ struct TodayView: View {
                         ChangeApproval(call: call)
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     }
-                    if let trip = app.trips.first { tripCard(trip) }
-                    if !app.shownNotices.isEmpty { updates }
-                    if !app.promises.isEmpty { promisesCard }
-                    if !app.birthdays.isEmpty { birthdaysCard }
+                    if !feed.isEmpty { forYou }
                     if app.lists.contains(where: { !$0.items.isEmpty }) { listsCard }
                     if app.usesSampleData { sampleData }
                     if let plan = app.suggestion(at: clock), settings.enabled {
@@ -48,8 +45,7 @@ struct TodayView: View {
                 .padding(.bottom, 32)
                 .animation(.spring(response: 0.5, dampingFraction: 0.85), value: app.suggestion(at: clock))
                 .animation(.spring(response: 0.5, dampingFraction: 0.85), value: app.voice?.calls.filter(\.awaitsYes).map(\.id))
-                .animation(.spring(response: 0.5, dampingFraction: 0.85), value: app.shownNotices.map(\.id))
-                .animation(.spring(response: 0.5, dampingFraction: 0.85), value: app.promises.map(\.id))
+                .animation(.spring(response: 0.5, dampingFraction: 0.85), value: feed.map(\.id))
             }
             .scrollIndicators(.hidden)
             .background(Backdrop())
@@ -100,97 +96,206 @@ struct TodayView: View {
         return app.firstName.isEmpty ? part : "\(part), \(app.firstName)"
     }
 
-    // MARK: Updates
+    // MARK: For you
 
-    /// What Vaani told you lately on her own: replies, check-backs, conversations that finished.
-    private var updates: some View {
+    /// Trips, promises and bills, birthdays and updates, as one list: the most pressing first.
+    private var feed: [FeedEntry] {
+        FeedEntry.feed(trips: app.trips, promises: app.promises, birthdays: app.birthdays, notices: app.shownNotices, now: clock)
+    }
+
+    private static let feedShown = 4
+
+    private var forYou: some View {
         Card(padding: 20) {
             VStack(alignment: .leading, spacing: 14) {
-                Eyebrow(text: "Updates")
-                ForEach(app.shownNotices) { notice in
-                    HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: notice.symbol)
-                            .scaledSystemFont(14)
-                            .foregroundStyle(Theme.live)
-                            .frame(minWidth: 30, minHeight: 30)
-                            .background(Circle().fill(Theme.raised))
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(notice.title).font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text)
-                            Text(notice.body).font(Theme.sans(14)).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
-                            if let when = notice.date {
-                                Text(when.formatted(.relative(presentation: .named))).font(Theme.sans(12)).foregroundStyle(Theme.tertiary)
-                            }
+                Eyebrow(text: "For You")
+                ForEach(feed.prefix(Self.feedShown)) { entry in row(entry) }
+                if feed.count > Self.feedShown {
+                    NavigationLink {
+                        allForYou
+                    } label: {
+                        HStack {
+                            Text("See All (\(feed.count))").font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text)
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").scaledSystemFont(13, .semibold).foregroundStyle(Theme.tertiary).accessibilityHidden(true)
                         }
-                        .accessibilityElement(children: .combine)
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
-                        .onTapGesture {
-                            // "How did it go?": answered in the chat.
-                            if notice.kind == "checkin" { app.pendingCheckin = "\(notice.title) \(notice.body)" }
-                        }
-                        .accessibilityAddTraits(notice.kind == "checkin" ? .isButton : [])
-                        Spacer(minLength: 0)
-                        Button {
-                            withAnimation { app.dismiss(notice) }
-                        } label: {
-                            Image(systemName: "xmark")
-                                .scaledSystemFont(12)
-                                .foregroundStyle(Theme.tertiary)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.vertical, -8)
-                        .accessibilityLabel("Clear \(notice.title)")
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("see-all")
                 }
-                if app.notificationsAllowed == .notDetermined {
-                    Button {
-                        Task { await app.allowNotifications() }
-                    } label: {
-                        Label("Notify Me About These", systemImage: "bell.badge")
-                            .font(Theme.sans(14, .semibold))
-                            .frame(minHeight: 44)
-                    }
-                    .buttonStyle(.glass)
-                    .accessibilityHint("Vaani shows replies and updates as notifications when the app isn't open")
-                } else if app.notificationsAllowed == .denied {
-                    Button {
-                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
-                    } label: {
-                        Label("Notifications Are Off \u{2014} Turn On", systemImage: "bell.slash")
-                            .font(Theme.sans(14, .semibold))
-                            .frame(minHeight: 44)
-                    }
-                    .buttonStyle(.glass)
-                    .accessibilityHint("Opens Vaani\u{2019}s notification settings")
-                }
+                notificationsPrompt
             }
         }
     }
 
-    // MARK: Trips
-
-    /// The next train, flight or show: when, from where, PNR and seat.
-    private func tripCard(_ trip: Trip) -> some View {
-        Card(padding: 20) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: trip.symbol)
-                    .scaledSystemFont(16)
-                    .foregroundStyle(Theme.live)
-                    .frame(minWidth: 34, minHeight: 34)
-                    .background(Circle().fill(Theme.raised))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Eyebrow(text: "Coming up")
-                    Text(trip.title).font(Theme.sans(16, .semibold)).foregroundStyle(Theme.text)
-                    Text(OutboundCall.spoken(local: trip.start)).font(Theme.sans(14)).foregroundStyle(Theme.secondary)
-                    if let place = trip.place { Text(place).font(Theme.sans(14)).foregroundStyle(Theme.secondary) }
-                    let ref = [trip.reference.map { "PNR \($0)" }, trip.seat].compactMap { $0 }.joined(separator: " · ")
-                    if !ref.isEmpty { Text(ref).font(Theme.sans(14, .medium)).foregroundStyle(Theme.text).textSelection(.enabled) }
+    /// Everything on one page, in the same order.
+    private var allForYou: some View {
+        ScrollView {
+            Card(padding: 20) {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(feed) { entry in row(entry) }
                 }
-                .accessibilityElement(children: .combine)
-                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .animation(.spring(response: 0.5, dampingFraction: 0.85), value: feed.map(\.id))
+        }
+        .scrollIndicators(.hidden)
+        .background(Backdrop())
+        .navigationTitle("For You")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await app.refresh() }
+    }
+
+    @ViewBuilder private func row(_ entry: FeedEntry) -> some View {
+        switch entry {
+        case .trip(let t): tripRow(t)
+        case .promise(let p): promiseRow(p)
+        case .birthday(let b): birthdayRow(b)
+        case .notice(let n): noticeRow(n)
+        }
+    }
+
+    private func icon(_ symbol: String, tint: Color = Theme.live) -> some View {
+        Image(systemName: symbol)
+            .scaledSystemFont(14)
+            .foregroundStyle(tint)
+            .frame(minWidth: 30, minHeight: 30)
+            .background(Circle().fill(Theme.raised))
+            .accessibilityHidden(true)
+    }
+
+    /// What Vaani told you on her own: replies, check-backs, conversations that finished.
+    private func noticeRow(_ notice: Notice) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            icon(notice.symbol)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(notice.title).font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text)
+                Text(notice.body).font(Theme.sans(14)).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+                if let when = notice.date {
+                    Text(when.formatted(.relative(presentation: .named))).font(Theme.sans(12)).foregroundStyle(Theme.tertiary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                // "How did it go?": answered in the chat.
+                if notice.kind == "checkin" { app.pendingCheckin = "\(notice.title) \(notice.body)" }
+            }
+            .accessibilityAddTraits(notice.kind == "checkin" ? .isButton : [])
+            Spacer(minLength: 0)
+            Button {
+                withAnimation { app.dismiss(notice) }
+            } label: {
+                Image(systemName: "xmark")
+                    .scaledSystemFont(12)
+                    .foregroundStyle(Theme.tertiary)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.vertical, -8)
+            .accessibilityLabel("Clear \(notice.title)")
+        }
+    }
+
+    /// Ask for notifications (or say they're off), under the list they'd tell you about.
+    @ViewBuilder private var notificationsPrompt: some View {
+        if app.notificationsAllowed == .notDetermined {
+            Button {
+                Task { await app.allowNotifications() }
+            } label: {
+                Label("Notify Me About These", systemImage: "bell.badge")
+                    .font(Theme.sans(14, .semibold))
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.glass)
+            .accessibilityHint("Vaani shows replies and updates as notifications when the app isn't open")
+        } else if app.notificationsAllowed == .denied {
+            Button {
+                if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+            } label: {
+                Label("Notifications Are Off \u{2014} Turn On", systemImage: "bell.slash")
+                    .font(Theme.sans(14, .semibold))
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.glass)
+            .accessibilityHint("Opens Vaani\u{2019}s notification settings")
+        }
+    }
+
+    /// A train, flight or show: when, from where, PNR and seat.
+    private func tripRow(_ trip: Trip) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            icon(trip.symbol)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(trip.title).font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text)
+                Text([OutboundCall.spoken(local: trip.start), trip.place].compactMap { $0 }.joined(separator: " \u{00B7} ")).font(Theme.sans(14)).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+                let ref = [trip.reference.map { "PNR \($0)" }, trip.seat].compactMap { $0 }.joined(separator: " \u{00B7} ")
+                if !ref.isEmpty { Text(ref).font(Theme.sans(14, .medium)).foregroundStyle(Theme.text).textSelection(.enabled) }
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// Who said they'd do what (a bill too), with a tick to mark it done.
+    private func promiseRow(_ promise: PromiseItem) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            icon(promise.bill == true ? "indianrupeesign" : "hand.raised.fill", tint: promise.isLate ? Theme.attention : Theme.live)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(promise.line).font(Theme.sans(15, .medium)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+                if let due = promise.dueLabel {
+                    Text(promise.nudgeWaiting ? "\(due) \u{00B7} a nudge waits for your OK" : due)
+                        .font(Theme.sans(13, promise.isLate ? .semibold : .regular))
+                        .foregroundStyle(promise.isLate ? Theme.attention : Theme.secondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            Button {
+                Task { await app.settle(promise, as: "done") }
+            } label: {
+                Image(systemName: "checkmark.circle")
+                    .scaledSystemFont(20)
+                    .foregroundStyle(Theme.answer)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.vertical, -8)
+            .accessibilityLabel("Mark done: \(promise.what)")
+        }
+        .contextMenu {
+            Button { Task { await app.settle(promise, as: "done") } } label: { Label("Done", systemImage: "checkmark") }
+            Button(role: .destructive) { Task { await app.settle(promise, as: "dropped") } } label: { Label("Drop It", systemImage: "xmark") }
+        }
+    }
+
+    /// A birthday (from Google Contacts), with the wish ready on WhatsApp.
+    private func birthdayRow(_ b: BirthdayItem) -> some View {
+        HStack(spacing: 12) {
+            icon("gift.fill")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(b.name).font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text)
+                Text("Birthday \(b.when == "today" || b.when == "tomorrow" ? b.when : "on \(b.when)")\(b.turns.map { " \u{00B7} turning \($0)" } ?? "")")
+                    .font(Theme.sans(13))
+                    .foregroundStyle(Theme.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            if let url = b.whatsappUrl, let link = URL(string: url) {
+                Link(destination: link) {
+                    Text("Wish")
+                        .font(Theme.sans(14, .semibold))
+                        .foregroundStyle(Theme.onWhatsApp)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .background(Capsule().fill(Theme.whatsApp))
+                }
+                .accessibilityLabel("Wish \(b.name) on WhatsApp")
             }
         }
     }
@@ -223,87 +328,6 @@ struct TodayView: View {
                         if list.items.count > 6 {
                             Text("and \(list.items.count - 6) more").font(Theme.sans(13)).foregroundStyle(Theme.secondary)
                         }
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: Birthdays
-
-    /// Birthdays this week (from Google Contacts), with the wish ready on WhatsApp.
-    private var birthdaysCard: some View {
-        Card(padding: 20) {
-            VStack(alignment: .leading, spacing: 12) {
-                Eyebrow(text: "Birthdays")
-                ForEach(app.birthdays.prefix(4)) { b in
-                    HStack(spacing: 12) {
-                        Image(systemName: "gift.fill")
-                            .scaledSystemFont(14)
-                            .foregroundStyle(Theme.live)
-                            .frame(minWidth: 30, minHeight: 30)
-                            .background(Circle().fill(Theme.raised))
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(b.name).font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text)
-                            Text("\(b.when.prefix(1).uppercased())\(b.when.dropFirst())\(b.turns.map { " · turning \($0)" } ?? "")")
-                                .font(Theme.sans(13))
-                                .foregroundStyle(Theme.secondary)
-                        }
-                        .accessibilityElement(children: .combine)
-                        Spacer(minLength: 0)
-                        if let url = b.whatsappUrl, let link = URL(string: url) {
-                            Link(destination: link) {
-                                Text("Wish")
-                                    .font(Theme.sans(14, .semibold))
-                                    .foregroundStyle(Theme.onWhatsApp)
-                                    .padding(.horizontal, 14)
-                                    .frame(minHeight: 44)
-                                    .background(Capsule().fill(Theme.whatsApp))
-                            }
-                            .accessibilityLabel("Wish \(b.name) on WhatsApp")
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: Promises
-
-    /// Who said they'd do what: yours and other people's, the late ones first.
-    private var promisesCard: some View {
-        Card(padding: 20) {
-            VStack(alignment: .leading, spacing: 12) {
-                Eyebrow(text: "Promises")
-                ForEach(app.promises.prefix(5)) { promise in
-                    HStack(alignment: .top, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(promise.line).font(Theme.sans(15, .medium)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
-                            if let due = promise.dueLabel {
-                                Text(promise.nudgeWaiting ? "\(due) · a nudge waits for your OK" : due)
-                                    .font(Theme.sans(13, promise.isLate ? .semibold : .regular))
-                                    .foregroundStyle(promise.isLate ? Theme.attention : Theme.secondary)
-                            }
-                        }
-                        .accessibilityElement(children: .combine)
-                        Spacer(minLength: 0)
-                        Button {
-                            Task { await app.settle(promise, as: "done") }
-                        } label: {
-                            Image(systemName: "checkmark.circle")
-                                .scaledSystemFont(20)
-                                .foregroundStyle(Theme.answer)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.vertical, -8)
-                        .accessibilityLabel("Mark done: \(promise.what)")
-                    }
-                    .contextMenu {
-                        Button { Task { await app.settle(promise, as: "done") } } label: { Label("Done", systemImage: "checkmark") }
-                        Button(role: .destructive) { Task { await app.settle(promise, as: "dropped") } } label: { Label("Drop It", systemImage: "xmark") }
                     }
                 }
             }

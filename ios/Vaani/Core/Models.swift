@@ -609,13 +609,21 @@ nonisolated struct NotifyPrefs: Codable, Equatable, Sendable {
     var kinds: [Kind]? = nil
 
     func notifies(_ kind: String) -> Bool { !off.contains(kind) }
+
+    /// The server's list (lib/notify-kinds.ts), until it has been read.
+    static let defaultKinds: [Kind] = [
+        ("reply", "Replies to your emails"), ("reach_out", "Conversations Vaani has for you"), ("promise", "Promises and bills due"),
+        ("delivery", "Deliveries"), ("travel", "Trips"), ("birthday", "Birthdays"), ("checkin", "After-meeting check-ins"),
+        ("wrapup", "Evening wrap-up"), ("reminder", "Repeating reminders"), ("focus", "Protected time moved"),
+        ("keep_in_touch", "Stay in touch"), ("plan", "Weekly planning"), ("money", "Weekly spending"), ("recording", "Meeting notes ready"),
+    ].map { Kind(id: $0.0, label: $0.1) }
 }
 
 /// Something Vaani told you on her own ("Yagnik replied", "Checking back with Priya"): shown as a
 /// notification when the app fetches it, and on Today for a few days.
 nonisolated struct Notice: Codable, Equatable, Identifiable, Sendable {
     let id: String
-    /// "reply", "reach_out", "promise", "checkin" or "place".
+    /// "reply", "reach_out", "promise", "checkin", "place", "birthday", "travel", "keep_in_touch"...
     let kind: String
     let title: String
     let body: String
@@ -639,6 +647,10 @@ nonisolated struct Notice: Codable, Equatable, Identifiable, Sendable {
         case "travel": "tram.fill"
         case "focus": "brain.head.profile"
         case "money": "indianrupeesign.circle.fill"
+        case "delivery": "shippingbox.fill"
+        case "plan": "calendar.badge.checkmark"
+        case "keep_in_touch": "heart.circle.fill"
+        case "recording": "waveform.circle.fill"
         default: "bell.fill"
         }
     }
@@ -876,4 +888,60 @@ nonisolated struct MeetingRecording: Codable, Equatable, Identifiable, Sendable 
     var decisions: [String] = []
     var actions: [Action] = []
     var error: String? = nil
+}
+
+/// Today's one list, the most pressing first: a trip leaving within a day, anything late, birthdays and
+/// things due today, fresh updates, then tomorrow and the rest.
+nonisolated enum FeedEntry: Identifiable, Equatable, Sendable {
+    case trip(Trip)
+    case promise(PromiseItem)
+    case birthday(BirthdayItem)
+    case notice(Notice)
+
+    var id: String {
+        switch self {
+        case .trip(let t): "trip-\(t.id)"
+        case .promise(let p): "promise-\(p.id)"
+        case .birthday(let b): "birthday-\(b.id)"
+        case .notice(let n): "notice-\(n.id)"
+        }
+    }
+
+    /// Lower comes first.
+    func rank(now: Date) -> Int {
+        let today = PromiseItem.today
+        switch self {
+        case .trip(let t):
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.dateFormat = "yyyy-MM-dd'T'HH:mm"
+            guard let at = f.date(from: String(t.start.prefix(16))) else { return 6 }
+            return at.timeIntervalSince(now) <= 24 * 3600 ? 0 : 6
+        case .promise(let p):
+            guard let due = p.due else { return 8 }
+            if due < today { return 1 }
+            if due == today { return 2 }
+            return due == Self.tomorrow(now) ? 5 : 7
+        case .birthday(let b):
+            return b.when == "today" ? 2 : b.when == "tomorrow" ? 5 : 7
+        case .notice(let n):
+            return (n.date ?? .distantPast) > now.addingTimeInterval(-24 * 3600) ? 3 : 8
+        }
+    }
+
+    private static func tomorrow(_ now: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: Calendar.current.date(byAdding: .day, value: 1, to: now) ?? now)
+    }
+
+    /// Everything, ranked; within a rank, as the lists come (late ones by due day, updates newest first).
+    static func feed(trips: [Trip], promises: [PromiseItem], birthdays: [BirthdayItem], notices: [Notice], now: Date = .now) -> [FeedEntry] {
+        let all: [FeedEntry] = trips.map(FeedEntry.trip) + promises.map(FeedEntry.promise) + birthdays.map(FeedEntry.birthday) + notices.map(FeedEntry.notice)
+        return all.enumerated()
+            .map { (entry: $0.element, order: $0.offset, rank: $0.element.rank(now: now)) }
+            .sorted { ($0.rank, $0.order) < ($1.rank, $1.order) }
+            .map(\.entry)
+    }
 }

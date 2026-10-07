@@ -122,6 +122,20 @@ final class AppState {
             let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: .now)!
             plan = CallPlan(callAt: "\(CallSettings.dayKey(tomorrow))T06:00", first: .init(title: "Design sync with Priya", start: "\(CallSettings.dayKey(tomorrow))T06:30", at: "6:30 AM"), suggest: "05:30")
             if let screen = UserDefaults.standard.string(forKey: "screen"), screen == "onboarding" || screen == "scan" { token = nil }
+            // Today's list, for screenshots: a trip tomorrow, a late bill, a birthday, updates.
+            let day = { (n: Int) in CallSettings.dayKey(Calendar.current.date(byAdding: .day, value: n, to: .now)!) }
+            let iso = { (ago: TimeInterval) in ISO8601DateFormatter().string(from: Date.now.addingTimeInterval(-ago)) }
+            trips = [Trip(id: "t1", kind: "train", title: "Shatabdi Express 12007", start: "\(day(1))T06:00", place: "Chennai Central", reference: "4521873690", seat: "C4 / 42", line: "Train 12007 leaves at 6:00 AM from Chennai Central. PNR 4521873690.", remindAt: "\(day(1))T04:30")]
+            promises = [
+                PromiseItem(id: "p1", who: "me", what: "Pay the HDFC Bank bill (\u{20B9}4,200)", due: day(-1), source: "bill", status: "open", bill: true),
+                PromiseItem(id: "p2", who: "them", person: "Rahul Verma", what: "share the designs", due: day(2), source: "chat", status: "open"),
+                PromiseItem(id: "p3", who: "me", person: "Priya Sharma", what: "send the deck", due: day(0), source: "chat", status: "open"),
+            ]
+            birthdays = [BirthdayItem(name: "Ananya Rao", date: day(0), when: "today", turns: 28, message: "Happy birthday, Ananya!", whatsappUrl: "https://wa.me/919812345678?text=Happy%20birthday%2C%20Ananya!")]
+            notices = [
+                Notice(id: "n1", kind: "reply", title: "Yagnik replied", body: "About the design review: Thursday works for him.", at: iso(600)),
+                Notice(id: "n2", kind: "keep_in_touch", title: "Say hi to Mom?", body: "You haven\u{2019}t been in touch for 2 weeks.", at: iso(30 * 3600)),
+            ]
         }
     }
 
