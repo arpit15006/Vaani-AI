@@ -96,7 +96,7 @@ export async function runBirthdays(db: Db, opts: { now?: Date; deadline?: number
     const today = (await birthdaysFor(db, s as SessionDoc, 0, now).catch(() => [])).filter((b) => b.inDays === 0)
     for (const b of today) {
       const age = b.turns ? ` (turning ${b.turns})` : ""
-      if (await notice(db, s._id, { kind: "birthday", key: `${b.name.toLowerCase()}:${b.date}`, title: `${firstName(b.name)}'s birthday today${age}`, body: b.whatsappUrl ? "A WhatsApp wish is ready in Vaani: tap Send." : b.email ? "Want me to email a wish? Just ask." : "Don't forget to wish them.", url: "/chat" }, now)) stats.told++
+      if (await notice(db, s._id, { kind: "birthday", key: `${b.name.toLowerCase()}:${b.date}`, title: `${firstName(b.name)}'s birthday today${age}`, body: b.whatsappUrl ? "A WhatsApp wish is ready: tap to send." : b.email ? "Want me to email a wish? Just ask." : "Don't forget to wish them.", url: b.whatsappUrl ?? "/chat" }, now)) stats.told++
     }
   }
   return stats

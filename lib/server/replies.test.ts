@@ -250,7 +250,8 @@ describe("no answer: a follow-up", () => {
       sourceLabel: "No reply from Yagnik",
       input: { to: "yagnik@example.com", subject: "Re: Test report", body: 'Hi Yagnik,\n\nJust following up on my email from Thursday about "Test report". Could you let me know when you get a chance?\n\nThanks,\nArpit' },
     })
-    expect(pushes.sent.at(-1)).toMatchObject({ title: "No reply from Yagnik", body: 'About "Test report", 3 days ago. A follow-up is ready for your OK.' })
+    // The iPhone's Send Follow-Up button approves it by the id in the link.
+    expect(pushes.sent.at(-1)).toMatchObject({ title: "No reply from Yagnik", body: 'About "Test report", 3 days ago. A follow-up is ready for your OK.', url: `/chat?review=1&proposal=${p._id}` })
     expect(await checkSession(db, me, { now: ist("12:00", "2026-10-04") })).toMatchObject({ followUps: 0 })
   })
 

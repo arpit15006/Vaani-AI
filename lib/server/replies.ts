@@ -186,7 +186,7 @@ async function offerFollowUps(db: Db, session: SessionDoc, waiting: AwaitReplyDo
       await col.updateOne({ _id: w._id }, { $set: { followUpProposalId: p._id } })
       const who = firstName(w.name.includes("@") ? w.to.split("@")[0] : w.name)
       const days = Math.round((now.getTime() - w.sentAt.getTime()) / DAY_MS)
-      await notice(db, session._id, { kind: "reply", key: `${w._id}:followup`, title: `No reply from ${who}`, body: `About "${w.subject.slice(0, 80)}", ${days} days ago. A follow-up is ready for your OK.`, url: "/chat?review=1" }, now)
+      await notice(db, session._id, { kind: "reply", key: `${w._id}:followup`, title: `No reply from ${who}`, body: `About "${w.subject.slice(0, 80)}", ${days} days ago. A follow-up is ready for your OK.`, url: `/chat?review=1&proposal=${p._id}` }, now)
       offered++
     } catch (err) {
       await col.updateOne({ _id: w._id }, { $set: { followUpProposalId: "none" } })

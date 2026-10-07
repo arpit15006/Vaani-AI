@@ -57,6 +57,11 @@ self.addEventListener("notificationclick", (event) => {
   const target = new URL(event.notification.data?.url || "/chat", self.location.origin)
   if (call && event.action === "answer") target.searchParams.set("answer", "1")
   const url = target.href
+  // Somewhere else (a WhatsApp hello or wish): its own window, never in place of Vaani's.
+  if (target.origin !== self.location.origin) {
+    event.waitUntil(self.clients.openWindow(url))
+    return
+  }
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
       const ours = windows.filter((w) => new URL(w.url).origin === self.location.origin)

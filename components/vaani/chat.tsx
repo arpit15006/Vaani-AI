@@ -145,6 +145,7 @@ export function VaaniChat() {
     const url = new URL(window.location.href)
     if (!url.searchParams.has("review")) return
     url.searchParams.delete("review")
+    url.searchParams.delete("proposal")
     window.history.replaceState(null, "", url.pathname + url.search)
     // One-time read of the notification deep link: open the panel on the Agent tab (not saved as a preference).
     // eslint-disable-next-line react-hooks/set-state-in-effect -- see above

@@ -574,6 +574,10 @@ final class AppState {
             content.body = t.line
             content.sound = .default
             content.threadIdentifier = "travel"
+            if let pnr = t.reference, !pnr.isEmpty {
+                content.categoryIdentifier = NotificationRouter.tripCategory
+                content.userInfo = ["pnr": pnr]
+            }
             let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: at)
             try? await center.add(UNNotificationRequest(identifier: "trip-\(t.id)", content: content, trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false)))
         }
@@ -632,6 +636,14 @@ final class AppState {
             content.body = n.body
             content.sound = .default
             content.threadIdentifier = n.kind
+            // Buttons that do what the notice offers, right from the notification.
+            if NotificationRouter.whatsAppURL(n.url) != nil {
+                content.categoryIdentifier = n.kind == "birthday" ? NotificationRouter.wishCategory : NotificationRouter.helloCategory
+                content.userInfo = ["url": n.url ?? ""]
+            } else if n.kind == "reply", let proposal = NotificationRouter.proposalID(in: n.url) {
+                content.categoryIdentifier = NotificationRouter.followUpCategory
+                content.userInfo = ["proposal": proposal]
+            }
             try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: n.id, content: content, trigger: nil))
         }
     }
@@ -1094,12 +1106,42 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     /// A tap that came before the screens were listening (the app opened from it): picked up once it's active.
     static var pendingWrapUp = false
     static let reminderCategory = "VAANI_REMINDER"
+    static let wishCategory = "VAANI_WISH"
+    static let helloCategory = "VAANI_HELLO"
+    static let followUpCategory = "VAANI_FOLLOWUP"
+    static let tripCategory = "VAANI_TRIP"
 
-    /// The buttons on Vaani's notifications: Done and Snooze on a reminder.
+    /// The buttons on Vaani's notifications: Done and Snooze on a reminder, Send Wish on a birthday,
+    /// Say Hi on a stay-in-touch nudge, Send and Not Now on a follow-up, Copy PNR on a trip.
     static func registerCategories() {
         let done = UNNotificationAction(identifier: "DONE", title: "Done")
         let snooze = UNNotificationAction(identifier: "SNOOZE", title: "Snooze 10 Minutes")
-        UNUserNotificationCenter.current().setNotificationCategories([UNNotificationCategory(identifier: reminderCategory, actions: [done, snooze], intentIdentifiers: [])])
+        let wish = UNNotificationAction(identifier: "OPEN_WHATSAPP", title: "Send Wish", options: [.foreground], icon: UNNotificationActionIcon(systemImageName: "gift"))
+        let hello = UNNotificationAction(identifier: "OPEN_WHATSAPP", title: "Say Hi", options: [.foreground], icon: UNNotificationActionIcon(systemImageName: "hand.wave"))
+        // Sending email in someone's name: only with the iPhone unlocked.
+        let approve = UNNotificationAction(identifier: "APPROVE", title: "Send Follow-Up", options: [.authenticationRequired], icon: UNNotificationActionIcon(systemImageName: "paperplane"))
+        let notNow = UNNotificationAction(identifier: "NOT_NOW", title: "Not Now")
+        let pnr = UNNotificationAction(identifier: "COPY_PNR", title: "Copy PNR", options: [.foreground], icon: UNNotificationActionIcon(systemImageName: "doc.on.doc"))
+        UNUserNotificationCenter.current().setNotificationCategories([
+            UNNotificationCategory(identifier: reminderCategory, actions: [done, snooze], intentIdentifiers: []),
+            UNNotificationCategory(identifier: wishCategory, actions: [wish], intentIdentifiers: []),
+            UNNotificationCategory(identifier: helloCategory, actions: [hello], intentIdentifiers: []),
+            UNNotificationCategory(identifier: followUpCategory, actions: [approve, notNow], intentIdentifiers: []),
+            UNNotificationCategory(identifier: tripCategory, actions: [pnr], intentIdentifiers: []),
+        ])
+    }
+
+    /// A follow-up's proposal, from its notice link ("/chat?review=1&proposal=pr_…").
+    nonisolated static func proposalID(in url: String?) -> String? {
+        guard let url, let items = URLComponents(string: url)?.queryItems, let id = items.first(where: { $0.name == "proposal" })?.value,
+              id.range(of: #"^[A-Za-z0-9_-]{4,64}$"#, options: .regularExpression) != nil else { return nil }
+        return id
+    }
+
+    /// Only a WhatsApp link opens from a notification (never anything else a notice might carry).
+    nonisolated static func whatsAppURL(_ s: String?) -> URL? {
+        guard let s, s.hasPrefix("https://wa.me/"), let url = URL(string: s) else { return nil }
+        return url
     }
     static var pendingCheckin: String?
 
@@ -1120,7 +1162,27 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
             try? await center.add(UNNotificationRequest(identifier: "snooze-\(UUID().uuidString)", content: again, trigger: UNTimeIntervalNotificationTrigger(timeInterval: 600, repeats: false)))
             return
         }
-        if response.actionIdentifier == "DONE" { return }
+        if response.actionIdentifier == "DONE" || response.actionIdentifier == "NOT_NOW" { return }
+        let info = response.notification.request.content.userInfo
+        // A wish or a hello: WhatsApp opens with it ready (the button, or a tap on the notification).
+        if let url = Self.whatsAppURL(info["url"] as? String), response.actionIdentifier == "OPEN_WHATSAPP" || response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            await MainActor.run { UIApplication.shared.open(url) }
+            return
+        }
+        if response.actionIdentifier == "COPY_PNR", let pnr = info["pnr"] as? String {
+            await MainActor.run { UIPasteboard.general.string = pnr }
+            return
+        }
+        if response.actionIdentifier == "APPROVE", let proposal = info["proposal"] as? String {
+            let api = await MainActor.run { VaaniAPI.paired }
+            let sent = (try? await api?.decide(proposalID: proposal, approve: true)) != nil
+            let note = UNMutableNotificationContent()
+            note.title = sent ? "Follow-up sent" : "Couldn\u{2019}t send the follow-up"
+            note.body = sent ? response.notification.request.content.title : "Open Vaani to try again."
+            note.threadIdentifier = "reply"
+            try? await center.add(UNNotificationRequest(identifier: "approved-\(proposal)", content: note, trigger: nil))
+            return
+        }
         if id == "wrapup-daily" {
             await MainActor.run {
                 Self.pendingWrapUp = true
