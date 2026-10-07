@@ -275,6 +275,7 @@ final class AppState {
         if let w = try? await api.wrapUp(), isPaired { wrapUp = w; Self.storedWrapUp = w }
         if let m = try? await api.moneySummary(), isPaired { moneySummary = m }
         if let r = try? await api.reminders(), isPaired { await scheduleReminders(r) }
+        await refreshTodayWidget()
         await scheduleWrapUp()
         if let t = try? await api.trips(), isPaired {
             trips = t
@@ -460,6 +461,19 @@ final class AppState {
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
         call = CallPresentation(test: false, answered: true, callKit: false, callID: "wrap-\(f.string(from: .now))")
+    }
+
+    // MARK: The Today widget
+
+    /// What's next and what's due, into the widgets' shared snapshot (also from background refresh).
+    func refreshTodayWidget() async {
+        guard isPaired, !demo, let g = try? await api.glance() else { return }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm"
+        var snapshot = WidgetSnapshot.load()
+        snapshot.glance = .init(nextTitle: g.next?.title, nextStart: g.next.flatMap { f.date(from: $0.start) }, nextPlace: g.next?.location, due: g.due, todos: g.todos, tripTitle: g.trip?.title, tripStart: g.trip.flatMap { f.date(from: $0.start) }, tripLine: g.trip?.line, at: .now)
+        if snapshot.save() { WidgetCenter.shared.reloadAllTimelines() }
     }
 
     // MARK: Repeating reminders
@@ -946,6 +960,8 @@ final class AppState {
         let s = cachedSettings ?? .default
         var snapshot = WidgetSnapshot()
         snapshot.paired = Keychain.read("token") != nil
+        // The Today widget's part is kept (it's refreshed on its own), unless unpaired.
+        if snapshot.paired { snapshot.glance = WidgetSnapshot.load().glance }
         snapshot.enabled = s.enabled && snapshot.paired
         // The next few calls, so the widget moves on to the next one by itself after each rings.
         var rings: [Date] = []

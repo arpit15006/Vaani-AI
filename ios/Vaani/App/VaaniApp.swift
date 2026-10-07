@@ -45,6 +45,7 @@ struct VaaniApp: App {
             await app.downloadBriefingIfDue()
             // News since the last look ("Yagnik replied"), shown as notifications.
             await app.loadNotices()
+            await app.refreshTodayWidget()
             await app.scheduleBriefingDownload()
         }
     }

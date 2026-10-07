@@ -239,6 +239,97 @@ struct NextCallView: View {
     }
 }
 
+/// Home screen and lock screen: the next meeting, what's due, the to-do list and the next trip.
+struct TodayWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "VaaniToday", provider: TodayProvider()) { entry in
+            TodayWidgetView(entry: entry)
+                .boldTextAware()
+                .containerBackground(for: .widget) { WidgetBackdrop() }
+                .widgetURL(URL(string: "vaani://home"))
+        }
+        .configurationDisplayName("Vaani Today")
+        .description("Your next meeting, what's due, your to-do list and your next trip.")
+        .supportedFamilies([.systemMedium, .systemLarge, .accessoryRectangular])
+    }
+}
+
+nonisolated struct TodayProvider: TimelineProvider {
+    func placeholder(in context: Context) -> NextCallEntry { NextCallEntry(date: .now, snapshot: Self.sample) }
+
+    func getSnapshot(in context: Context, completion: @escaping (NextCallEntry) -> Void) {
+        let saved = WidgetSnapshot.load()
+        completion(NextCallEntry(date: .now, snapshot: context.isPreview && saved.glance == nil ? Self.sample : saved))
+    }
+
+    /// Now, then when the next meeting starts (it moves on to "now"), and every half hour after.
+    func getTimeline(in context: Context, completion: @escaping (Timeline<NextCallEntry>) -> Void) {
+        let s = WidgetSnapshot.load()
+        var dates = [Date.now]
+        if let start = s.glance?.nextStart, start > .now { dates.append(start) }
+        completion(Timeline(entries: dates.map { NextCallEntry(date: $0, snapshot: s) }, policy: .after(.now.addingTimeInterval(30 * 60))))
+    }
+
+    static let sample: WidgetSnapshot = {
+        var s = WidgetSnapshot.sample
+        s.glance = .init(nextTitle: "Design review with Priya", nextStart: .now.addingTimeInterval(3600), nextPlace: "Google Meet", due: ["Pay the HDFC Bank bill (₹4,200)"], todos: ["Call the bank", "Book train tickets"], tripTitle: "Train 12951 to Mumbai", tripStart: .now.addingTimeInterval(86_400), tripLine: nil, at: .now)
+        return s
+    }()
+}
+
+struct TodayWidgetView: View {
+    let entry: NextCallEntry
+    @Environment(\.widgetFamily) private var family
+    private var g: WidgetSnapshot.Glance? { entry.snapshot.glance }
+
+    var body: some View {
+        if family == .accessoryRectangular {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(nextLine ?? "Nothing next").scaledSystemFont(14, .semibold).lineLimit(1).widgetAccentable()
+                Text(g?.due.first ?? g?.todos.first.map { "To do: \($0)" } ?? "Nothing due").scaledSystemFont(13).lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            VStack(alignment: .leading, spacing: family == .systemLarge ? 12 : 8) {
+                HStack(spacing: 6) {
+                    VaaniMark(size: 16, tile: true)
+                    Text("Today").font(Theme.display(13)).foregroundStyle(Theme.text)
+                    Spacer()
+                    if let at = g?.at { Text(at, style: .relative).font(Theme.sans(10)).foregroundStyle(Theme.tertiary).lineLimit(1) }
+                }
+                .widgetAccentable()
+                if g == nil {
+                    Text(entry.snapshot.paired ? "Open Vaani once to fill this in." : "Open Vaani to pair.").font(Theme.sans(13)).foregroundStyle(Theme.secondary)
+                } else {
+                    row("calendar", nextLine ?? "Nothing else on your calendar today", strong: nextLine != nil)
+                    ForEach(Array((g?.due ?? []).prefix(family == .systemLarge ? 3 : 1).enumerated()), id: \.offset) { _, d in row("exclamationmark.circle", d, tint: Theme.attention) }
+                    if let todos = g?.todos, !todos.isEmpty {
+                        row("checklist", family == .systemLarge ? todos.prefix(4).joined(separator: " · ") : "\(todos.count) to do: \(todos[0])")
+                    }
+                    if let trip = g?.tripTitle, let start = g?.tripStart, start > entry.date {
+                        row("tram.fill", "\(trip) · \(start.formatted(.dateTime.weekday(.abbreviated).hour().minute()))")
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    /// "Design review at 4:00 PM", or "Now: Design review" once it's started.
+    private var nextLine: String? {
+        guard let g, let title = g.nextTitle, let start = g.nextStart else { return nil }
+        return start <= entry.date ? "Now: \(title)" : "\(title) at \(start.formatted(date: .omitted, time: .shortened))"
+    }
+
+    private func row(_ symbol: String, _ text: String, strong: Bool = false, tint: Color = Theme.secondary) -> some View {
+        HStack(alignment: .top, spacing: 7) {
+            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(tint).frame(width: 14).padding(.top, 2).widgetAccentable()
+            Text(text).font(Theme.sans(12, strong ? .semibold : .regular)).foregroundStyle(Theme.text).lineLimit(2)
+        }
+    }
+}
+
 /// The app's backdrop, for widgets: ink with a soft light at the top.
 struct WidgetBackdrop: View {
     var body: some View {

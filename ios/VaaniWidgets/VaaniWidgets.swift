@@ -5,6 +5,7 @@ import WidgetKit
 struct VaaniWidgets: WidgetBundle {
     var body: some Widget {
         NextCallWidget()
+        TodayWidget()
         CallLiveActivity()
     }
 }

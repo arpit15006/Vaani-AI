@@ -22,6 +22,20 @@ nonisolated struct WidgetSnapshot: Codable, Equatable, Sendable {
     var meetings: Int?
     var unread: Int?
 
+    /// The Today widget: what's next and what's due, from the app's last look.
+    struct Glance: Codable, Equatable, Sendable {
+        var nextTitle: String?
+        var nextStart: Date?
+        var nextPlace: String?
+        var due: [String] = []
+        var todos: [String] = []
+        var tripTitle: String?
+        var tripStart: Date?
+        var tripLine: String?
+        var at: Date
+    }
+    var glance: Glance?
+
     static let appGroup = "group.com.arpit15006.vaani"
     private static let key = "vaani.widget"
 
