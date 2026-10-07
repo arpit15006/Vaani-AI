@@ -154,6 +154,16 @@ struct TodayView: View {
                     }
                     .buttonStyle(.glass)
                     .accessibilityHint("Vaani shows replies and updates as notifications when the app isn't open")
+                } else if app.notificationsAllowed == .denied {
+                    Button {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+                    } label: {
+                        Label("Notifications Are Off \u{2014} Turn On", systemImage: "bell.slash")
+                            .font(Theme.sans(14, .semibold))
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.glass)
+                    .accessibilityHint("Opens Vaani\u{2019}s notification settings")
                 }
             }
         }

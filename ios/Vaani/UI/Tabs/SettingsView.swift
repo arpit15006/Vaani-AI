@@ -219,6 +219,17 @@ struct AssistantSettingsView: View {
             }
 
             Section {
+                if app.notificationsAllowed == .denied {
+                    Button {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+                    } label: {
+                        Label("Notifications Are Off on This iPhone", systemImage: "bell.slash")
+                    }
+                } else if app.notificationsAllowed == .notDetermined {
+                    Button { Task { await app.allowNotifications(); await app.refresh() } } label: {
+                        Label("Turn On Notifications", systemImage: "bell.badge")
+                    }
+                }
                 Toggle(isOn: Binding(get: { app.notify.quiet != nil }, set: { on in save { $0.quiet = on ? .init(from: "22:00", to: "07:00") : nil } })) {
                     Label("Quiet Hours", systemImage: "moon.zzz")
                 }
@@ -256,7 +267,10 @@ struct AssistantSettingsView: View {
         .background(Backdrop())
         .navigationTitle("Assistant")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await app.loadNotify() }
+        .task {
+            await app.refreshNotificationStatus()
+            await app.loadNotify()
+        }
     }
 
     private func save(_ change: (inout NotifyPrefs) -> Void) {

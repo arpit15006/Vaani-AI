@@ -649,6 +649,11 @@ final class AppState {
     }
 
     /// Today's card: asks once, from a button the user tapped.
+    /// Whether iOS lets Vaani notify (it can change in the Settings app at any time).
+    func refreshNotificationStatus() async {
+        notificationsAllowed = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
     func allowNotifications() async {
         _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
         notificationsAllowed = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
