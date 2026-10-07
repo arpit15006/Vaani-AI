@@ -78,8 +78,8 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
   },
   // Files: email attachments, and Drive when allowed.
   {
-    tools: ["find_files"],
-    when: /\b(find|where('s| is)|search|look for|dhundh\w*)\b.{0,40}\b(pdf|file|files|doc|document|attachment|sheet|spreadsheet|slides|deck|presentation|invoice|receipt|resume|cv|contract|photo|image|boarding pass)\b|\b(pdf|attachment)\b/i,
+    tools: ["find_files", "read_attachment"],
+    when: /\b(find|where('s| is)|search|look for|dhundh\w*)\b.{0,40}\b(pdf|file|files|doc|document|attachment|sheet|spreadsheet|slides|deck|presentation|invoice|receipt|resume|cv|contract|photo|image|boarding pass)\b|\b(pdf|attachment)\b|\b(summari[sz]e|read|what does|what's in)\b.{0,40}\b(file|doc|document|contract|report|invoice|deck|presentation|agreement|proposal)\b/i,
     devanagari: /फाइल|फ़ाइल|पीडीएफ|दस्तावेज़|अटैचमेंट/,
   },
   // Decisions and notes from meetings and conversations.

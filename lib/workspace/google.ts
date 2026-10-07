@@ -452,9 +452,27 @@ export class GoogleWorkspace implements Workspace {
       walk(m.payload)
       if (!names.length) continue
       const header = (n: string) => m.payload.headers?.find((h) => h.name.toLowerCase() === n)?.value ?? ""
-      out.push({ where: "email", names: [...new Set(names)].slice(0, 6), title: header("subject") || "(no subject)", from: header("from"), when: nowLocal(this.timeZone, new Date(Number(m.internalDate))), url: `https://mail.google.com/mail/u/0/#all/${m.id}` })
+      out.push({ where: "email", emailId: m.id, names: [...new Set(names)].slice(0, 6), title: header("subject") || "(no subject)", from: header("from"), when: nowLocal(this.timeZone, new Date(Number(m.internalDate))), url: `https://mail.google.com/mail/u/0/#all/${m.id}` })
     }
     return out
+  }
+
+  /** An attachment's bytes: the PDF (or the one named), at most 10 MB. */
+  async readAttachment(emailId: string, filename?: string): Promise<{ filename: string; type: string; bytes: Uint8Array }> {
+    type Part = { filename?: string; mimeType?: string; body?: { attachmentId?: string; size?: number }; parts?: Part[] }
+    const m = await this.call<{ payload: Part }>(`${GMAIL}/${encodeURIComponent(emailId)}?format=full&fields=payload(filename,mimeType,body(attachmentId,size),parts(filename,mimeType,body(attachmentId,size),parts(filename,mimeType,body(attachmentId,size))))`)
+    const all: Part[] = []
+    const walk = (p: Part) => {
+      if (p.filename && p.body?.attachmentId) all.push(p)
+      p.parts?.forEach(walk)
+    }
+    walk(m.payload)
+    const wanted = filename?.toLowerCase()
+    const pick = (wanted && all.find((p) => p.filename!.toLowerCase().includes(wanted))) || all.find((p) => /pdf/i.test(p.mimeType ?? "") || /\.pdf$/i.test(p.filename!)) || all[0]
+    if (!pick) throw new WorkspaceError("That email has no attachment.")
+    if ((pick.body?.size ?? 0) > 10_000_000) throw new WorkspaceError("That file is too big to read here.")
+    const a = await this.call<{ data: string }>(`${GMAIL}/${encodeURIComponent(emailId)}/attachments/${encodeURIComponent(pick.body!.attachmentId!)}`)
+    return { filename: pick.filename!, type: pick.mimeType ?? "application/octet-stream", bytes: new Uint8Array(Buffer.from(a.data, "base64url")) }
   }
 
   /** Google Drive files by name or contents (names and links only). Needs the Drive permission. */

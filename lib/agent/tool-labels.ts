@@ -22,6 +22,7 @@ export const TOOL_LABELS: Record<string, string> = {
   list_reminders: "Checked reminders",
   cancel_reminder: "Cancelled a reminder",
   find_files: "Searched files",
+  read_attachment: "Read the file",
   note_decision: "Noted it",
   recall_decisions: "Looked back",
   protect_time: "Protect time",

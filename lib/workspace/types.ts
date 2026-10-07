@@ -101,6 +101,8 @@ export interface Workspace {
   readEmail(id: string): Promise<Email>
   /** Emails with attachments matching a search, with the files' names. */
   findAttachments?(query: string, limit: number): Promise<FoundFile[]>
+  /** One email's attachment (a PDF by default; by name when there are several), as bytes. */
+  readAttachment?(emailId: string, filename?: string): Promise<{ filename: string; type: string; bytes: Uint8Array }>
   /** Google Drive files matching a search (names and links only); only with the Drive permission. */
   searchDrive?(query: string, limit: number): Promise<FoundFile[]>
   /** Mail the user sent (from anywhere), newest first, since a moment (Unix seconds). `from` is the user. */
@@ -113,6 +115,8 @@ export interface Workspace {
 /** A file found for the user: in an email (with the email's subject and sender) or in Drive. */
 export interface FoundFile {
   where: "email" | "drive"
+  /** The email it's attached to (for reading it). */
+  emailId?: string
   /** The file's name (or names, for an email with several). */
   names: string[]
   /** The email's subject, or the file's name. */

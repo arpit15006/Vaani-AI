@@ -21,6 +21,7 @@ import { publicTrip, upcomingTrips } from "./trips"
 import { addNote, recall } from "./notes"
 import { DRIVE_SCOPE } from "@/lib/google/oauth"
 import { spending } from "./money"
+import { excerptFor, pdfText } from "./attachments"
 import { addReminder, cancelReminder, describeReminder, listReminders } from "./reminders"
 import { collections } from "@/lib/db/mongo"
 import { waLink } from "@/lib/voice/whatsapp"
@@ -75,6 +76,20 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
       ),
     weather: (city, days) => cached(db, cacheKey("weather", { city, days }), 30 * MINUTE, () => getWeather(city, days)),
     ...(session.google && { trips: async () => (await upcomingTrips(db, session)).map((t) => { const p = publicTrip(t); return { title: p.title, start: p.start, place: p.place, reference: p.reference, seat: p.seat, line: p.line } }) }),
+    ...(session.google && {
+      attachment: async (emailId: string, question: string, filename?: string) => {
+        const ws = workspace as Workspace
+        if (!ws.readAttachment) throw new Error("Reading files isn't available here")
+        const f = await ws.readAttachment(emailId, filename)
+        if (!/pdf/i.test(f.type) && !/\.pdf$/i.test(f.filename)) {
+          if (/^text\//.test(f.type)) return { file: f.filename, excerpt: excerptFor(new TextDecoder().decode(f.bytes), question) }
+          return { file: f.filename, excerpt: "", note: "Only PDFs and text files can be read here; offer to open it." }
+        }
+        const { pages, text } = await pdfText(f.bytes)
+        if (!text) return { file: f.filename, pages, excerpt: "", note: "It's a scanned PDF with no text to read; offer to open it." }
+        return { file: f.filename, pages, excerpt: excerptFor(text, question) }
+      },
+    }),
     ...(session.google && { spending: async (days: number) => { const s = await spending(workspace, days); return { text: s.text, total: s.total, byCategory: s.byCategory } } }),
     ...(session.google && {
       files: async (query: string, from?: string) => {

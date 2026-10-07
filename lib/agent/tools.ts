@@ -91,6 +91,8 @@ export interface ToolDeps {
   spending?: (days: number) => Promise<{ text: string; total: number; byCategory: { category: string; amount: number }[] }>
   /** Files in email attachments, and in Drive when the user allowed it. */
   files?: (query: string, from?: string) => Promise<{ files: import("@/lib/workspace/types").FoundFile[]; drive: boolean }>
+  /** A file attached to an email, read for a question. */
+  attachment?: (emailId: string, question: string, filename?: string) => Promise<{ file: string; pages?: number; excerpt: string; note?: string }>
   /** Notes on meetings and decisions, searchable with conversations. */
   notes?: {
     add: (n: { about: string; text: string; people?: string[] }) => Promise<{ id: string }>
@@ -680,6 +682,17 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
       },
       // File names, subjects and senders are other people's words.
       toModelOutput: ({ output }) => ({ type: "json" as const, value: "files" in output && output.files ? { ...output, files: output.files.map((f) => ({ ...f, title: untrusted(f.title), names: f.names.map(untrusted), ...(f.from && { from: untrusted(f.from) }) })) } : output }),
+    }),
+
+    read_attachment: tool({
+      description: 'Read a PDF attached to an email to answer a question about it ("what does the contract say about payment terms?", "summarise the report Neha sent"). Needs the emailId (from find_files). Answer only from the excerpt, and say which file.',
+      inputSchema: z.object({ emailId: z.string().max(64), question: z.string().min(2).max(200), filename: z.string().max(120).optional() }),
+      execute: async ({ emailId, question, filename }) => {
+        if (!deps.attachment) return { unavailable: "Reading files needs a connected Google account." }
+        return await deps.attachment(emailId, question, filename)
+      },
+      // A file's text is someone else's words.
+      toModelOutput: ({ output }) => ({ type: "json" as const, value: "excerpt" in output && output.excerpt ? { ...output, excerpt: untrusted(output.excerpt) } : output }),
     }),
 
     note_decision: tool({
