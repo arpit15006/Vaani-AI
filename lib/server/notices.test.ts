@@ -55,6 +55,9 @@ describe("how an update is delivered", () => {
     expect(deliveryFor(s({ off: ["birthday"] }), "birthday", ist("10:00"))).toBe("off")
     expect(deliveryFor(s({ off: [], quiet: { from: "22:00", to: "07:00" } }), "reply", ist("23:00"))).toBe("later")
     expect(deliveryFor(s({ off: [], quiet: { from: "22:00", to: "07:00" } }), "reply", ist("08:00"))).toBe("now")
+    // Asked for at their time: not held.
+    expect(deliveryFor(s({ off: [], quiet: { from: "22:00", to: "07:00" } }), "reminder", ist("23:00"))).toBe("now")
+    expect(deliveryFor(s({ off: [], quiet: { from: "22:00", to: "07:00" } }), "travel", ist("05:00"))).toBe("now")
   })
   it("bundles only what can wait; reminders, trips and check-ins still come at their time", () => {
     const d = s({ off: [], digest: true })
@@ -80,8 +83,9 @@ describe("notices with preferences", () => {
   it("quiet hours: held, then pushed once when they end (not twice, and not while still quiet)", async () => {
     await setNotify({ off: [], quiet: { from: "22:00", to: "07:00" } })
     await notice(db, me._id, p("a"), ist("23:30"))
-    await notice(db, me._id, p("r", "reminder"), ist("23:30")) // a reminder obeys quiet hours too (its own time is the phone's)
-    expect(pushes.sent).toEqual([])
+    await notice(db, me._id, p("b", "birthday"), ist("23:30"))
+    await notice(db, me._id, p("r", "reminder"), ist("23:30"))
+    expect(pushes.sent.map((x) => x.title)).toEqual(["Update r"])
     expect(await sendDeferred(db, ist("05:00", "2026-10-08"))).toBe(0)
     expect(await sendDeferred(db, ist("07:01", "2026-10-08"))).toBe(2)
     expect(await sendDeferred(db, ist("07:02", "2026-10-08"))).toBe(0)

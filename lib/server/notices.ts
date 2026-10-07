@@ -59,7 +59,8 @@ export function deliveryFor(session: Pick<SessionDoc, "notify" | "timeZone"> | n
   if (!n) return "now"
   if (n.off.includes(kind)) return "off"
   if (n.digest && !URGENT.includes(kind)) return "digest"
-  if (inQuiet(n.quiet, nowLocal(session!.timeZone, now).slice(11, 16))) return "later"
+  // A reminder or a trip was asked for at its time: quiet hours don't hold it.
+  if (kind !== "reminder" && kind !== "travel" && inQuiet(n.quiet, nowLocal(session!.timeZone, now).slice(11, 16))) return "later"
   return "now"
 }
 
