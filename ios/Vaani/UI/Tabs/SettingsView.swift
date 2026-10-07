@@ -32,28 +32,15 @@ struct SettingsView: View {
 
                 Section {
                     NavigationLink {
-                        PlacesView()
+                        AssistantSettingsView()
                     } label: {
-                        LabeledContent { Text(app.places.isEmpty ? "None" : "\(app.places.count)").foregroundStyle(Theme.listSecondary) } label: { Label("Places", systemImage: "mappin.and.ellipse") }
+                        LabeledContent { Text(assistantSummary).foregroundStyle(Theme.listSecondary) } label: { Label("Assistant", systemImage: "sparkles") }
                     }
-                    .accessibilityIdentifier("places-row")
-                    Toggle(isOn: Binding(get: { app.checkinsEnabled }, set: { on in Task { await app.setCheckins(on) } })) {
-                        Label("After-Meeting Check-Ins", systemImage: "bubble.left.and.text.bubble.right")
-                    }
-                    Toggle(isOn: Binding(get: { app.wrapUp.enabled }, set: { on in Task { await app.setWrapUp(WrapUpSettings(enabled: on, time: app.wrapUp.time)) } })) {
-                        Label("Evening Wrap-Up", systemImage: "moon.stars")
-                    }
-                    Toggle(isOn: Binding(get: { app.moneySummary }, set: { on in Task { await app.setMoneySummary(on) } })) {
-                        Label("Weekly Spending Summary", systemImage: "indianrupeesign.circle")
-                    }
-                    if app.wrapUp.enabled {
-                        DatePicker("Wrap-Up Time", selection: Binding(get: { Self.date(app.wrapUp.time) }, set: { d in Task { await app.setWrapUp(WrapUpSettings(enabled: true, time: Self.hhmm(d))) } }), displayedComponents: .hourAndMinute)
-                        Button { app.playWrapUp() } label: { Label("Hear Today's Wrap-Up", systemImage: "play.circle") }
-                    }
+                    .accessibilityIdentifier("assistant-row")
                 } header: {
-                    Text("Reminders").foregroundStyle(Theme.listSecondary)
+                    Text("Assistant").foregroundStyle(Theme.listSecondary)
                 } footer: {
-                    Text("Ask Vaani \u{201C}remind me to buy milk when I get home\u{201D}: she reminds you when you reach a place saved here. After a meeting with other people, she asks how it went and sets up the follow-ups for your OK.").foregroundStyle(Theme.listSecondary)
+                    Text("Reminders, the evening wrap-up, spending, and which updates notify you.").foregroundStyle(Theme.listSecondary)
                 }
 
                 Section {
@@ -136,6 +123,13 @@ struct SettingsView: View {
         return String(format: "%02d:%02d", h, m)
     }
 
+    /// "Quiet 22:00–07:00", "3 off", or "All on".
+    private var assistantSummary: String {
+        if let q = app.notify.quiet { return "Quiet \(q.from)\u{2013}\(q.to)" }
+        if !app.notify.off.isEmpty { return "\(app.notify.off.count) off" }
+        return app.notify.digest ? "Bundled" : "All on"
+    }
+
     // MARK: Account
 
     private var account: some View {
@@ -176,6 +170,111 @@ struct SettingsView: View {
                 .padding(.top, 6)
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// Everything Vaani does on her own, in groups: reminders, the evening, money, and notifications.
+struct AssistantSettingsView: View {
+    @Environment(AppState.self) private var app
+
+    var body: some View {
+        List {
+          Group {
+            Section {
+                NavigationLink {
+                    PlacesView()
+                } label: {
+                    LabeledContent { Text(app.places.isEmpty ? "None" : "\(app.places.count)").foregroundStyle(Theme.listSecondary) } label: { Label("Places", systemImage: "mappin.and.ellipse") }
+                }
+                .accessibilityIdentifier("places-row")
+                Toggle(isOn: Binding(get: { app.checkinsEnabled }, set: { on in Task { await app.setCheckins(on) } })) {
+                    Label("After-Meeting Check-Ins", systemImage: "bubble.left.and.text.bubble.right")
+                }
+            } header: {
+                Text("Reminders").foregroundStyle(Theme.listSecondary)
+            } footer: {
+                Text("Ask Vaani \u{201C}remind me to buy milk when I get home\u{201D}: she reminds you when you reach a place saved here. After a meeting with other people, she asks how it went and sets up the follow-ups for your OK.").foregroundStyle(Theme.listSecondary)
+            }
+
+            Section {
+                Toggle(isOn: Binding(get: { app.wrapUp.enabled }, set: { on in Task { await app.setWrapUp(WrapUpSettings(enabled: on, time: app.wrapUp.time)) } })) {
+                    Label("Evening Wrap-Up", systemImage: "moon.stars")
+                }
+                if app.wrapUp.enabled {
+                    DatePicker("Wrap-Up Time", selection: Binding(get: { SettingsView.date(app.wrapUp.time) }, set: { d in Task { await app.setWrapUp(WrapUpSettings(enabled: true, time: SettingsView.hhmm(d))) } }), displayedComponents: .hourAndMinute)
+                    Button { app.playWrapUp() } label: { Label("Hear Today\u{2019}s Wrap-Up", systemImage: "play.circle") }
+                }
+            } header: {
+                Text("Evening").foregroundStyle(Theme.listSecondary)
+            }
+
+            Section {
+                Toggle(isOn: Binding(get: { app.moneySummary }, set: { on in Task { await app.setMoneySummary(on) } })) {
+                    Label("Weekly Spending Summary", systemImage: "indianrupeesign.circle")
+                }
+            } header: {
+                Text("Money").foregroundStyle(Theme.listSecondary)
+            } footer: {
+                Text("Monday morning, from your bank and UPI alert emails. Nothing about your spending is stored.").foregroundStyle(Theme.listSecondary)
+            }
+
+            Section {
+                Toggle(isOn: Binding(get: { app.notify.quiet != nil }, set: { on in save { $0.quiet = on ? .init(from: "22:00", to: "07:00") : nil } })) {
+                    Label("Quiet Hours", systemImage: "moon.zzz")
+                }
+                if let q = app.notify.quiet {
+                    DatePicker("From", selection: Binding(get: { Self.date(q.from) }, set: { d in save { $0.quiet?.from = Self.hhmm(d) } }), displayedComponents: .hourAndMinute)
+                    DatePicker("To", selection: Binding(get: { Self.date(q.to) }, set: { d in save { $0.quiet?.to = Self.hhmm(d) } }), displayedComponents: .hourAndMinute)
+                }
+                Toggle(isOn: Binding(get: { app.notify.digest }, set: { on in save { $0.digest = on } })) {
+                    Label("Bundle Into the Wrap-Up", systemImage: "tray.full")
+                }
+            } header: {
+                Text("Notifications").foregroundStyle(Theme.listSecondary)
+            } footer: {
+                Text(app.notify.digest ? "Replies, birthdays and the like wait for the evening wrap-up. Reminders, trips and check-ins still come at their time." : "Updates in quiet hours wait until they end. Reminders and trips scheduled on this iPhone still come.").foregroundStyle(Theme.listSecondary)
+            }
+
+            Section {
+                if let kinds = app.notify.kinds {
+                    ForEach(kinds) { k in
+                        Toggle(k.label, isOn: Binding(get: { app.notify.notifies(k.id) }, set: { on in save { $0.off = on ? $0.off.filter { $0 != k.id } : $0.off + [k.id] } }))
+                    }
+                } else {
+                    Text("Loading\u{2026}").foregroundStyle(Theme.listSecondary)
+                }
+            } header: {
+                Text("Notify Me About").foregroundStyle(Theme.listSecondary)
+            } footer: {
+                Text("Switched off, they\u{2019}re still listed on Today and on the web.").foregroundStyle(Theme.listSecondary)
+            }
+          }
+          .vaaniRows()
+        }
+        .font(Theme.sans(17))
+        .scrollContentBackground(.hidden)
+        .background(Backdrop())
+        .navigationTitle("Assistant")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await app.loadNotify() }
+    }
+
+    private func save(_ change: (inout NotifyPrefs) -> Void) {
+        var next = app.notify
+        change(&next)
+        // The same time twice isn't quiet hours.
+        if let q = next.quiet, q.from == q.to { return }
+        Task { await app.setNotify(next) }
+    }
+
+    static func date(_ hhmm: String) -> Date {
+        let p = hhmm.split(separator: ":").compactMap { Int($0) }
+        return Calendar.current.date(bySettingHour: p.first ?? 22, minute: p.count > 1 ? p[1] : 0, second: 0, of: .now) ?? .now
+    }
+
+    static func hhmm(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", c.hour ?? 22, c.minute ?? 0)
     }
 }
 

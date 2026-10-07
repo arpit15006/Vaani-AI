@@ -17,6 +17,8 @@ export interface SessionDoc {
   places?: string[]
   /** After-meeting check-ins ("How did it go?"); on unless turned off. */
   checkins?: boolean
+  /** Which notices notify (the rest are only listed), quiet hours ("HH:mm"), and bundling into the evening wrap-up. */
+  notify?: { off: NoticeKind[]; quiet?: { from: string; to: string }; digest?: boolean }
   /** The weekly spending summary from bank alerts: off unless turned on. */
   money?: { enabled: boolean }
   /** The evening wrap-up: on unless turned off, at "HH:mm" (default 21:00). */
@@ -177,6 +179,12 @@ export interface NoticeDoc {
   title: string
   body: string
   url?: string
+  /** Listed, but no notification: the user turned this kind off, or bundles it into the wrap-up. */
+  silent?: boolean
+  /** Bundled into the evening wrap-up. */
+  digest?: boolean
+  /** Held for quiet hours: pushed when they end. */
+  deferred?: boolean
   createdAt: Date
   expiresAt: Date
 }

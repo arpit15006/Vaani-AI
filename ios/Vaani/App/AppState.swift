@@ -58,6 +58,8 @@ final class AppState {
     private(set) var wrapUp = AppState.storedWrapUp
     /// The weekly spending summary from bank alerts (off unless turned on).
     private(set) var moneySummary = false
+    /// Which updates notify you; what this iPhone schedules itself follows it too.
+    private(set) var notify: NotifyPrefs = (UserDefaults.standard.data(forKey: "vaani.notify")).flatMap { try? JSONDecoder().decode(NotifyPrefs.self, from: $0) } ?? NotifyPrefs()
     /// Trains, flights and shows coming up: on Today, with a reminder before each.
     private(set) var trips: [Trip] = []
     /// Your lists (shopping, to-do...): on Today.
@@ -189,6 +191,8 @@ final class AppState {
         Task { await Self.removeArmedPlaceReminders() }
         UserDefaults.standard.removeObject(forKey: "vaani.noticesSeenAt")
         UserDefaults.standard.removeObject(forKey: "vaani.dismissedNotices")
+        UserDefaults.standard.removeObject(forKey: "vaani.notify")
+        notify = NotifyPrefs()
         Self.resetOpenedTabs()
         Self.publishWidget()
     }
@@ -266,6 +270,7 @@ final class AppState {
         guard isPaired, !demo else { return }
         await syncSettings()
         await loadVoice()
+        await loadNotify()
         await loadNotices()
         await loadPromises()
         await syncPlaceReminders()
@@ -296,7 +301,7 @@ final class AppState {
         let old = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("checkin-") }
         center.removePendingNotificationRequests(withIdentifiers: old)
         let settings = await center.notificationSettings()
-        guard plan.enabled, settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
+        guard plan.enabled, notify.notifies("checkin"), settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd'T'HH:mm"
@@ -422,7 +427,7 @@ final class AppState {
     func scheduleWeekNudge() async {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: ["plan-weekly"])
-        guard isPaired, !demo else { return }
+        guard isPaired, !demo, notify.notifies("plan") else { return }
         let settings = await center.notificationSettings()
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
         let content = UNMutableNotificationContent()
@@ -437,7 +442,7 @@ final class AppState {
     func scheduleWrapUp() async {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: ["wrapup-daily"])
-        guard isPaired, !demo, wrapUp.enabled else { return }
+        guard isPaired, !demo, wrapUp.enabled, notify.notifies("wrapup") else { return }
         let settings = await center.notificationSettings()
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
         let parts = wrapUp.time.split(separator: ":").compactMap { Int($0) }
@@ -462,6 +467,31 @@ final class AppState {
         } catch {
             wrapUp = before
         }
+    }
+
+    func loadNotify() async {
+        guard isPaired, !demo else { return }
+        if let n = try? await api.notifyPrefs(), isPaired { storeNotify(n) }
+    }
+
+    private func storeNotify(_ n: NotifyPrefs) {
+        // The server's list of kinds is kept from the last read (a save answers without it).
+        var n = n
+        if n.kinds == nil { n.kinds = notify.kinds }
+        notify = n
+        UserDefaults.standard.set(try? JSONEncoder().encode(n), forKey: "vaani.notify")
+    }
+
+    /// Saves at once (back if the server says no), then schedules again what this iPhone posts itself.
+    func setNotify(_ next: NotifyPrefs) async {
+        let before = notify
+        storeNotify(next)
+        do { storeNotify(try await api.setNotifyPrefs(next)) } catch { storeNotify(before); return }
+        await scheduleCheckins()
+        await scheduleWrapUp()
+        await scheduleWeekNudge()
+        await scheduleTripReminders()
+        if let r = try? await api.reminders(), isPaired { await scheduleReminders(r) }
     }
 
     func setMoneySummary(_ on: Bool) async {
@@ -501,7 +531,7 @@ final class AppState {
         let old = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("rem-") }
         center.removePendingNotificationRequests(withIdentifiers: old)
         let settings = await center.notificationSettings()
-        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
+        guard notify.notifies("reminder"), settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
         var count = 0
         for r in reminders {
             for t in r.times {
@@ -533,7 +563,7 @@ final class AppState {
         let old = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("trip-") }
         center.removePendingNotificationRequests(withIdentifiers: old)
         let settings = await center.notificationSettings()
-        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
+        guard notify.notifies("travel"), settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd'T'HH:mm"
@@ -592,7 +622,7 @@ final class AppState {
             UserDefaults.standard.set(newest ?? .now, forKey: seenKey)
             return
         }
-        let new = fresh.filter { ($0.date ?? .distantPast) > seen && !dismissedNotices.contains($0.id) && $0.kind != "checkin" && $0.kind != "wrapup" && $0.kind != "reminder" && $0.kind != "plan" && !($0.kind == "travel" && $0.id.hasSuffix(":remind")) }
+        let new = fresh.filter { ($0.date ?? .distantPast) > seen && !dismissedNotices.contains($0.id) && $0.silent != true && $0.kind != "checkin" && $0.kind != "wrapup" && $0.kind != "reminder" && $0.kind != "plan" && !($0.kind == "travel" && $0.id.hasSuffix(":remind")) }
         if let newest, newest > seen { UserDefaults.standard.set(newest, forKey: seenKey) }
         guard !new.isEmpty, notificationsAllowed == .authorized || notificationsAllowed == .provisional,
               UIApplication.shared.applicationState != .active else { return }

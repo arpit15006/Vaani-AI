@@ -7,6 +7,7 @@ import { syncCalls } from "@/lib/server/outbound"
 import { checkReplies } from "@/lib/server/replies"
 import { runTripReminders } from "@/lib/server/trips"
 import { runReminders } from "@/lib/server/reminders"
+import { sendDeferred } from "@/lib/server/notices"
 import { pushConfigured, webPushSender } from "@/lib/server/push"
 
 export const maxDuration = 60
@@ -53,5 +54,7 @@ export async function GET(req: Request) {
   const trips = await runTripReminders(db).catch(() => 0)
   // Repeating reminders, to the minute, for browsers (the iPhone schedules its own).
   const reminders = await runReminders(db).catch(() => 0)
-  return Response.json({ ...(stats ?? { error: "call pass failed" }), outbound, replies, trips, reminders }, { status: stats ? 200 : 500 })
+  // Updates held for quiet hours, once they're over.
+  const deferred = await sendDeferred(db).catch(() => 0)
+  return Response.json({ ...(stats ?? { error: "call pass failed" }), outbound, replies, trips, reminders, deferred }, { status: stats ? 200 : 500 })
 }

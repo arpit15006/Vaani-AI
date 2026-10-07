@@ -130,6 +130,7 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.outboundCalls.createIndex({ "checkBack.status": 1, "checkBack.dueAt": 1 }, { sparse: true }),
     c.notices.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.notices.createIndex({ sessionId: 1, createdAt: -1 }),
+    c.notices.createIndex({ deferred: 1 }, { sparse: true }),
     c.awaitingReplies.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.awaitingReplies.createIndex({ status: 1, checkedAt: 1 }),
     c.awaitingReplies.createIndex({ sessionId: 1, status: 1, sentAt: 1 }),

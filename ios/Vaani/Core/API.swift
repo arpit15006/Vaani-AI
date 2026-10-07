@@ -304,6 +304,28 @@ struct VaaniAPI: Sendable {
         try await request("GET", "api/recordings/\(id)", timeout: 15)
     }
 
+    /// Which updates notify you (the web's Notifications settings).
+    func notifyPrefs() async throws -> NotifyPrefs {
+        try await request("GET", "api/notify", timeout: 15)
+    }
+
+    func setNotifyPrefs(_ prefs: NotifyPrefs) async throws -> NotifyPrefs {
+        struct Body: Encodable {
+            let off: [String]
+            let quiet: NotifyPrefs.Quiet?
+            let digest: Bool
+            func encode(to encoder: any Encoder) throws {
+                enum K: String, CodingKey { case off, quiet, digest }
+                var c = encoder.container(keyedBy: K.self)
+                try c.encode(off, forKey: .off)
+                // null (not missing) turns quiet hours off.
+                try c.encode(quiet, forKey: .quiet)
+                try c.encode(digest, forKey: .digest)
+            }
+        }
+        return try await request("POST", "api/notify", body: Body(off: prefs.off, quiet: prefs.quiet, digest: prefs.digest), timeout: 15)
+    }
+
     /// Topics for a headline each on the morning call.
     func newsTopics() async throws -> [String] {
         struct Out: Decodable { let topics: [String] }

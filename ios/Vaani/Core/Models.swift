@@ -593,6 +593,24 @@ nonisolated struct PhoneContacts: Codable, Sendable {
     let contacts: [PhoneContact]
 }
 
+/// Which updates notify you, quiet hours, and bundling into the evening wrap-up (the same settings as the web).
+nonisolated struct NotifyPrefs: Codable, Equatable, Sendable {
+    struct Kind: Codable, Equatable, Sendable, Identifiable {
+        let id: String
+        let label: String
+    }
+    struct Quiet: Codable, Equatable, Sendable {
+        var from: String
+        var to: String
+    }
+    var off: [String] = []
+    var quiet: Quiet? = nil
+    var digest = false
+    var kinds: [Kind]? = nil
+
+    func notifies(_ kind: String) -> Bool { !off.contains(kind) }
+}
+
 /// Something Vaani told you on her own ("Yagnik replied", "Checking back with Priya"): shown as a
 /// notification when the app fetches it, and on Today for a few days.
 nonisolated struct Notice: Codable, Equatable, Identifiable, Sendable {
@@ -604,6 +622,8 @@ nonisolated struct Notice: Codable, Equatable, Identifiable, Sendable {
     var url: String? = nil
     /// When it was made (ISO 8601).
     let at: String
+    /// Switched off, held for quiet hours or bundled into the wrap-up: listed, never posted as a notification.
+    var silent: Bool? = nil
 
     var date: Date? { OutboundCall.parse(iso: at) }
 

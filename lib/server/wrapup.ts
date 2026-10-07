@@ -10,7 +10,7 @@ import { isAllDay } from "@/lib/scheduling"
 import { addMinutes, localToInstant, nowLocal } from "@/lib/time"
 import { firstName } from "@/lib/voice/outbound-rules"
 import { birthdaysFor } from "./birthdays"
-import { notice } from "./notices"
+import { digestToday, notice } from "./notices"
 import { promiseLine } from "./promises"
 import { buildWorkspace } from "./workspace"
 
@@ -37,9 +37,18 @@ export interface WrapFacts {
   /** Emails waiting three days or more for an answer. */
   unanswered: number
   tomorrow: { first?: { title: string; at: string }; count: number; birthdays: string[] }
+  /** Updates bundled into the wrap-up today (their titles). */
+  bundled?: string[]
 }
 
 /** The wrap-up's words, from the facts alone. */
+/** "Rahul replied, Priya's birthday and 2 more": at most three named, the rest counted. */
+function bundledLine(titles: string[]): string {
+  const shown = titles.length > 4 ? 3 : titles.length
+  const named = titles.slice(0, shown).map((t) => t.replace(/[.?!\s]+$/, ""))
+  return list(titles.length > shown ? [...named, `${titles.length - shown} more`] : named)
+}
+
 export function wrapScript(f: WrapFacts): CallSection[] {
   const s: CallSection[] = [{ id: "hello", title: "Good evening", text: `Good evening, ${f.firstName}. Here's your wrap-up for today.` }]
   const did = [
@@ -53,6 +62,7 @@ export function wrapScript(f: WrapFacts): CallSection[] {
     f.todosLeft ? cap(`${plural(f.todosLeft, "thing")} still on your to-do list.`) : "",
     f.approvals ? cap(`${plural(f.approvals, "request")} waiting for your OK.`) : "",
     f.unanswered ? cap(`${plural(f.unanswered, "email")} still without an answer.`) : "",
+    f.bundled?.length ? `Today's updates: ${bundledLine(f.bundled)}.` : "",
   ].filter(Boolean)
   if (waiting.length) s.push({ id: "attention", title: "Still waiting", text: waiting.join(" ") })
   const t = f.tomorrow
@@ -85,6 +95,7 @@ export async function wrapFacts(db: Db, session: SessionDoc, now = new Date()): 
     collections(db).awaitingReplies.countDocuments({ sessionId: session._id, status: "waiting", expects: true, sentAt: { $lt: new Date(now.getTime() - 3 * 86_400_000) } }),
     birthdaysFor(db, session, 1, now).catch(() => []),
   ])
+  const bundled = await digestToday(db, session._id, dayStart).catch(() => [])
   const timedAhead = ahead.filter((e) => !isAllDay(e)).sort((a, b) => a.start.localeCompare(b.start))
   return {
     firstName: firstName(session.google?.name || owner.name),
@@ -95,6 +106,7 @@ export async function wrapFacts(db: Db, session: SessionDoc, now = new Date()): 
     todosLeft,
     approvals,
     unanswered,
+    bundled,
     tomorrow: { ...(timedAhead[0] && { first: { title: clean(timedAhead[0].title), at: spokenTime(timedAhead[0].start.slice(11, 16)) } }), count: timedAhead.length, birthdays: birthdays.filter((b) => b.date === tomorrow).map((b) => firstName(b.name)) },
   }
 }
