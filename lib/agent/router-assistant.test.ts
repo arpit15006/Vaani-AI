@@ -27,3 +27,9 @@ describe("the journal", () => {
     expect(picks("Remember that I prefer meetings after 11 AM")).not.toContain("journal_entry")
   })
 })
+
+describe("splitting a bill", () => {
+  it("routed", () => {
+    for (const t of ["Split dinner ₹2400 with Priya and Rahul", "divide the cab fare between us", "Goa trip ka hisaab karo", "बिल बांट दो"]) expect(picks(t), t).toContain("split_expense")
+  })
+})

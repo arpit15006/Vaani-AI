@@ -29,6 +29,7 @@ import { addTouch, listTouch, stopTouch } from "./touch"
 import { addReminder, cancelReminder, describeReminder, listReminders } from "./reminders"
 import { collections } from "@/lib/db/mongo"
 import { waLink } from "@/lib/voice/whatsapp"
+import { isUpiId, shareMessage, splitShares } from "@/lib/split"
 import { webSearch } from "@/lib/search"
 import { detectLang, LANGS, type LangCode } from "@/lib/voice/languages"
 import { isHinglish } from "@/lib/voice/speech"
@@ -59,6 +60,18 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
   // (a find_contact call or a spoken message); Google contacts come from a 6-hour cache.
   let rawContacts: Promise<Contact[]> | null = null
   const contacts = () => (rawContacts ??= session.google ? cachedContacts(db, memoryOwner(session).owner, () => workspace.listContacts()) : workspace.listContacts())
+  /** A WhatsApp link to someone by name (or a number they gave), or a note on why not. */
+  const whatsappTo = async (to: string, text: string, phone?: string): Promise<{ whatsappUrl?: string; to?: string; note?: string }> => {
+    // A number they gave, with the country code added when it's missing ("98123 45678" in India).
+    const given = phone ? normalizePhone(phone, defaultCountryCode(timeZone)) : null
+    if (given) return { whatsappUrl: waLink(given, text), to }
+    if (phone) return { note: `"${phone}" doesn't look like a phone number; ask for it again.` }
+    const phones = await matchPhones(to, await listPhoneContacts(db, session), session.google ? await contacts() : [], defaultCountryCode(timeZone))
+    const best = phones.filter((m) => m.score >= 0.9)
+    if (!best.length) return { note: `No number for ${to}. Ask the user for it (then pass it as phone), or offer email.` }
+    if (new Set(best.map((m) => m.phone)).size > 1) return { note: `More than one ${to} has a number (${best.map((m) => m.name).slice(0, 3).join(", ")}); ask which.` }
+    return { whatsappUrl: waLink(best[0].phone, text), to: best[0].name }
+  }
   let directory: Promise<Person[]> | null = null
   const people = () =>
     (directory ??= (async () => {
@@ -169,17 +182,25 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
       list: async () => (await listFocusRules(db, sessionId)).map((r) => ({ id: r._id, rule: describeFocus(r) })),
       stop: (id) => stopFocusRule(db, session, id, workspace),
     },
-    whatsapp: async (to, text, phone) => {
-      // A number they gave, with the country code added when it's missing ("98123 45678" in India).
-      const given = phone ? normalizePhone(phone, defaultCountryCode(timeZone)) : null
-      if (given) return { whatsappUrl: waLink(given, text), to }
-      if (phone) return { note: `"${phone}" doesn't look like a phone number; ask for it again.` }
-      const phones = await matchPhones(to, await listPhoneContacts(db, session), session.google ? await contacts() : [], defaultCountryCode(timeZone))
-      const best = phones.filter((m) => m.score >= 0.9)
-      if (!best.length) return { note: `No number for ${to}. Ask the user for it (then pass it as phone), or offer email.` }
-      if (new Set(best.map((m) => m.phone)).size > 1) return { note: `More than one ${to} has a number (${best.map((m) => m.name).slice(0, 3).join(", ")}); ask which.` }
-      return { whatsappUrl: waLink(best[0].phone, text), to: best[0].name }
+    split: async ({ total, people, includeMe, what, upiId }) => {
+      const { shares, yours } = splitShares(total, people, includeMe)
+      let vpa = session.upiId
+      if (upiId) {
+        if (!isUpiId(upiId)) return { shares, yours, messages: [], note: `"${upiId}" doesn't look like a UPI ID (like name@okhdfc). Ask again.` }
+        vpa = upiId.trim()
+        await collections(db).sessions.updateOne({ _id: session._id }, { $set: { upiId: vpa } })
+        session.upiId = vpa
+      }
+      if (!vpa) return { shares, yours, messages: [], note: "Ask the user for their UPI ID (like name@okhdfc) to put in the messages; it's kept for next time. Tell them the shares meanwhile." }
+      const payee = session.google?.name || session.workspace.owner.name || "me"
+      const messages = []
+      for (const s of shares) {
+        const r = await whatsappTo(s.name, shareMessage({ to: s.name, amount: s.amount, what, upiId: vpa, payee }))
+        messages.push({ to: r.to ?? s.name, ...(r.whatsappUrl ? { url: r.whatsappUrl } : { note: r.note }) })
+      }
+      return { shares, yours, messages }
     },
+    whatsapp: (to, text, phone) => whatsappTo(to, text, phone),
     lists: {
       add: (list, items, due) => addItems(db, sessionId, list, items, { due }),
       show: (list) => showLists(db, sessionId, list),

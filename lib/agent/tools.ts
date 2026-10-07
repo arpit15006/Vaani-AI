@@ -126,6 +126,12 @@ export interface ToolDeps {
   /** The user's lists (shopping, to-do, any named one). */
   /** A WhatsApp message in the user's words, ready for them to tap Send (a number from contacts, or the one they gave). */
   whatsapp?: (to: string, text: string, phone?: string) => Promise<{ whatsappUrl?: string; to?: string; note?: string }>
+  split?: (p: { total: number; people: string[]; includeMe: boolean; what: string; upiId?: string }) => Promise<{
+    shares: { name: string; amount: number }[]
+    yours: number
+    messages: { to: string; url?: string; note?: string }[]
+    note?: string
+  }>
   lists?: {
     add: (list: string | undefined, items: string[], due?: string) => Promise<{ list: string; added: string[]; already: string[] }>
     show: (list?: string) => Promise<{ list: string; label: string; items: { id: string; text: string; due?: string }[] }[]>
@@ -907,6 +913,24 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
         if (!deps.whatsapp) throw new Error("WhatsApp messages aren't available here")
         const r = await deps.whatsapp(to, text, phone)
         return { text, ...(r.whatsappUrl && { whatsapp: { url: r.whatsappUrl, label: `Send to ${r.to ?? to}` } }), ...(r.note && { note: r.note }) }
+      },
+    }),
+
+    split_expense: tool({
+      description:
+        'Split a bill ("split dinner ₹2,400 with Priya and Rahul"): each person\'s share in whole rupees, and a WhatsApp message to each with the user\'s UPI ID and a pay link, ready for the user to tap Send. people: the others, not the user. includeMe false only when the user didn\'t share in it. Pass upiId only when the user just said it; it\'s kept for next time.',
+      inputSchema: z.object({
+        total: z.number().positive().max(10_000_000),
+        people: z.array(z.string().min(1).max(80)).min(1).max(10),
+        includeMe: z.boolean().default(true),
+        what: z.string().min(2).max(40).describe('"dinner", "the cab", "Goa trip"'),
+        upiId: z.string().max(100).optional(),
+      }),
+      execute: async (input) => {
+        if (!deps.split) throw new Error("Splitting isn't available here")
+        const r = await deps.split(input)
+        const ready = r.messages.filter((m) => m.url)
+        return { split: { total: input.total, what: input.what, shares: r.shares, yours: r.yours }, messages: r.messages, ...(ready.length && { whatsappMany: ready.map((m) => ({ url: m.url!, label: `Send to ${m.to}` })) }), ...(r.note && { note: r.note }) }
       },
     }),
 

@@ -19,6 +19,8 @@ export interface SessionDoc {
   checkins?: boolean
   /** Which notices notify (the rest are only listed), quiet hours ("HH:mm"), and bundling into the evening wrap-up. */
   notify?: { off: NoticeKind[]; quiet?: { from: string; to: string }; digest?: boolean }
+  /** The user's UPI ID, for "split dinner with Priya" (asked once). */
+  upiId?: string
   /** The weekly spending summary from bank alerts: off unless turned on. */
   money?: { enabled: boolean }
   /** The evening wrap-up: on unless turned off, at "HH:mm" (default 21:00). */

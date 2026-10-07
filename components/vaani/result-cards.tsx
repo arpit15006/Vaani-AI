@@ -206,3 +206,41 @@ export function ReplyOptions({ to, subject, options }: { to: string; subject: st
     </div>
   )
 }
+
+/** A bill split: each share, and a WhatsApp message for each person (with the user's UPI ID) to tap Send. */
+export function SplitCard({ total, what, shares, yours, messages }: { total: number; what: string; shares: { name: string; amount: number }[]; yours: number; messages: { to: string; url?: string; note?: string }[] }) {
+  const msgFor = (name: string) => messages.find((m) => m.to === name || m.to.split(" ")[0] === name.split(" ")[0])
+  return (
+    <div className={cn(card, "p-3.5")}>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-xs text-muted-foreground capitalize">{what}</span>
+        <span className="text-lg font-semibold tabular-nums">{rupees(total)}</span>
+      </div>
+      <ul className="mt-2 divide-y divide-border/50">
+        {shares.map((s) => {
+          const m = msgFor(s.name)
+          return (
+            <li key={s.name} className="flex min-h-11 items-center gap-3 py-1.5">
+              <span className="min-w-0 flex-1 truncate">{s.name}</span>
+              <span className="font-medium tabular-nums">{rupees(s.amount)}</span>
+              {m?.url?.startsWith("https://wa.me/") ? (
+                <a href={m.url} target="_blank" rel="noopener noreferrer" aria-label={`Send ${s.name} their share on WhatsApp`} className="inline-flex min-h-9 items-center rounded-full bg-[#25d366] px-3 text-xs font-semibold text-[#0b2e17] hover:brightness-95 focus-visible:ring-2 focus-visible:ring-[#25d366]/50 focus-visible:outline-none">
+                  Send
+                </a>
+              ) : (
+                <span className="w-12" />
+              )}
+            </li>
+          )
+        })}
+        {yours > 0 && (
+          <li className="flex min-h-11 items-center gap-3 py-1.5 text-muted-foreground">
+            <span className="flex-1">You</span>
+            <span className="tabular-nums">{rupees(yours)}</span>
+            <span className="w-12" />
+          </li>
+        )}
+      </ul>
+    </div>
+  )
+}

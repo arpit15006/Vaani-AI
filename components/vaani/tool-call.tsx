@@ -1,9 +1,9 @@
 "use client"
 
-import { BirthdaysCard, ListsCard, ReplyOptions, SpendingCard, TripsCard } from "./result-cards"
+import { BirthdaysCard, ListsCard, ReplyOptions, SpendingCard, SplitCard, TripsCard } from "./result-cards"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { getToolName, type DynamicToolUIPart, type ToolUIPart } from "ai"
-import { BookOpen, MessageCircle, Reply, Bell, Wallet, FileSearch, Ticket, Gift, MapPin,
+import { Divide, BookOpen, MessageCircle, Reply, Bell, Wallet, FileSearch, Ticket, Gift, MapPin,
   Brain,
   BrainCog,
   CalendarSearch,
@@ -60,6 +60,7 @@ const TOOL_ICONS: Record<string, typeof Mail> = {
   reply_options: Reply,
   whatsapp_message: MessageCircle,
   journal_entry: BookOpen,
+  split_expense: Divide,
   read_journal: BookOpen,
   upcoming_trips: Ticket,
   spending_summary: Wallet,
@@ -358,6 +359,8 @@ export function ToolCall({
   const tool = getToolName(part)
   if (tool === "upcoming_birthdays" && rich?.birthdays?.length) return <BirthdaysCard birthdays={rich.birthdays} />
   const replies = output as { replyTo?: { to: string; subject: string }; options?: { label: string; body: string }[] } | null
+  const split = output as { split?: { total: number; what: string; shares: { name: string; amount: number }[]; yours: number }; messages?: { to: string; url?: string; note?: string }[] } | null
+  if (tool === "split_expense" && split?.split?.shares.length) return <SplitCard {...split.split} messages={split.messages ?? []} />
   if (tool === "reply_options" && replies?.replyTo && replies.options?.length) return <ReplyOptions to={replies.replyTo.to} subject={replies.replyTo.subject} options={replies.options} />
   if (tool === "upcoming_trips" && rich?.trips?.length) return <TripsCard trips={rich.trips} />
   if (tool === "show_lists" && rich?.lists?.some((l) => l.items.length)) return <ListsCard lists={rich.lists} />

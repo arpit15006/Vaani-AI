@@ -59,3 +59,23 @@ describe("the journal", () => {
     await expect(ctx.deps.notes!.journal("  ")).rejects.toThrow()
   })
 })
+
+describe("splitting a bill", () => {
+  it("asks for the UPI ID once, keeps it, and gets a message ready for each person with a number", async () => {
+    await contact("Priya Sharma", "+919800000001")
+    const ctx = agentContext(db, me)
+    const first = await ctx.deps.split!({ total: 2400, people: ["Priya", "Rahul"], includeMe: true, what: "dinner" })
+    expect(first).toMatchObject({ shares: [{ name: "Priya", amount: 800 }, { name: "Rahul", amount: 800 }], yours: 800, messages: [] })
+    expect(first.note).toMatch(/UPI ID/)
+    expect((await ctx.deps.split!({ total: 2400, people: ["Priya"], includeMe: true, what: "dinner", upiId: "not an id" })).note).toMatch(/doesn't look like a UPI ID/)
+
+    const r = await ctx.deps.split!({ total: 2400, people: ["Priya", "Rahul"], includeMe: true, what: "dinner", upiId: "arpit@okhdfc" })
+    expect(r.messages[0].to).toBe("Priya Sharma")
+    expect(decodeURIComponent(r.messages[0].url!)).toContain("Hi Priya, your share of dinner is ₹800. UPI: arpit@okhdfc")
+    expect(r.messages[1]).toEqual({ to: "Rahul", note: expect.stringContaining("No number for Rahul") })
+    // Kept: next time it isn't asked.
+    expect((await collections(db).sessions.findOne({ _id: me._id }))?.upiId).toBe("arpit@okhdfc")
+    const fresh = await collections(db).sessions.findOne({ _id: me._id })
+    expect((await agentContext(db, fresh!).deps.split!({ total: 900, people: ["Priya"], includeMe: true, what: "cab" })).messages[0].url).toContain("450")
+  })
+})

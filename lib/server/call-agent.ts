@@ -99,6 +99,7 @@ const WORKING: Record<string, string> = {
   reply_options: "Writing a few replies.",
   whatsapp_message: "Getting the message ready.",
   journal_entry: "Adding it to your journal.",
+  split_expense: "Working out the shares.",
   read_journal: "Looking in your journal.",
   upcoming_trips: "Checking your tickets.",
   spending_summary: "Adding it up.",
@@ -305,6 +306,11 @@ export async function* callAgentTurn(
       } else if (part.type === "tool-result" && typeof (part.output as { whatsapp?: { url?: unknown } } | null)?.whatsapp?.url === "string" && String((part.output as { whatsapp: { url: string } }).whatsapp.url).startsWith("https://wa.me/")) {
         const w = (part.output as { whatsapp: { url: string; label?: string } }).whatsapp
         yield { type: "link", url: w.url, label: w.label ?? "Send on WhatsApp" }
+      } else if (part.type === "tool-result" && Array.isArray((part.output as { whatsappMany?: unknown } | null)?.whatsappMany)) {
+        // Several messages (a bill split): a link each.
+        for (const w of (part.output as { whatsappMany: { url?: unknown; label?: unknown }[] }).whatsappMany.slice(0, 10)) {
+          if (typeof w.url === "string" && w.url.startsWith("https://wa.me/")) yield { type: "link", url: w.url, label: typeof w.label === "string" ? w.label : "Send on WhatsApp" }
+        }
       } else if (part.type === "tool-result" && remembersLookup(part.toolName)) {
         // Kept as the model saw it (other people's words still marked as data), not the raw result.
         const t = tools[part.toolName]

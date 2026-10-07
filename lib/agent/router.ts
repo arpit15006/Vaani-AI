@@ -130,6 +130,12 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(lists?|shopping|groceries|grocery|to-?dos?|todo|my tasks|tick (it )?off|cross (it )?off|got the|sabzi|saman|samaan|kirana)\b/i,
     devanagari: /सूची|लिस्ट|सामान|किराना|यादी/,
   },
+  // Splitting a bill with people.
+  {
+    tools: ["split_expense"],
+    when: /\b(split|splitwise|share the (bill|cost|amount)|divide (the |it )?(bill|cost|amount)?|each (owes|pays)|who owes|hisaab|hissa|baant)\b/i,
+    devanagari: /बांट|बाँट|हिस्सा|हिसाब|वाटून/,
+  },
   // The journal: adding a line, or reading it back.
   {
     tools: ["journal_entry", "read_journal"],
