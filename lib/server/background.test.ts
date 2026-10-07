@@ -115,6 +115,17 @@ describe("meeting prep", () => {
     expect(await prepSession(db, session, TZ, { model: scriptedGenerateModel([]).model, send, now })).toBe(0) // once
   })
 
+  it("switched off (Meeting prep) or in quiet hours: briefed, not pushed", async () => {
+    const session = await createSession(db, TZ)
+    const design = session.workspace.events.find((e) => e.id === "evt_design")!
+    const now = new Date(localToInstant(design.start, TZ).getTime() - 30 * 60_000)
+    const { sent, send } = recorder()
+    await saveSubscription(db, session, { endpoint: "https://fcm.googleapis.com/x", keys: { p256dh: "k", auth: "a" } }, { timeZone: TZ, lang: "en" }, now)
+    const off = { ...session, notify: { off: ["prep" as const] } }
+    expect(await prepSession(db, off, TZ, { model: scriptedGenerateModel([json({ bullets: ["x"] })]).model, send, now })).toBe(1)
+    expect(sent).toEqual([])
+  })
+
   it("the background pass covers subscribed sessions only", async () => {
     const lonely = await createSession(db, TZ)
     const { model, calls } = scriptedGenerateModel([])

@@ -1,4 +1,5 @@
 import type { LanguageModel } from "ai"
+import { deliveryFor } from "./notices"
 import type { Db } from "mongodb"
 import { getModel } from "@/lib/agent/model"
 import { gatherPrep, prepPeople, summarizePrep } from "@/lib/agent/prep"
@@ -41,7 +42,8 @@ export async function prepSession(db: Db, session: SessionDoc, timeZone: string,
       const prep = await gatherPrep(ctx.workspace, event, ctx.deps.search)
       const bullets = await summarizePrep(opts.model ?? getModel({ privateData: Boolean(session.google), route: "light", background: true }), prep)
       await collections(db).briefs.updateOne({ _id }, { $set: { bullets, sources: prep.web.map((w) => w.url) } })
-      if (opts.send) await sendToSession(db, session._id, { title: `Prep: ${event.title} at ${event.start.slice(11)}`, body: bullets.map((b) => `• ${b}`).join("\n").slice(0, 300), url: "/chat", tag: `prep-${event.id}` }, opts.send)
+      // Switched off, or in quiet hours: not sent (a prep held until after the meeting is no use).
+      if (opts.send && deliveryFor(session, "prep", now) === "now") await sendToSession(db, session._id, { title: `Prep: ${event.title} at ${event.start.slice(11)}`, body: bullets.map((b) => `• ${b}`).join("\n").slice(0, 300), url: "/chat", tag: `prep-${event.id}` }, opts.send)
       briefed++
     } catch (err) {
       await collections(db).briefs.deleteOne({ _id })

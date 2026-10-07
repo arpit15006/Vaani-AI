@@ -289,6 +289,7 @@ final class AppState {
         await loadPromises()
         await syncPlaceReminders()
         await scheduleCheckins()
+        await schedulePrep()
         if let b = try? await api.birthdays(), isPaired { birthdays = b }
         if let l = try? await api.lists(), isPaired { lists = l }
         if let w = try? await api.wrapUp(), isPaired { wrapUp = w; Self.storedWrapUp = w }
@@ -307,6 +308,33 @@ final class AppState {
 
     /// Ten minutes after each of today's meetings with other people: "How did it go?", scheduled on the
     /// phone (exact, with no push service). Made again on every refresh, so moved or cancelled meetings follow.
+    /// Fifteen minutes before each of today's meetings with others: who's coming, the last email, open
+    /// promises. Tapping it opens the chat with a fuller prep offered. Made again on every refresh.
+    func schedulePrep() async {
+        let center = UNUserNotificationCenter.current()
+        let old = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("prep-") }
+        center.removePendingNotificationRequests(withIdentifiers: old)
+        guard isPaired, !demo, notify.notifies("prep"), let packs = try? await api.prepPacks(), isPaired else { return }
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm"
+        for p in packs {
+            guard let start = f.date(from: String(p.start.prefix(16))) else { continue }
+            let at = start.addingTimeInterval(-15 * 60)
+            guard at > .now.addingTimeInterval(60) else { continue }
+            let content = UNMutableNotificationContent()
+            content.title = "In 15 minutes: \(p.title)"
+            content.body = p.line.isEmpty ? "Tap for a quick prep." : p.line
+            content.sound = .default
+            content.threadIdentifier = "prep"
+            content.userInfo = ["question": "\(p.title) starts in 15 minutes. Want a quick prep? Say yes and I\u{2019}ll go through who\u{2019}s coming, your last emails with them, and anything open."]
+            let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: at)
+            try? await center.add(UNNotificationRequest(identifier: "prep-\(p.id)-\(p.start)", content: content, trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false)))
+        }
+    }
+
     func scheduleCheckins() async {
         guard isPaired, !demo, let plan = try? await api.checkins(), isPaired else { return }
         checkinsEnabled = plan.enabled
@@ -502,6 +530,7 @@ final class AppState {
         storeNotify(next)
         do { storeNotify(try await api.setNotifyPrefs(next)) } catch { storeNotify(before); return }
         await scheduleCheckins()
+        await schedulePrep()
         await scheduleWrapUp()
         await scheduleWeekNudge()
         await scheduleTripReminders()
@@ -1209,7 +1238,7 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
             }
             return
         }
-        guard id.hasPrefix("checkin-") || id == "plan-weekly", let question = response.notification.request.content.userInfo["question"] as? String else { return }
+        guard id.hasPrefix("checkin-") || id.hasPrefix("prep-") || id == "plan-weekly", let question = response.notification.request.content.userInfo["question"] as? String else { return }
         await MainActor.run {
             Self.pendingCheckin = question
             NotificationCenter.default.post(name: .vaaniCheckin, object: question)

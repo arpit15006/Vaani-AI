@@ -169,7 +169,7 @@ export interface PushSubDoc {
   expiresAt: Date
 }
 
-export type NoticeKind = "reply" | "reach_out" | "promise" | "checkin" | "place" | "birthday" | "wrapup" | "travel" | "focus" | "money" | "reminder" | "delivery" | "plan" | "keep_in_touch" | "recording"
+export type NoticeKind = "reply" | "reach_out" | "promise" | "checkin" | "place" | "birthday" | "wrapup" | "travel" | "focus" | "money" | "reminder" | "delivery" | "plan" | "keep_in_touch" | "recording" | "prep"
 
 /** Something Vaani told the user on her own; _id is "<sessionId>:<kind>:<key>", so each is told once. */
 export interface NoticeDoc {

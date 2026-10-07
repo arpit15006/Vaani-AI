@@ -12,6 +12,7 @@ export const NOTIFY_KINDS = [
   ["reminder", "Repeating reminders"],
   ["focus", "Protected time moved"],
   ["keep_in_touch", "Stay in touch"],
+  ["prep", "Meeting prep"],
   ["plan", "Weekly planning"],
   ["money", "Weekly spending"],
   ["recording", "Meeting notes ready"],

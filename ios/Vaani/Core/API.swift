@@ -410,6 +410,12 @@ struct VaaniAPI: Sendable {
     }
 
     /// After-meeting check-ins: on or off, and today's meetings with others still to end.
+    /// A prep pack for each of today's meetings still to come.
+    func prepPacks() async throws -> [PrepPack] {
+        struct Out: Decodable { let packs: [PrepPack] }
+        return (try await request("GET", "api/prep", timeout: 20) as Out).packs
+    }
+
     func checkins() async throws -> CheckinPlan {
         try await request("GET", "api/checkins", timeout: 15)
     }

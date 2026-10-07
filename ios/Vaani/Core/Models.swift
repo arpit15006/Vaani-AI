@@ -615,7 +615,7 @@ nonisolated struct NotifyPrefs: Codable, Equatable, Sendable {
         ("reply", "Replies to your emails"), ("reach_out", "Conversations Vaani has for you"), ("promise", "Promises and bills due"),
         ("delivery", "Deliveries"), ("travel", "Trips"), ("birthday", "Birthdays"), ("checkin", "After-meeting check-ins"),
         ("wrapup", "Evening wrap-up"), ("reminder", "Repeating reminders"), ("focus", "Protected time moved"),
-        ("keep_in_touch", "Stay in touch"), ("plan", "Weekly planning"), ("money", "Weekly spending"), ("recording", "Meeting notes ready"),
+        ("keep_in_touch", "Stay in touch"), ("prep", "Meeting prep"), ("plan", "Weekly planning"), ("money", "Weekly spending"), ("recording", "Meeting notes ready"),
     ].map { Kind(id: $0.0, label: $0.1) }
 }
 
@@ -888,6 +888,17 @@ nonisolated struct MeetingRecording: Codable, Equatable, Identifiable, Sendable 
     var decisions: [String] = []
     var actions: [Action] = []
     var error: String? = nil
+}
+
+/// Before a meeting: who's coming, the last email with them, and open promises (read by code on the server).
+nonisolated struct PrepPack: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let title: String
+    /// Local "2026-10-09T16:00".
+    let start: String
+    let people: [String]
+    let promises: [String]
+    let line: String
 }
 
 /// Today's one list, the most pressing first: a trip leaving within a day, anything late, birthdays and
