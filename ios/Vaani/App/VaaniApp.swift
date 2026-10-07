@@ -45,6 +45,8 @@ struct VaaniApp: App {
             await app.downloadBriefingIfDue()
             // News since the last look ("Yagnik replied"), shown as notifications.
             await app.loadNotices()
+            // The drive changes with the traffic: when to leave, worked out again.
+            await app.scheduleCommute()
             await app.refreshTodayWidget()
             await app.scheduleBriefingDownload()
         }

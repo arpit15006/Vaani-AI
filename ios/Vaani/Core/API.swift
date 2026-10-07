@@ -410,6 +410,12 @@ struct VaaniAPI: Sendable {
     }
 
     /// After-meeting check-ins: on or off, and today's meetings with others still to end.
+    /// The next meetings at a real address (the phone works out when to leave).
+    func placesToGo() async throws -> [PlaceToGo] {
+        struct Out: Decodable { let places: [PlaceToGo] }
+        return (try await request("GET", "api/commute", timeout: 15) as Out).places
+    }
+
     /// A prep pack for each of today's meetings still to come.
     func prepPacks() async throws -> [PrepPack] {
         struct Out: Decodable { let packs: [PrepPack] }

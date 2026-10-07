@@ -13,6 +13,7 @@ export const NOTIFY_KINDS = [
   ["focus", "Protected time moved"],
   ["keep_in_touch", "Stay in touch"],
   ["prep", "Meeting prep"],
+  ["commute", "Leave-by alerts (iPhone)"],
   ["plan", "Weekly planning"],
   ["money", "Weekly spending"],
   ["recording", "Meeting notes ready"],

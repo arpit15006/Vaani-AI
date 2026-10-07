@@ -190,10 +190,13 @@ struct AssistantSettingsView: View {
                 Toggle(isOn: Binding(get: { app.checkinsEnabled }, set: { on in Task { await app.setCheckins(on) } })) {
                     Label("After-Meeting Check-Ins", systemImage: "bubble.left.and.text.bubble.right")
                 }
+                Toggle(isOn: Binding(get: { app.notify.notifies("commute") && app.locationAllowed }, set: { on in Task { await app.setCommute(on) } })) {
+                    Label("Leave-By Alerts", systemImage: "car")
+                }
             } header: {
                 Text("Reminders").foregroundStyle(Theme.listSecondary)
             } footer: {
-                Text("Ask Vaani \u{201C}remind me to buy milk when I get home\u{201D}: she reminds you when you reach a place saved here. After a meeting with other people, she asks how it went and sets up the follow-ups for your OK.").foregroundStyle(Theme.listSecondary)
+                Text("Ask Vaani \u{201C}remind me to buy milk when I get home\u{201D}: she reminds you when you reach a place saved here. After a meeting with other people, she asks how it went and sets up the follow-ups for your OK. Leave-By Alerts: for a meeting at an address, when to leave with traffic now (Apple Maps, worked out on this iPhone).").foregroundStyle(Theme.listSecondary)
             }
 
             Section {

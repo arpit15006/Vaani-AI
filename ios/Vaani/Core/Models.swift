@@ -615,7 +615,7 @@ nonisolated struct NotifyPrefs: Codable, Equatable, Sendable {
         ("reply", "Replies to your emails"), ("reach_out", "Conversations Vaani has for you"), ("promise", "Promises and bills due"),
         ("delivery", "Deliveries"), ("travel", "Trips"), ("birthday", "Birthdays"), ("checkin", "After-meeting check-ins"),
         ("wrapup", "Evening wrap-up"), ("reminder", "Repeating reminders"), ("focus", "Protected time moved"),
-        ("keep_in_touch", "Stay in touch"), ("prep", "Meeting prep"), ("plan", "Weekly planning"), ("money", "Weekly spending"), ("recording", "Meeting notes ready"),
+        ("keep_in_touch", "Stay in touch"), ("prep", "Meeting prep"), ("commute", "Leave-by alerts (iPhone)"), ("plan", "Weekly planning"), ("money", "Weekly spending"), ("recording", "Meeting notes ready"),
     ].map { Kind(id: $0.0, label: $0.1) }
 }
 
@@ -890,6 +890,15 @@ nonisolated struct MeetingRecording: Codable, Equatable, Identifiable, Sendable 
     var decisions: [String] = []
     var actions: [Action] = []
     var error: String? = nil
+}
+
+/// A meeting at an address: when it starts and where.
+nonisolated struct PlaceToGo: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let title: String
+    /// Local "2026-10-09T19:30".
+    let start: String
+    let location: String
 }
 
 /// Before a meeting: who's coming, the last email with them, and open promises (read by code on the server).

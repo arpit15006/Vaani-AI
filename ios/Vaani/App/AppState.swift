@@ -2,6 +2,7 @@ import ActivityKit
 import AVFoundation
 import BackgroundTasks
 import CoreLocation
+import MapKit
 import Foundation
 import SwiftUI
 import UserNotifications
@@ -290,6 +291,7 @@ final class AppState {
         await syncPlaceReminders()
         await scheduleCheckins()
         await schedulePrep()
+        await scheduleCommute()
         if let b = try? await api.birthdays(), isPaired { birthdays = b }
         if let l = try? await api.lists(), isPaired { lists = l }
         if let w = try? await api.wrapUp(), isPaired { wrapUp = w; Self.storedWrapUp = w }
@@ -308,6 +310,66 @@ final class AppState {
 
     /// Ten minutes after each of today's meetings with other people: "How did it go?", scheduled on the
     /// phone (exact, with no push service). Made again on every refresh, so moved or cancelled meetings follow.
+    // MARK: Leave-by alerts
+
+    /// Whether iOS lets Vaani see where the phone is (asked only when Leave-By Alerts or a place needs it).
+    var locationAllowed: Bool {
+        let s = CLLocationManager().authorizationStatus
+        return s == .authorizedWhenInUse || s == .authorizedAlways
+    }
+
+    /// For each meeting at an address: the drive from here with Apple Maps (traffic included), and a
+    /// "Leave by" notification ten minutes before it's time to go. Made again on every refresh, so it
+    /// follows the traffic and a moved meeting. Only with location already allowed: never asked here.
+    func scheduleCommute() async {
+        let center = UNUserNotificationCenter.current()
+        let old = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("commute-") }
+        center.removePendingNotificationRequests(withIdentifiers: old)
+        guard isPaired, !demo, notify.notifies("commute"), locationAllowed else { return }
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional,
+              let places = try? await api.placesToGo(), !places.isEmpty,
+              let here = try? await LocationFetcher().current() else { return }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm"
+        for p in places.prefix(4) {
+            guard let start = f.date(from: String(p.start.prefix(16))), start > .now,
+                  let lookup = MKGeocodingRequest(addressString: p.location),
+                  let destination = try? await lookup.mapItems.first else { continue }
+            let request = MKDirections.Request()
+            request.source = MKMapItem(location: CLLocation(latitude: here.latitude, longitude: here.longitude), address: nil)
+            request.destination = destination
+            request.transportType = .automobile
+            request.departureDate = max(.now, start.addingTimeInterval(-3600))
+            guard let eta = try? await MKDirections(request: request).calculateETA() else { continue }
+            let minutes = Int((eta.expectedTravelTime / 60).rounded(.up))
+            // Too close to bother with a drive (a walk), or too far to be a commute.
+            guard minutes >= 5, minutes <= 240 else { continue }
+            let leave = start.addingTimeInterval(-eta.expectedTravelTime - 10 * 60)
+            guard leave > .now.addingTimeInterval(60) else { continue }
+            let content = UNMutableNotificationContent()
+            content.title = "Leave by \(leave.formatted(date: .omitted, time: .shortened)) for \(p.title)"
+            content.body = "About \(minutes) min by car to \(p.location), with traffic now. Tap for directions."
+            content.sound = .default
+            content.threadIdentifier = "commute"
+            content.userInfo = ["maps": "maps://?daddr=\(p.location.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")&dirflg=d"]
+            let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: leave)
+            try? await center.add(UNNotificationRequest(identifier: "commute-\(p.id)-\(p.start)", content: content, trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false)))
+        }
+    }
+
+    /// Turns Leave-By Alerts on (asking for location then, the moment it's needed) or off.
+    func setCommute(_ on: Bool) async {
+        if on, !locationAllowed {
+            guard (try? await LocationFetcher().current()) != nil else { return }
+        }
+        var next = notify
+        next.off = on ? next.off.filter { $0 != "commute" } : next.off + ["commute"]
+        await setNotify(next)
+        await scheduleCommute()
+    }
+
     /// Fifteen minutes before each of today's meetings with others: who's coming, the last email, open
     /// promises. Tapping it opens the chat with a fuller prep offered. Made again on every refresh.
     func schedulePrep() async {
@@ -1214,6 +1276,11 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
         let info = response.notification.request.content.userInfo
         // A wish or a hello: WhatsApp opens with it ready (the button, or a tap on the notification).
         if let url = Self.whatsAppURL(info["url"] as? String), response.actionIdentifier == "OPEN_WHATSAPP" || response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            await MainActor.run { UIApplication.shared.open(url) }
+            return
+        }
+        // "Leave by 9:10": directions in Maps.
+        if let maps = info["maps"] as? String, maps.hasPrefix("maps://"), let url = URL(string: maps) {
             await MainActor.run { UIApplication.shared.open(url) }
             return
         }
