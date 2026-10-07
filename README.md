@@ -45,6 +45,7 @@ No signup needed: every visitor gets a private sandboxed calendar and inbox, or 
 | ✉️ **Email** | Reads, triages and drafts. Designed HTML emails sent *on behalf of* the user, to one or several people |
 | 🧭 **Plans** | "Block Monday 7–9 and email Rahul about it" becomes one card with one approval and "Undo all" |
 | 🔔 **Proactive** | Installable PWA with meeting reminders and an 8 am briefing via Web Push |
+| 🤝 **Assistant** | Follow-ups when nobody replied, bills and renewals, birthdays with a wish ready, trips with PNR, promises, prep packs before meetings, leave-by alerts, a weekly plan, a journal, bill splits by UPI. Mostly worked out by code, no tokens ([how](docs/ARCHITECTURE.md#assistant-layer)) |
 | 🧠 **Memory & context** | Remembers what you ask it to, tracks the task in progress, keeps long chats on track |
 | 🌐 **Languages** | English, Hinglish, Hindi, Tamil, Telugu, Bengali and Marathi, typed or spoken |
 | 🔍 **"Why?" trace** | Every reply opens a timeline of model calls, tools, tokens, fallbacks and approval pauses |

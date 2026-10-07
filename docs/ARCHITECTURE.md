@@ -139,6 +139,43 @@ Vaani calls you at the time you choose with a spoken briefing: what needs attent
 
 **In the browser.** The call screen loads the site's Kokoro HD voice while it rings, drives the orb from the real audio level (Web Audio analyser) and falls back to the device voice if HD isn't ready in three seconds.
 
+## Assistant layer
+
+Beyond the chat, Vaani works on her own: replies that came back, bills due, birthdays, trips, promises, after-meeting check-ins, leave-by times, a weekly plan. Four rules shape all of it.
+
+**1. Code first; a model only where it has to read.** Most of the assistant spends no tokens at all.
+
+| Feature | How it's worked out |
+|---|---|
+| Bills, deliveries, renewals (`lib/bills.ts`) | Regexes over subject and body: amount, due date (Indian day-first formats, "by Friday"), a "payment received" that settles it |
+| Spending (`lib/money.ts`) | Bank and UPI alert emails parsed by code, the same payment told twice merged; nothing stored |
+| Birthdays, weekly plan, prep packs, stay in touch | Contacts, calendar and mail read by code (`birthdays.ts`, `week.ts`, `prep-pack.ts`, `touch.ts`) |
+| Follow-ups ("no reply in 3 days") | The Sent folder and a written-by-code follow-up (`replies.ts`) |
+| Splitting a bill (`lib/split.ts`) | Whole-rupee shares and a UPI link, pure functions |
+| Tickets (`lib/agent/tickets.ts`) | One small structured-output call per booking email (formats vary too much for regexes) |
+| PDFs (`lib/server/attachments.ts`) | Text extracted by code; only the opening and the parts matching the question reach the model |
+| Meeting notes (`lib/agent/meeting-notes.ts`) | Whisper, then the model in ~2,200-word parts, so a long meeting never exceeds a request |
+
+**2. One feed for everything Vaani says on her own.** `notice()` (`lib/server/notices.ts`) writes each update once (its `_id` is `session:kind:key`, so a retried cron never says it twice), sends Web Push, and lists it for the iPhone and the web bell. The user's preferences decide how it's delivered: switched off (listed, never pushed), held for quiet hours (`sendDeferred` pushes it when they end, or drops it after a day), or bundled into the evening wrap-up. Reminders and trips skip quiet hours: they were asked for at that time.
+
+```mermaid
+flowchart LR
+  T[Cron stages<br/>replies · bills · promises · check-ins<br/>birthdays · trips · week · touch] --> N["notice()<br/>once per key"]
+  N --> P{Preferences}
+  P -- now --> WP[Web Push]
+  P -- quiet hours --> H[Held → sent after]
+  P -- bundle --> D[Evening wrap-up]
+  N --> F[(notices<br/>3-day feed)]
+  F --> B[Web bell]
+  F --> I[iPhone: fetched,<br/>posted locally]
+```
+
+**3. The iPhone keeps time itself.** The app is signed with a free Apple account, which has no push entitlement, so the server can't reach it on time. Instead the phone fetches plans and schedules its own local notifications: after-meeting check-ins, prep packs 15 minutes before, repeating reminders (Done and Snooze), trip reminders (Copy PNR), the wrap-up, Sunday's "plan your week", and leave-by times worked out with Apple Maps on the phone (traffic included, and the server never learns where the phone is). Each is rebuilt on every refresh and in background app refresh, so a moved meeting follows. Notification buttons act directly: Send Wish and Say Hi open WhatsApp with the message ready; Send Follow-Up approves the proposal (only with the phone unlocked).
+
+**4. Nothing changes without the user.** Writes the assistant thinks of on its own (a follow-up email, a nudge to someone late on a promise, a protected-time block, an unsubscribe) become proposals waiting for an OK. WhatsApp messages (a wish, a hello, a bill split) open in WhatsApp for the user to tap Send, so WhatsApp itself is the approval. Other people's words (emails, ticket text, file names) reach the model wrapped as untrusted, and the unsubscribe client only calls public `https` hosts and never follows redirects.
+
+The cron (`/api/cron/tick`, every 15 minutes) runs each stage on its own, so one failing never skips the rest; `/api/cron/calls` (every minute) handles what needs the minute: replies, trip reminders, repeating reminders for browsers, and held notices.
+
 ## Security model
 
 Vaani reads untrusted text (other people's emails) and can take real actions (sending email). That combination is the classic prompt-injection risk, so defences are layered:
