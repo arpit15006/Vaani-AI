@@ -1,5 +1,5 @@
 import { MongoClient, type Db, type MongoClientOptions } from "mongodb"
-import type { ActionDoc, AwaitReplyDoc, FocusBlockDoc, FocusRuleDoc, ListItemDoc, NoteDoc, ReminderDoc, TripDoc, NoticeDoc, PlaceReminderDoc, PromiseDoc, ReachGroupDoc, CallBriefingDoc, OutboundCallDoc, PhoneContactDoc, VoiceSetupDoc, CallSettingsDoc, ChatDoc, ContactsDoc, DeviceTokenDoc, EvalRunDoc, MemoryDoc, NameAliasDoc, BriefDoc, McpTokenDoc, PairCodeDoc, ProposalDoc, PushLogDoc, PushSubDoc, RoutineDoc, TriageDoc, RateLimitDoc, RunDoc, SessionDoc, ToolCacheDoc, TtsAudioDoc } from "./schema"
+import type { ActionDoc, AwaitReplyDoc, FocusBlockDoc, FocusRuleDoc, ListItemDoc, NoteDoc, RecordingDoc, ReminderDoc, TripDoc, NoticeDoc, PlaceReminderDoc, PromiseDoc, ReachGroupDoc, CallBriefingDoc, OutboundCallDoc, PhoneContactDoc, VoiceSetupDoc, CallSettingsDoc, ChatDoc, ContactsDoc, DeviceTokenDoc, EvalRunDoc, MemoryDoc, NameAliasDoc, BriefDoc, McpTokenDoc, PairCodeDoc, ProposalDoc, PushLogDoc, PushSubDoc, RoutineDoc, TriageDoc, RateLimitDoc, RunDoc, SessionDoc, ToolCacheDoc, TtsAudioDoc } from "./schema"
 
 // One client per server instance. In dev, HMR re-evaluates modules, so the
 // client lives on globalThis to avoid leaking connections on every edit.
@@ -51,6 +51,7 @@ export function collections(db: Db) {
     trips: db.collection<TripDoc>("trips"),
     notes: db.collection<NoteDoc>("notes"),
     reminders: db.collection<ReminderDoc>("reminders"),
+    recordings: db.collection<RecordingDoc>("recordings"),
     focusBlocks: db.collection<FocusBlockDoc>("focus_blocks"),
     proposals: db.collection<ProposalDoc>("proposals"),
     routines: db.collection<RoutineDoc>("routines"),
@@ -150,6 +151,8 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.notes.createIndex({ sessionId: 1, createdAt: -1 }),
     c.reminders.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.reminders.createIndex({ sessionId: 1, enabled: 1 }),
+    c.recordings.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    c.recordings.createIndex({ sessionId: 1, createdAt: -1 }),
   ])
 }
 

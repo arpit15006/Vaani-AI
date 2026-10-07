@@ -838,3 +838,22 @@ nonisolated struct RepeatingReminder: Codable, Equatable, Identifiable, Sendable
 nonisolated struct ReminderList: Codable, Sendable {
     let reminders: [RepeatingReminder]
 }
+
+/// A meeting recorded on this iPhone, and its notes once written.
+nonisolated struct MeetingRecording: Codable, Equatable, Identifiable, Sendable {
+    struct Action: Codable, Equatable, Sendable {
+        let who: String
+        var person: String? = nil
+        let what: String
+        var when: String? = nil
+    }
+    let id: String
+    let title: String
+    /// "recording", "summarising", "done" or "failed".
+    let status: String
+    let pieces: Int
+    var summary: String? = nil
+    var decisions: [String] = []
+    var actions: [Action] = []
+    var error: String? = nil
+}

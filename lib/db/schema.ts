@@ -167,7 +167,7 @@ export interface PushSubDoc {
   expiresAt: Date
 }
 
-export type NoticeKind = "reply" | "reach_out" | "promise" | "checkin" | "place" | "birthday" | "wrapup" | "travel" | "focus" | "money" | "reminder" | "delivery" | "plan" | "keep_in_touch"
+export type NoticeKind = "reply" | "reach_out" | "promise" | "checkin" | "place" | "birthday" | "wrapup" | "travel" | "focus" | "money" | "reminder" | "delivery" | "plan" | "keep_in_touch" | "recording"
 
 /** Something Vaani told the user on her own; _id is "<sessionId>:<kind>:<key>", so each is told once. */
 export interface NoticeDoc {
@@ -618,6 +618,22 @@ export interface PromiseDoc {
   expiresAt: Date
 }
 
+/** A meeting the user recorded: pieces transcribed as they arrive, then notes. */
+export interface RecordingDoc {
+  _id: string
+  sessionId: string
+  title: string
+  pieces: { n: number; text: string }[]
+  status: "recording" | "summarising" | "done" | "failed"
+  summary?: string
+  decisions?: string[]
+  actions?: { who: "me" | "them"; person: string | null; what: string; when: string | null }[]
+  words?: number
+  error?: string
+  createdAt: Date
+  expiresAt: Date
+}
+
 /** A repeating reminder for the user: at a time, or every N minutes between two times, on some days. */
 export interface ReminderDoc {
   _id: string
@@ -642,8 +658,8 @@ export interface NoteDoc {
   about: string
   people: string[]
   text: string
-  /** "checkin": the user's answer to "How did it go?", kept by code; "chat": asked to note. */
-  source: "checkin" | "chat"
+  /** "checkin": the user's answer to "How did it go?", kept by code; "chat": asked to note; "recording": a recorded meeting's notes. */
+  source: "checkin" | "chat" | "recording"
   eventId?: string
   /** Local "YYYY-MM-DD". */
   day: string

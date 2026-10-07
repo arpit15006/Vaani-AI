@@ -268,6 +268,42 @@ struct VaaniAPI: Sendable {
         _ = try await request("POST", "api/places", body: Body(id: id, status: status), timeout: 15) as Out
     }
 
+    // MARK: Meeting recordings
+
+    func startRecording(title: String) async throws -> MeetingRecording {
+        struct Body: Encodable { let title: String }
+        return try await request("POST", "api/recordings", body: Body(title: title), timeout: 15)
+    }
+
+    /// One two-minute piece (m4a), transcribed by the server as it arrives.
+    func uploadPiece(recording id: String, n: Int, audio: Data) async throws {
+        let boundary = "vaani-\(UUID().uuidString)"
+        var body = Data()
+        func field(_ name: String, _ value: String) {
+            body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".data(using: .utf8)!)
+        }
+        field("n", String(n))
+        body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"audio\"; filename=\"piece.m4a\"\r\nContent-Type: audio/mp4\r\n\r\n".data(using: .utf8)!)
+        body.append(audio)
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+        var req = URLRequest(url: server.appending(path: "api/recordings/\(id)"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 60
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let (data, response) = try await Self.session.upload(for: req, from: body)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else { throw Failure.server((try? Self.decoder.decode(ServerError.self, from: data))?.error ?? "A piece couldn't be sent (\(status)).") }
+    }
+
+    func finishRecording(_ id: String) async throws -> MeetingRecording {
+        try await request("POST", "api/recordings/\(id)/finish", timeout: 20)
+    }
+
+    func recording(_ id: String) async throws -> MeetingRecording {
+        try await request("GET", "api/recordings/\(id)", timeout: 15)
+    }
+
     /// Repeating reminders, to schedule here.
     func reminders() async throws -> [RepeatingReminder] {
         let out: ReminderList = try await request("GET", "api/reminders", timeout: 15)

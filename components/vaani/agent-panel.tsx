@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, type ReactNode } from "react"
-import { Bell, Brain, ChevronDown, FileSearch, Gift, ListTodo, Moon, Wallet, Handshake, MapPin, MessageCircleQuestion, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
+import { Bell, Brain, ChevronDown, FileSearch, Mic, Gift, ListTodo, Moon, Wallet, Handshake, MapPin, MessageCircleQuestion, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
 import { ConnectPanel } from "./connect-panel"
 import { MemoryPanel } from "./memory-panel"
 import { RoutinesPanel } from "./routines-panel"
@@ -18,6 +18,7 @@ import { WrapUpSetting } from "./wrapup-setting"
 import { FilesPanel } from "./files-panel"
 import { MoneySetting } from "./money-setting"
 import { RemindersPanel } from "./reminders-panel"
+import { RecorderPanel } from "./recorder-panel"
 import type { DemoState } from "@/lib/workspace/types"
 import { cn } from "@/lib/utils"
 import { VAANI_VERSION } from "@/lib/site/version"
@@ -121,6 +122,9 @@ export function AgentPanel({
 }) {
   return (
     <div className="space-y-5">
+      <CollapsibleSection id="recorder" icon={Mic} title="Record a meeting" hint="In the room: Vaani writes the summary, decisions and who does what." defaultOpen={false}>
+        <RecorderPanel />
+      </CollapsibleSection>
       <CollapsibleSection id="morning-call" icon={PhoneCall} title="Morning call" hint="Vaani calls you with your briefing at the time you choose, on your iPhone or this browser.">
         <MorningCallPanel />
       </CollapsibleSection>
