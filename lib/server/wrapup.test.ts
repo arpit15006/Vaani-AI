@@ -59,7 +59,7 @@ describe("what the wrap-up says", () => {
       "Good evening, Aarav. Here's your wrap-up for today.",
       "You had 2 meetings: Daily standup and Design review with Priya. One promise marked done. One thing ticked off your lists.",
       "You: Send Rahul the deck, due tomorrow. 2 things still on your to-do list.",
-      "Tomorrow starts with 1:1 with Rahul (mentor) at 11 AM, and you have 2 meetings in all. Want me to move anything, or note something for tomorrow? Just tell me.",
+      "Tomorrow starts with 1:1 with Rahul (mentor) at 11 AM, and you have 2 meetings in all. Anything worth keeping from today? Say “add to my journal” and tell me. Or ask me to move something for tomorrow.",
     ])
   })
 
@@ -67,7 +67,7 @@ describe("what the wrap-up says", () => {
     const s = wrapScript({ firstName: "A", met: [], promisesDone: 0, itemsDone: 0, pending: [], todosLeft: 0, approvals: 0, unanswered: 0, tomorrow: { count: 0, birthdays: ["Priya"] } })
     expect(s.map((x) => x.id)).toEqual(["hello", "today", "close"])
     expect(s[1].text).toBe("No meetings today.")
-    expect(s[2].text).toBe("Tomorrow's calendar is clear so far. It's Priya's birthday tomorrow. Want me to move anything, or note something for tomorrow? Just tell me.")
+    expect(s[2].text).toBe("Tomorrow's calendar is clear so far. It's Priya's birthday tomorrow. Anything worth keeping from today? Say “add to my journal” and tell me. Or ask me to move something for tomorrow.")
   })
 })
 

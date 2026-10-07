@@ -130,6 +130,12 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(lists?|shopping|groceries|grocery|to-?dos?|todo|my tasks|tick (it )?off|cross (it )?off|got the|sabzi|saman|samaan|kirana)\b/i,
     devanagari: /सूची|लिस्ट|सामान|किराना|यादी/,
   },
+  // The journal: adding a line, or reading it back.
+  {
+    tools: ["journal_entry", "read_journal"],
+    when: /\b(journal|diary|worth (keeping|remembering) (from )?today|today was|my day was|aaj ka din)\b/i,
+    devanagari: /डायरी|जर्नल|आज का दिन|आजचा दिवस/,
+  },
   // A WhatsApp message in the user's words.
   {
     tools: ["whatsapp_message"],

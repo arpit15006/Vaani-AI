@@ -39,7 +39,7 @@ export interface Found {
   about: string
   with: string[]
   what: string
-  from: "your notes" | "a conversation"
+  from: "your notes" | "your journal" | "a conversation"
 }
 
 /**
@@ -52,7 +52,7 @@ export async function recall(db: Db, sessionId: string, query: string, limit = 5
   const notes = await collections(db).notes.find({ sessionId }).sort({ createdAt: -1 }).limit(300).toArray()
   const calls = await collections(db).outboundCalls.find({ sessionId, status: { $in: ["done", "voicemail"] } }).sort({ createdAt: -1 }).limit(100).toArray()
   const items: (Found & { at: number; hay: string })[] = [
-    ...notes.map((n) => ({ day: n.day, about: n.about, with: n.people, what: n.text, from: "your notes" as const, at: n.createdAt.getTime(), hay: `${n.about} ${n.people.join(" ")} ${n.text}`.toLowerCase() })),
+    ...notes.map((n) => ({ day: n.day, about: n.about, with: n.people, what: n.text, from: n.source === "journal" ? ("your journal" as const) : ("your notes" as const), at: n.createdAt.getTime(), hay: `${n.about} ${n.people.join(" ")} ${n.text}`.toLowerCase() })),
     ...calls
       .filter((c) => c.outcome?.notes || c.summary)
       .map((c) => {
@@ -66,4 +66,20 @@ export async function recall(db: Db, sessionId: string, query: string, limit = 5
     .sort((a, b) => b.score - a.score || b.i.at - a.i.at)
     .slice(0, limit)
     .map(({ i }) => ({ day: i.day, about: i.about, with: i.with, what: i.what, from: i.from }))
+}
+
+/** A line in the user's journal ("finished the deck; long walk in the evening"), kept a year. */
+export const addJournal = (db: Db, session: SessionDoc, text: string, now = new Date()) => addNote(db, session, { about: "Journal", text, source: "journal" }, now)
+
+/**
+ * The journal: matching entries for a question ("when did I last go to the gym?"), else the last
+ * `days` days, newest first.
+ */
+export async function readJournal(db: Db, sessionId: string, opts: { query?: string; days?: number; now?: Date } = {}): Promise<{ day: string; text: string }[]> {
+  const now = opts.now ?? new Date()
+  const entries = await collections(db).notes.find({ sessionId, source: "journal" }).sort({ createdAt: -1 }).limit(400).toArray()
+  const q = opts.query ? terms(opts.query).filter((w) => w !== "journal" && w !== "diary" && w !== "write" && w !== "wrote") : []
+  const since = now.getTime() - (opts.days ?? 7) * 24 * 60 * 60_000
+  const picked = q.length ? entries.filter((e) => q.some((w) => e.text.toLowerCase().includes(w))) : entries.filter((e) => e.createdAt.getTime() >= since)
+  return picked.slice(0, 20).map((e) => ({ day: e.day, text: e.text }))
 }

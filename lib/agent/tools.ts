@@ -112,6 +112,8 @@ export interface ToolDeps {
   notes?: {
     add: (n: { about: string; text: string; people?: string[] }) => Promise<{ id: string }>
     recall: (query: string) => Promise<{ day: string; about: string; with: string[]; what: string; from: string }[]>
+    journal: (text: string) => Promise<{ id: string; day: string }>
+    readJournal: (query?: string, days?: number) => Promise<{ day: string; text: string }[]>
   }
   /** Trips and shows found in the user's email. */
   trips?: () => Promise<{ kind?: string; title: string; start: string; place: string | null; reference: string | null; seat: string | null; line: string }[]>
@@ -798,6 +800,25 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
       },
       // What people said in conversations is their words.
       toModelOutput: ({ output }) => ({ type: "json" as const, value: { ...output, found: output.found.map((f) => ({ ...f, what: untrusted(f.what) })) } }),
+    }),
+
+    journal_entry: tool({
+      description: 'Add to the user\'s journal: "add to my journal: finished the deck", or their answer to the evening wrap-up\'s "anything worth keeping from today?". Their words, kept a year. Not a decision from a meeting (note_decision) or a lasting preference (remember).',
+      inputSchema: z.object({ text: z.string().min(3).max(1000).describe("In the user's words") }),
+      execute: async ({ text }) => {
+        if (!deps.notes) throw new Error("The journal isn't available here")
+        return { kept: await deps.notes.journal(text) }
+      },
+    }),
+
+    read_journal: tool({
+      description: '"What did I write in my journal this week?", "when did I last mention the gym?": the user\'s journal, matching words or the last days. Answer from these only, with the day.',
+      inputSchema: z.object({ query: z.string().max(200).optional().describe("Words to look for, when they asked about something"), days: z.number().int().min(1).max(365).default(7) }),
+      execute: async ({ query, days }) => {
+        if (!deps.notes) throw new Error("The journal isn't available here")
+        const entries = await deps.notes.readJournal(query, days)
+        return entries.length ? { entries } : { entries: [], note: "Nothing in the journal for that. Say so." }
+      },
     }),
 
     upcoming_trips: tool({

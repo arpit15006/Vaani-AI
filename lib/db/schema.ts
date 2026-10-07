@@ -683,7 +683,7 @@ export interface NoteDoc {
   people: string[]
   text: string
   /** "checkin": the user's answer to "How did it go?", kept by code; "chat": asked to note; "recording": a recorded meeting's notes. */
-  source: "checkin" | "chat" | "recording"
+  source: "checkin" | "chat" | "recording" | "journal"
   eventId?: string
   /** Local "YYYY-MM-DD". */
   day: string

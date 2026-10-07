@@ -18,7 +18,7 @@ import { birthdaysFor, whenSaid } from "./birthdays"
 import { addItems, checkOff, listMessage, showLists } from "./lists"
 import { addFocusRule, describeFocus, listFocusRules, planFocusDay, stopFocusRule } from "./focus"
 import { publicTrip, upcomingTrips } from "./trips"
-import { addNote, recall } from "./notes"
+import { addJournal, addNote, readJournal, recall } from "./notes"
 import { DRIVE_SCOPE } from "@/lib/google/oauth"
 import { spending } from "./money"
 import { excerptFor, pdfText } from "./attachments"
@@ -147,6 +147,11 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
     notes: {
       add: async (n) => ({ id: (await addNote(db, session, { ...n, source: "chat" }))._id }),
       recall: (query) => recall(db, sessionId, query),
+      journal: async (text) => {
+        const n = await addJournal(db, session, text)
+        return { id: n._id, day: n.day }
+      },
+      readJournal: (query, days) => readJournal(db, sessionId, { query, days }),
     },
     focus: {
       add: async (input) => {

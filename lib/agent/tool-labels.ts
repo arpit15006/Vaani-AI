@@ -18,6 +18,8 @@ export const TOOL_LABELS: Record<string, string> = {
   upcoming_birthdays: "Checked birthdays",
   reply_options: "Wrote replies to pick from",
   whatsapp_message: "Got a WhatsApp message ready",
+  journal_entry: "Added to your journal",
+  read_journal: "Read your journal",
   upcoming_trips: "Checked tickets",
   spending_summary: "Checked spending",
   set_reminder: "Set a reminder",

@@ -46,3 +46,16 @@ describe("WhatsApp messages", () => {
     expect((await ctx.deps.whatsapp!("Priya", "Hi")).note).toMatch(/More than one Priya/)
   })
 })
+
+describe("the journal", () => {
+  it("kept in the user's words; read back by days or by a word; found with the notes too", async () => {
+    const ctx = agentContext(db, me)
+    await ctx.deps.notes!.journal("Finished the deck. Long walk with Mom in the evening.")
+    await ctx.deps.notes!.journal("Gym in the morning, felt great.")
+    expect((await ctx.deps.notes!.readJournal()).map((e) => e.text)).toEqual(["Gym in the morning, felt great.", "Finished the deck. Long walk with Mom in the evening."])
+    expect((await ctx.deps.notes!.readJournal("when did I last go to the gym?")).map((e) => e.text)).toEqual(["Gym in the morning, felt great."])
+    expect(await ctx.deps.notes!.readJournal("what did I write about swimming")).toEqual([])
+    expect((await ctx.deps.notes!.recall("walk with Mom"))[0]).toMatchObject({ from: "your journal" })
+    await expect(ctx.deps.notes!.journal("  ")).rejects.toThrow()
+  })
+})

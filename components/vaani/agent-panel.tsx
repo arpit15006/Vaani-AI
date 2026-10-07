@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react"
-import { Bell, Brain, HeartHandshake, ChevronDown, FileSearch, Mic, Gift, ListTodo, Moon, Wallet, Handshake, MapPin, MessageCircleQuestion, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
+import { Bell, BookOpen, Brain, HeartHandshake, ChevronDown, FileSearch, Mic, Gift, ListTodo, Moon, Wallet, Handshake, MapPin, MessageCircleQuestion, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
 import { ConnectPanel } from "./connect-panel"
 import { MemoryPanel } from "./memory-panel"
 import { RoutinesPanel } from "./routines-panel"
@@ -20,6 +20,7 @@ import { MoneySetting } from "./money-setting"
 import { NotificationSettings } from "./notification-settings"
 import { RemindersPanel } from "./reminders-panel"
 import { RecorderPanel } from "./recorder-panel"
+import { JournalPanel } from "./journal-panel"
 import { NewsTopics } from "./news-topics"
 import { TouchPanel } from "./touch-panel"
 import type { DemoState } from "@/lib/workspace/types"
@@ -214,6 +215,9 @@ export function AgentPanel({
             </CollapsibleSection>
             <CollapsibleSection id="places" icon={MapPin} title="Reminders at places" hint="Your iPhone reminds you when you get there." defaultOpen={false}>
               <PlacesPanel version={memoryVersion} />
+            </CollapsibleSection>
+            <CollapsibleSection id="journal" icon={BookOpen} title="Journal" hint="A line a day. Or tell Vaani: 'add to my journal'." defaultOpen={false}>
+              <JournalPanel version={memoryVersion} />
             </CollapsibleSection>
             <CollapsibleSection id="recorder" icon={Mic} title="Record a meeting" hint="Vaani writes the summary, decisions and who does what." defaultOpen={false}>
               <RecorderPanel />

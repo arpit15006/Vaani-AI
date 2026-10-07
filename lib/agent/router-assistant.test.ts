@@ -20,3 +20,10 @@ describe("WhatsApp messages", () => {
     expect(picks("What's the weather tomorrow?")).not.toContain("whatsapp_message")
   })
 })
+
+describe("the journal", () => {
+  it("routed for adding and reading", () => {
+    for (const t of ["Add to my journal: finished the deck", "What did I write in my diary this week?", "Today was a good day", "आज का दिन अच्छा था"]) expect(picks(t), t).toContain("journal_entry")
+    expect(picks("Remember that I prefer meetings after 11 AM")).not.toContain("journal_entry")
+  })
+})

@@ -69,7 +69,7 @@ export function wrapScript(f: WrapFacts): CallSection[] {
   const ahead = [
     t.first ? `Tomorrow starts with ${t.first.title} at ${t.first.at}${t.count > 1 ? `, and you have ${plural(t.count, "meeting")} in all` : ""}.` : "Tomorrow's calendar is clear so far.",
     t.birthdays.length ? `It's ${list(t.birthdays)}'s birthday tomorrow.` : "",
-    "Want me to move anything, or note something for tomorrow? Just tell me.",
+    "Anything worth keeping from today? Say \u201cadd to my journal\u201d and tell me. Or ask me to move something for tomorrow.",
   ].filter(Boolean)
   s.push({ id: "close", title: "Tomorrow", text: ahead.join(" ") })
   return s

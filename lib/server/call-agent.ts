@@ -98,6 +98,8 @@ const WORKING: Record<string, string> = {
   upcoming_birthdays: "Checking birthdays.",
   reply_options: "Writing a few replies.",
   whatsapp_message: "Getting the message ready.",
+  journal_entry: "Adding it to your journal.",
+  read_journal: "Looking in your journal.",
   upcoming_trips: "Checking your tickets.",
   spending_summary: "Adding it up.",
   set_reminder: "Setting that up.",

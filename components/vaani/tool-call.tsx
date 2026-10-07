@@ -3,7 +3,7 @@
 import { BirthdaysCard, ListsCard, ReplyOptions, SpendingCard, TripsCard } from "./result-cards"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { getToolName, type DynamicToolUIPart, type ToolUIPart } from "ai"
-import { MessageCircle, Reply, Bell, Wallet, FileSearch, Ticket, Gift, MapPin,
+import { BookOpen, MessageCircle, Reply, Bell, Wallet, FileSearch, Ticket, Gift, MapPin,
   Brain,
   BrainCog,
   CalendarSearch,
@@ -59,6 +59,8 @@ const TOOL_ICONS: Record<string, typeof Mail> = {
   upcoming_birthdays: Gift,
   reply_options: Reply,
   whatsapp_message: MessageCircle,
+  journal_entry: BookOpen,
+  read_journal: BookOpen,
   upcoming_trips: Ticket,
   spending_summary: Wallet,
   set_reminder: Bell,
