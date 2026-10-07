@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { checkinNote } from "@/lib/server/checkins"
+import { checkinNote, keepCheckinAnswer } from "@/lib/server/checkins"
 import { createUIMessageStreamResponse, validateUIMessages } from "ai"
 import type { Db } from "mongodb"
 import { directoryAliases, directoryNames } from "@/lib/people/directory"
@@ -162,6 +162,8 @@ async function turn(req: Request, db: Db, sessionId: string, body: z.infer<typeo
       spoken ? ctx.people().catch(() => null) : null,
       // How a meeting went: its details go with the answer, so follow-ups reach the right people.
       body.checkin && !answered.length ? checkinNote(workspace, body.checkin).catch(() => null) : null,
+      // Their answer is kept as a note about that meeting ("what did we decide?" later).
+      body.checkin && !answered.length && lastText ? keepCheckinAnswer(db, session, workspace, body.checkin, lastText).catch(() => null) : null,
     ])
     if (checkin) notes.push(checkin)
     messages = annotated

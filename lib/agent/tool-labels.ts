@@ -17,6 +17,8 @@ export const TOOL_LABELS: Record<string, string> = {
   track_promise: "Noted a promise",
   upcoming_birthdays: "Checked birthdays",
   upcoming_trips: "Checked tickets",
+  note_decision: "Noted it",
+  recall_decisions: "Looked back",
   protect_time: "Protect time",
   list_protected_time: "Checked protected time",
   stop_protected_time: "Stopped protected time",

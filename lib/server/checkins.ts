@@ -10,6 +10,7 @@ import { isAllDay } from "@/lib/scheduling"
 import { addMinutes, nowLocal } from "@/lib/time"
 import type { CalendarEvent, Workspace } from "@/lib/workspace/types"
 import { notice } from "./notices"
+import { addNote } from "./notes"
 import { buildWorkspace } from "./workspace"
 
 /** Asked this long after it ends (people need a moment), for meetings that ended within the window. */
@@ -73,7 +74,21 @@ export async function checkinNote(workspace: Workspace, eventId: string): Promis
   const e = await workspace.getEvent(eventId).catch(() => null)
   if (!e) return null
   const people = prepPeople(e, workspace.owner().email)
-  return `[Check-in] You asked the user how ${JSON.stringify(e.title.slice(0, 120))} went (event ${e.id}, ${e.start.replace("T", " ")} to ${e.end.slice(11)}${people.length ? `, with ${people.join(", ")}` : ""}); their message answers that. Turn any follow-ups into changes for their OK: emails to those people (send_email, or propose_changes for several), a next meeting with them (create_event, inviting them), and what someone promised (track_promise, with the day). If they only say how it went, acknowledge it in a sentence.`
+  return `[Check-in] You asked the user how ${JSON.stringify(e.title.slice(0, 120))} went (event ${e.id}, ${e.start.replace("T", " ")} to ${e.end.slice(11)}${people.length ? `, with ${people.join(", ")}` : ""}); their message answers that. Turn any follow-ups into changes for their OK: emails to those people (send_email, or propose_changes for several), a next meeting with them (create_event, inviting them), and what someone promised (track_promise, with the day). Their answer is already kept as a note on this meeting (no need to note it). If they only say how it went, acknowledge it in a sentence.`
+}
+
+/** The user's answer to "How did it go?", kept as a note about that meeting (for "what did we decide?"). */
+export async function keepCheckinAnswer(db: Db, session: SessionDoc, workspace: Workspace, eventId: string, text: string): Promise<void> {
+  if (!/^[A-Za-z0-9_@.-]{3,200}$/.test(eventId) || text.trim().length < 3) return
+  const e = await workspace.getEvent(eventId).catch(() => null)
+  if (!e) return
+  await addNote(db, session, { about: e.title, people: prepPeople(e, workspace.owner().email), text, source: "checkin", eventId })
+}
+
+/** "How did Design review go? You met priya@acme.example. Any follow-ups?..." as the iPhone asks it: the meeting and people. */
+export function askedCheckin(question: string | undefined): { about: string; people: string[] } | null {
+  const m = question ? /^How did (.+?) go\?(?: You met (.+?)\.(?= |$))?/.exec(question.trim()) : null
+  return m ? { about: m[1], people: m[2] ? m[2].split(/,\s*/) : [] } : null
 }
 
 /** Today's meetings with other people still to end, for the iPhone to schedule its own check-ins. */

@@ -81,6 +81,11 @@ export interface ToolDeps {
     list: (who?: "me" | "them") => Promise<{ id: string; who: string; line: string }[]>
     set: (id: string, status: "done" | "dropped" | "open") => Promise<boolean>
   }
+  /** Notes on meetings and decisions, searchable with conversations. */
+  notes?: {
+    add: (n: { about: string; text: string; people?: string[] }) => Promise<{ id: string }>
+    recall: (query: string) => Promise<{ day: string; about: string; with: string[]; what: string; from: string }[]>
+  }
   /** Trips and shows found in the user's email. */
   trips?: () => Promise<{ title: string; start: string; place: string | null; reference: string | null; seat: string | null; line: string }[]>
   /** Protected time ("keep 2 hours for study every day"). */
@@ -602,6 +607,27 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
           results: r.results.map((x) => ({ title: x.title, url: x.url, published: x.published, snippet: untrusted(x.snippet) })),
         }
       },
+    }),
+
+    note_decision: tool({
+      description: 'Note something decided or said in a meeting ("note that we\'re launching on the 20th", what they tell you after a meeting), to answer "what did we decide?" later. Lasting preferences go in remember instead.',
+      inputSchema: z.object({ about: z.string().min(2).max(120).describe("The meeting or topic"), text: z.string().min(3).max(1000).describe("What was decided or said, in the user's words"), people: z.array(z.string().max(80)).max(10).optional() }),
+      execute: async (input) => {
+        if (!deps.notes) throw new Error("Notes aren't available here")
+        return { noted: await deps.notes.add(input) }
+      },
+    }),
+
+    recall_decisions: tool({
+      description: '"What did Priya and I decide about the launch?", "what did Rahul say last time?": searches what the user noted after meetings and what people said in conversations with Vaani. Answer from these only, with the day.',
+      inputSchema: z.object({ query: z.string().min(2).max(200).describe("The question, with names and topic") }),
+      execute: async ({ query }) => {
+        if (!deps.notes) throw new Error("Notes aren't available here")
+        const found = await deps.notes.recall(query)
+        return found.length ? { found } : { found: [], note: "Nothing noted about that. Say so; don't guess." }
+      },
+      // What people said in conversations is their words.
+      toModelOutput: ({ output }) => ({ type: "json" as const, value: { ...output, found: output.found.map((f) => ({ ...f, what: untrusted(f.what) })) } }),
     }),
 
     upcoming_trips: tool({

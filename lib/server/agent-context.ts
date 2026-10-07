@@ -18,6 +18,7 @@ import { birthdaysFor, whenSaid } from "./birthdays"
 import { addItems, checkOff, listMessage, showLists } from "./lists"
 import { addFocusRule, describeFocus, listFocusRules, planFocusDay, stopFocusRule } from "./focus"
 import { publicTrip, upcomingTrips } from "./trips"
+import { addNote, recall } from "./notes"
 import { collections } from "@/lib/db/mongo"
 import { waLink } from "@/lib/voice/whatsapp"
 import { webSearch } from "@/lib/search"
@@ -71,6 +72,10 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
       ),
     weather: (city, days) => cached(db, cacheKey("weather", { city, days }), 30 * MINUTE, () => getWeather(city, days)),
     ...(session.google && { trips: async () => (await upcomingTrips(db, session)).map((t) => { const p = publicTrip(t); return { title: p.title, start: p.start, place: p.place, reference: p.reference, seat: p.seat, line: p.line } }) }),
+    notes: {
+      add: async (n) => ({ id: (await addNote(db, session, { ...n, source: "chat" }))._id }),
+      recall: (query) => recall(db, sessionId, query),
+    },
     focus: {
       add: async (input) => {
         const rule = await addFocusRule(db, session, input)

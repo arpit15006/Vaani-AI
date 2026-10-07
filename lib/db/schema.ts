@@ -616,6 +616,23 @@ export interface PromiseDoc {
   expiresAt: Date
 }
 
+/** Something to remember about a meeting or a decision ("we're launching on the 20th"). */
+export interface NoteDoc {
+  _id: string
+  sessionId: string
+  /** The meeting or topic. */
+  about: string
+  people: string[]
+  text: string
+  /** "checkin": the user's answer to "How did it go?", kept by code; "chat": asked to note. */
+  source: "checkin" | "chat"
+  eventId?: string
+  /** Local "YYYY-MM-DD". */
+  day: string
+  createdAt: Date
+  expiresAt: Date
+}
+
 /** A booking found in email (train, flight, show); _id "<sessionId>:<emailId>". */
 export interface TripDoc {
   _id: string

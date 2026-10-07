@@ -64,6 +64,12 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(prep|prepare|brief(ing)?|ready for|get ready|context for|before (my|the) (meeting|call|review|1:1))\b/i,
     devanagari: /तैयारी|तैयार कर|तयारी|प्रेप|ब्रीफ/,
   },
+  // Decisions and notes from meetings and conversations.
+  {
+    tools: ["note_decision", "recall_decisions"],
+    when: /\b(decid\w*|decision|agreed|what did (we|i|they|\w+) (say|discuss|talk|agree)|discussed|talked about|last (meeting|call|time)|notes? (from|about|on|that)|note that|minutes of|takeaways?|follow-?ups?|went (well|badly|fine|ok))\b/i,
+    devanagari: /तय (हुआ|किया)|फैसला|क्या (बात|कहा) हुई|नोट कर|मीटिंग में/,
+  },
   // Tickets: trains, flights, buses, shows.
   {
     tools: ["upcoming_trips"],

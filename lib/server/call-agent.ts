@@ -25,6 +25,8 @@ import { quickAnswer } from "@/lib/offline/answer"
 import { cleanForSpeech, isHinglish, takeSentences } from "@/lib/voice/speech"
 import { agentContext, contextNotes } from "./agent-context"
 import { groupReachOuts } from "./outbound"
+import { askedCheckin } from "./checkins"
+import { addNote } from "./notes"
 import { approveProposal, propose, ProposalError, publicProposal, rejectProposal } from "./proposals"
 import { recallHistory, remembersLookup, saveLookups, type Lookup } from "./turn-memory"
 
@@ -95,6 +97,8 @@ const WORKING: Record<string, string> = {
   track_promise: "Noting that.",
   upcoming_birthdays: "Checking birthdays.",
   upcoming_trips: "Checking your tickets.",
+  note_decision: "Noting that.",
+  recall_decisions: "Looking back.",
   protect_time: "Setting that up.",
   list_protected_time: "Checking.",
   stop_protected_time: "Stopping it.",
@@ -188,6 +192,9 @@ export async function* callAgentTurn(
 
   // Earlier turns, with what was looked up on them back in place: no looking the same person up every turn.
   const turns = opts.history.slice(-HISTORY_TURNS).filter((t) => t.text.trim())
+  // Answering "How did the design review go?" (the iPhone asks it in the chat): kept as a note about that meeting.
+  const checkin = turns.at(-1)?.role === "assistant" ? askedCheckin(turns.at(-1)!.text) : null
+  if (checkin) await addNote(db, session, { about: checkin.about, people: checkin.people, text, source: "checkin" }).catch(() => null)
   const recalled = await recallHistory(db, session._id, mode, turns, now.getTime())
   // The same decisions as the web chat (lib/agent/turn.ts): the tools this request can need (with the exchange
   // before it, so "Both" keeps the tool the question was about), an answer by code, or a look-up done first.

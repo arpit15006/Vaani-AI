@@ -57,6 +57,8 @@ const TOOL_ICONS: Record<string, typeof Mail> = {
   track_promise: ListChecks,
   upcoming_birthdays: Gift,
   upcoming_trips: Ticket,
+  note_decision: ClipboardList,
+  recall_decisions: ClipboardList,
   protect_time: CalendarClock,
   list_protected_time: CalendarClock,
   stop_protected_time: CalendarClock,
