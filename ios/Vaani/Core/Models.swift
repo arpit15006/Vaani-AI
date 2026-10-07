@@ -630,13 +630,15 @@ nonisolated struct PromiseItem: Codable, Equatable, Identifiable, Sendable {
     let source: String
     let status: String
     var nudgeWaiting: Bool = false
+    /// A bill or deadline from email.
+    var bill: Bool? = nil
 
     var isOpen: Bool { status == "open" }
 
     /// "You: send the deck (for Rahul)" or "Rahul: share the designs".
     var line: String {
         let first = person?.split(separator: " ").first.map(String.init)
-        if who == "me" { return "You: \(what)\(first.map { " (for \($0))" } ?? "")" }
+        if who == "me" { return bill == true ? what : "You: \(what)\(first.map { " (for \($0))" } ?? "")" }
         return "\(first ?? "Someone"): \(what)"
     }
 

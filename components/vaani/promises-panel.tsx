@@ -13,6 +13,8 @@ interface PublicPromise {
   source: "chat" | "email" | "conversation"
   status: "open" | "done" | "dropped"
   nudgeWaiting: boolean
+  /** A bill or deadline from email. */
+  bill?: boolean
 }
 
 const today = () => new Date().toLocaleDateString("en-CA")
@@ -74,11 +76,11 @@ export function PromisesPanel({ version }: { version: number }) {
               <span className="min-w-0 flex-1">
                 <span className={cn("block font-medium", !open && "line-through")}>
                   {p.who === "me" ? "You" : (p.person ?? "Someone")}: {p.what}
-                  {p.who === "me" && p.person ? ` (for ${p.person})` : ""}
+                  {p.who === "me" && p.person && !p.bill ? ` (for ${p.person})` : ""}
                 </span>
                 <span className="block text-xs text-muted-foreground">
                   {due && open && <span className={cn(due.late && "font-medium text-amber-700 dark:text-amber-300")}>{due.text} · </span>}
-                  {FROM[p.source]}
+                  {p.bill ? `from ${p.person ?? "an email"}` : FROM[p.source]}
                   {p.nudgeWaiting && open ? " · a nudge is waiting for your OK" : ""}
                 </span>
               </span>

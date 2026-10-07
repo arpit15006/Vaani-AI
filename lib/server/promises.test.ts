@@ -11,7 +11,8 @@ import { scriptedGenerateModel } from "@/lib/test/mock-model"
 import { buildCallFacts } from "@/lib/calls/facts"
 import { checkScript, templateScript } from "@/lib/calls/script"
 import { agentContext } from "./agent-context"
-import { addPromise, listPromises, promisesForCall, runPromises, setPromise } from "./promises"
+import { addPromise, listPromises, promisesForCall, runPromises, scanBills, setPromise } from "./promises"
+import type { Workspace } from "@/lib/workspace/types"
 import { triageSession } from "./triage"
 import type { DemoWorkspace } from "@/lib/workspace/demo"
 import type { Email } from "@/lib/workspace/types"
@@ -222,5 +223,45 @@ describe("on the day", () => {
     const facts = buildCallFacts({ ownerName: "Arpit Patel", callAt: "2026-10-02T08:00", events: [], unread: [], triage: new Map(), waiting: 0, promises })
     expect(facts.attention.map((a) => a.detail)).toEqual(["You: Send Rahul the deck (for Rahul), due today.", "Yagnik: Send the test report, was due yesterday."])
     expect(checkScript(templateScript(facts), facts)).toEqual([])
+  })
+})
+
+describe("bills and deadlines from email", () => {
+  const mail = (id: string, from: string, subject: string, body: string, at = "2026-10-01T08:00"): Email => ({ id, from, to: "arpit@example.com", subject, body, receivedAt: at, unread: true })
+  const inbox = (emails: Email[]) =>
+    ({
+      listEmails: async () => emails,
+      readEmail: async (id: string) => emails.find((e) => e.id === id)!,
+    }) as unknown as Workspace
+  const HDFC = mail("b1", '"HDFC Bank" <alerts@hdfcbank.example>', "Your credit card statement", "Total amount due Rs. 4,200.00. Payment due date: 03/10/2026.")
+
+  it("a bill becomes a reminder the day before and on the day; each email once", async () => {
+    const me = await owner()
+    expect(await scanBills(db, me, inbox([HDFC, mail("x", "Rahul <rahul@x.example>", "Lunch?", "Free tomorrow?")]), ist("09:00"))).toEqual({ bills: 1, paid: 0 })
+    expect(await scanBills(db, me, inbox([HDFC]), ist("15:00"))).toEqual({ bills: 0, paid: 0 })
+    const [p] = await mine(me)
+    expect(p).toMatchObject({ who: "me", kind: "bill", what: "Pay the HDFC Bank bill (₹4,200)", due: "2026-10-03", person: { name: "HDFC Bank", email: "alerts@hdfcbank.example" }, source: "email", sourceRef: "b1" })
+    await runPromises(db, { now: ist("09:00") })
+    expect(pushes.sent).toEqual([])
+    await runPromises(db, { now: ist("09:00", "2026-10-02") })
+    await runPromises(db, { now: ist("09:00", "2026-10-03") })
+    expect(pushes.sent.map((x) => `${x.title}: ${x.body}`)).toEqual(["Due tomorrow: Pay the HDFC Bank bill (₹4,200), due tomorrow", "Due today: Pay the HDFC Bank bill (₹4,200), due today"])
+    // The morning call a day ahead says it too, with no "for HDFC Bank".
+    expect(await promisesForCall(db, me._id, "2026-10-02")).toEqual([{ who: "me", line: "You: Pay the HDFC Bank bill (₹4,200), due tomorrow" }])
+  })
+
+  it("'payment received' from the same sender settles it; no date or already past: no reminder", async () => {
+    const me = await owner()
+    await scanBills(db, me, inbox([HDFC, mail("b2", "billing@bescom.example", "Electricity bill", "Amount payable ₹1,240."), mail("b3", "fees@college.example", "Fee due", "Last date 20/09/2026")]), ist("09:00"))
+    expect((await mine(me)).map((p) => p.what)).toEqual(["Pay the HDFC Bank bill (₹4,200)"])
+    expect(await scanBills(db, me, inbox([mail("b4", '"HDFC Bank" <alerts@hdfcbank.example>', "Payment received", "Thank you for your payment of Rs 4,200.", "2026-10-02T10:00")]), ist("11:00", "2026-10-02"))).toEqual({ bills: 0, paid: 1 })
+    expect((await mine(me))[0].status).toBe("done")
+  })
+
+  it("triage and the scan reading the same email note it once", async () => {
+    const me = await owner()
+    await addPromise(db, me, { who: "me", what: "Pay the credit card bill", due: "2026-10-03", source: "email", sourceRef: "b1" }, ist("08:30"))
+    await scanBills(db, me, inbox([HDFC]), ist("09:00"))
+    expect(await mine(me)).toHaveLength(1)
   })
 })

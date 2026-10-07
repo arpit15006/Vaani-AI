@@ -9,9 +9,13 @@ import { collections } from "@/lib/db/mongo"
 import type { PromiseDoc, SessionDoc } from "@/lib/db/schema"
 import { SESSION_TTL_MS } from "@/lib/db/sessions"
 import { spokenDue } from "@/lib/promises"
-import { nowLocal } from "@/lib/time"
+import { addMinutes, nowLocal } from "@/lib/time"
 import { firstName } from "@/lib/voice/outbound-rules"
+import { billDue, billWhat, isPaidNotice, looksLikeBill, senderName } from "@/lib/bills"
+import { senderAddress } from "@/lib/agent/triage"
+import type { Workspace } from "@/lib/workspace/types"
 import { notice } from "./notices"
+import { buildWorkspace } from "./workspace"
 import { propose } from "./proposals"
 
 /** Promises kept per user (the oldest done ones go first). */
@@ -25,13 +29,16 @@ const clean = (s: string) => s.trim().replace(/\s+/g, " ")
 export async function addPromise(
   db: Db,
   session: SessionDoc,
-  p: { who: "me" | "them"; what: string; due?: string; person?: { name: string; email?: string; phone?: string }; source: PromiseDoc["source"]; sourceRef?: string },
+  p: { who: "me" | "them"; what: string; due?: string; person?: { name: string; email?: string; phone?: string }; source: PromiseDoc["source"]; sourceRef?: string; kind?: PromiseDoc["kind"] },
   now = new Date(),
 ): Promise<PromiseDoc> {
   const col = collections(db).promises
   const what = clean(p.what).replace(/[.\s]+$/, "").slice(0, 200)
   if (what.length < 3) throw new Error("What was promised?")
   const due = p.due && /^\d{4}-\d{2}-\d{2}$/.test(p.due) ? p.due : undefined
+  // The same email or conversation noted twice (triage and the bill scan both read it): once.
+  const fromSame = p.sourceRef ? await col.findOne({ sessionId: session._id, sourceRef: p.sourceRef, who: p.who }) : null
+  if (fromSame) return fromSame
   const same = await col.findOne({ sessionId: session._id, who: p.who, status: "open", what: { $regex: `^${what.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, $options: "i" } })
   if (same) {
     // Said again with a day: the day is kept.
@@ -48,6 +55,7 @@ export async function addPromise(
     what,
     ...(due && { due }),
     source: p.source,
+    ...(p.kind && { kind: p.kind }),
     ...(p.sourceRef && { sourceRef: p.sourceRef }),
     status: "open",
     createdAt: now,
@@ -76,14 +84,15 @@ export async function setPromise(db: Db, sessionId: string, id: string, status: 
 /** "Rahul: send the deck, due Friday" as said to the user. */
 export function promiseLine(p: PromiseDoc, today: string): string {
   const who = p.who === "me" ? "You" : p.person ? firstName(p.person.name) : "Someone"
-  const to = p.who === "me" && p.person ? ` (for ${firstName(p.person.name)})` : ""
+  const to = p.who === "me" && p.person && p.kind !== "bill" ? ` (for ${firstName(p.person.name)})` : ""
   const when = p.due ? (p.due < today ? `, was due ${spokenDue(p.due, today)}` : `, due ${spokenDue(p.due, today)}`) : ""
   return `${who}: ${p.what}${to}${when}`
 }
 
 /** For the morning call: the user's due today or overdue, and others' overdue. At most three. */
 export async function promisesForCall(db: Db, sessionId: string, today: string): Promise<{ who: "me" | "them"; line: string }[]> {
-  const due = await collections(db).promises.find({ sessionId, status: "open", due: { $lte: today } }).sort({ due: 1 }).limit(3).toArray()
+  // Bills a day early: there's still time to pay.
+  const due = await collections(db).promises.find({ sessionId, status: "open", $or: [{ due: { $lte: today } }, { kind: "bill", due: addMinutes(`${today}T00:00`, 24 * 60).slice(0, 10) }] }).sort({ due: 1 }).limit(3).toArray()
   return due.map((p) => ({ who: p.who, line: promiseLine(p, today) }))
 }
 
@@ -96,7 +105,8 @@ export async function runPromises(db: Db, opts: { now?: Date; deadline?: number 
   const now = opts.now ?? new Date()
   const stats = { reminded: 0, nudges: 0 }
   // Dates are local to each user: anything due up to tomorrow (UTC) may be due today somewhere.
-  const horizon = nowLocal("Pacific/Kiritimati", now).slice(0, 10)
+  // Bills a day early, so tomorrow's too.
+  const horizon = addMinutes(`${nowLocal("Pacific/Kiritimati", now).slice(0, 10)}T00:00`, 24 * 60).slice(0, 10)
   const sessions = await collections(db).promises.distinct("sessionId", { status: "open", due: { $lte: horizon } })
   for (const sessionId of sessions.slice(0, 30)) {
     if (opts.deadline && Date.now() > opts.deadline) break
@@ -106,9 +116,14 @@ export async function runPromises(db: Db, opts: { now?: Date; deadline?: number 
     const hour = Number(local.slice(11, 13))
     if (hour < QUIET.from || hour >= QUIET.to) continue
     const today = local.slice(0, 10)
-    const due = await collections(db).promises.find({ sessionId, status: "open", due: { $lte: today } }).limit(20).toArray()
+    const tomorrow = addMinutes(`${today}T00:00`, 24 * 60).slice(0, 10)
+    const due = await collections(db).promises.find({ sessionId, status: "open", $or: [{ due: { $lte: today } }, { kind: "bill", due: tomorrow }] }).limit(20).toArray()
     for (const p of due) {
       const line = promiseLine(p, today)
+      if (p.who === "me" && p.due === tomorrow) {
+        if (await notice(db, sessionId, { kind: "promise", key: `${p._id}:soon`, title: "Due tomorrow", body: line.replace(/^You: /, ""), url: "/chat" }, now)) stats.reminded++
+        continue
+      }
       if (p.who === "me") {
         const late = p.due! < today
         if (await notice(db, sessionId, { kind: "promise", key: `${p._id}:${late ? "late" : "due"}`, title: late ? "You said you'd do this" : "Due today", body: line.replace(/^You: /, ""), url: "/chat" }, now)) stats.reminded++
@@ -156,5 +171,68 @@ export const publicPromise = (p: PromiseDoc) => ({
   source: p.source,
   status: p.status,
   nudgeWaiting: Boolean(p.nudgeProposalId),
+  bill: p.kind === "bill",
   createdAt: p.createdAt.toISOString(),
 })
+
+// ---- Bills and deadlines in email ----
+
+/** How often each user's inbox is looked through for bills. */
+const BILL_SCAN_EVERY_MS = 6 * 60 * 60_000
+/** Emails read in full per scan (only the ones that look like bills). */
+const BILLS_READ_PER_SCAN = 6
+
+/**
+ * One user's inbox, last three days, every tab (bills land in Updates): a bill or deadline with a
+ * day becomes their promise ("Pay the HDFC Bank bill (₹4,200)"), reminded the day before and on the
+ * day; a "payment received" from the same sender settles it. By code, no model. Each email once.
+ */
+export async function scanBills(db: Db, session: SessionDoc, workspace: Workspace, now = new Date()): Promise<{ bills: number; paid: number }> {
+  const stats = { bills: 0, paid: 0 }
+  const today = nowLocal(session.timeZone, now).slice(0, 10)
+  const found = await workspace.listEmails({ query: 'newer_than:3d (bill OR statement OR invoice OR "due date" OR "payment due" OR "last date" OR deadline OR premium OR EMI OR "payment received" OR "thank you for your payment")', limit: 15 })
+  let read = 0
+  for (const e of found.sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))) {
+    // Seen before by a scan: never twice (the unique key makes it exactly-once).
+    try {
+      await collections(db).pushLog.insertOne({ _id: `${session._id}:bill:${e.id}`, expiresAt: new Date(now.getTime() + 10 * 24 * 60 * 60_000) })
+    } catch {
+      continue
+    }
+    const from = senderAddress(e.from)
+    if (isPaidNotice(e.subject, e.body)) {
+      if (from) {
+        const r = await collections(db).promises.updateMany({ sessionId: session._id, kind: "bill", status: "open", "person.email": from }, { $set: { status: "done", updatedAt: now } })
+        stats.paid += r.modifiedCount
+      }
+      continue
+    }
+    if (!looksLikeBill(e.subject, e.body) || read >= BILLS_READ_PER_SCAN) continue
+    read++
+    const full = await workspace.readEmail(e.id).catch(() => e)
+    const text = `${full.subject}\n${full.body}`
+    const due = billDue(text, e.receivedAt.slice(0, 10))
+    // No day named (nothing to remind on), or already past: left out.
+    if (!due || due < today) continue
+    await addPromise(db, session, { who: "me", kind: "bill", what: billWhat(e.from, full.subject, full.body), due, person: { name: senderName(e.from), ...(from && { email: from }) }, source: "email", sourceRef: e.id }, now)
+    stats.bills++
+  }
+  return stats
+}
+
+/** The sweep: connected users not scanned for a while, a few per run. */
+export async function runBillScans(db: Db, opts: { now?: Date; deadline?: number } = {}): Promise<{ sessions: number; bills: number }> {
+  const now = opts.now ?? new Date()
+  const due = await collections(db).sessions.find({ google: { $exists: true }, expiresAt: { $gt: now }, $or: [{ billScanAt: { $exists: false } }, { billScanAt: { $lt: new Date(now.getTime() - BILL_SCAN_EVERY_MS) } }] }).limit(5).toArray()
+  const stats = { sessions: 0, bills: 0 }
+  for (const s of due) {
+    if (opts.deadline && Date.now() > opts.deadline) break
+    await collections(db).sessions.updateOne({ _id: s._id }, { $set: { billScanAt: now } })
+    stats.sessions++
+    stats.bills += (await scanBills(db, s, buildWorkspace(s, s.timeZone), now).catch((err) => {
+      console.warn("[vaani] bill scan failed:", err instanceof Error ? err.message : err)
+      return { bills: 0 }
+    })).bills
+  }
+  return stats
+}

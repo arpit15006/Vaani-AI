@@ -600,6 +600,8 @@ export interface PromiseDoc {
   /** Local "YYYY-MM-DD"; none when no day was named. */
   due?: string
   source: "chat" | "email" | "conversation"
+  /** A bill or deadline from email: reminded the day before too, and settled by a "payment received". */
+  kind?: "bill"
   /** The email or conversation it came from. */
   sourceRef?: string
   status: "open" | "done" | "dropped"
