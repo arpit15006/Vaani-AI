@@ -11,7 +11,7 @@ import { SESSION_TTL_MS } from "@/lib/db/sessions"
 import { spokenDue } from "@/lib/promises"
 import { addMinutes, nowLocal } from "@/lib/time"
 import { firstName } from "@/lib/voice/outbound-rules"
-import { billDue, billWhat, isPaidNotice, looksLikeBill, senderName } from "@/lib/bills"
+import { billDue, billWhat, deliveryToday, isPaidNotice, isRenewal, looksLikeBill, renewalWhat, senderName } from "@/lib/bills"
 import { senderAddress } from "@/lib/agent/triage"
 import type { Workspace } from "@/lib/workspace/types"
 import { notice } from "./notices"
@@ -178,7 +178,7 @@ export const publicPromise = (p: PromiseDoc) => ({
 // ---- Bills and deadlines in email ----
 
 /** How often each user's inbox is looked through for bills. */
-const BILL_SCAN_EVERY_MS = 6 * 60 * 60_000
+const BILL_SCAN_EVERY_MS = 2 * 60 * 60_000
 /** Emails read in full per scan (only the ones that look like bills). */
 const BILLS_READ_PER_SCAN = 6
 
@@ -187,10 +187,10 @@ const BILLS_READ_PER_SCAN = 6
  * day becomes their promise ("Pay the HDFC Bank bill (₹4,200)"), reminded the day before and on the
  * day; a "payment received" from the same sender settles it. By code, no model. Each email once.
  */
-export async function scanBills(db: Db, session: SessionDoc, workspace: Workspace, now = new Date()): Promise<{ bills: number; paid: number }> {
-  const stats = { bills: 0, paid: 0 }
+export async function scanBills(db: Db, session: SessionDoc, workspace: Workspace, now = new Date()): Promise<{ bills: number; paid: number; deliveries: number }> {
+  const stats = { bills: 0, paid: 0, deliveries: 0 }
   const today = nowLocal(session.timeZone, now).slice(0, 10)
-  const found = await workspace.listEmails({ query: 'newer_than:3d (bill OR statement OR invoice OR "due date" OR "payment due" OR "last date" OR deadline OR premium OR EMI OR "payment received" OR "thank you for your payment")', limit: 15 })
+  const found = await workspace.listEmails({ query: 'newer_than:3d (bill OR statement OR invoice OR "due date" OR "payment due" OR "last date" OR deadline OR premium OR EMI OR "payment received" OR "thank you for your payment" OR renew OR renewal OR subscription OR "out for delivery" OR "arriving today")', limit: 20 })
   let read = 0
   for (const e of found.sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))) {
     // Seen before by a scan: never twice (the unique key makes it exactly-once).
@@ -207,14 +207,21 @@ export async function scanBills(db: Db, session: SessionDoc, workspace: Workspac
       }
       continue
     }
-    if (!looksLikeBill(e.subject, e.body) || read >= BILLS_READ_PER_SCAN) continue
+    // A parcel today: told once (no reminder to keep).
+    if (deliveryToday(e.subject, e.body) && e.receivedAt.slice(0, 10) === today) {
+      await notice(db, session._id, { kind: "delivery", key: e.id, title: `Your ${senderName(e.from)} parcel arrives today`, body: e.subject.slice(0, 140), url: "/chat" }, now)
+      stats.deliveries++
+      continue
+    }
+    const renewal = isRenewal(e.subject, e.body)
+    if ((!renewal && !looksLikeBill(e.subject, e.body)) || read >= BILLS_READ_PER_SCAN) continue
     read++
     const full = await workspace.readEmail(e.id).catch(() => e)
     const text = `${full.subject}\n${full.body}`
     const due = billDue(text, e.receivedAt.slice(0, 10))
     // No day named (nothing to remind on), or already past: left out.
     if (!due || due < today) continue
-    await addPromise(db, session, { who: "me", kind: "bill", what: billWhat(e.from, full.subject, full.body), due, person: { name: senderName(e.from), ...(from && { email: from }) }, source: "email", sourceRef: e.id }, now)
+    await addPromise(db, session, { who: "me", kind: "bill", what: renewal ? renewalWhat(e.from, full.subject, full.body) : billWhat(e.from, full.subject, full.body), due, person: { name: senderName(e.from), ...(from && { email: from }) }, source: "email", sourceRef: e.id }, now)
     stats.bills++
   }
   return stats

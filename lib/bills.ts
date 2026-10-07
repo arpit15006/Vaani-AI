@@ -86,3 +86,19 @@ export function billWhat(from: string, subject: string, body: string): string {
   }
   return `Pay the ${senderName(from)} ${/\binvoice\b/i.test(subject) ? "invoice" : /\bpremium\b/i.test(`${subject} ${body}`) ? "premium" : /\bemi\b/i.test(`${subject} ${body}`) ? "EMI" : "bill"}${amount ? ` (${amount})` : ""}`
 }
+
+/** A parcel coming today ("out for delivery", "arriving today"); not "delivered" or "shipped" (no news to act on). */
+export function deliveryToday(subject: string, body: string): boolean {
+  const t = `${subject} ${body}`
+  if (/\b(has been delivered|was delivered|delivered successfully|refund|return(ed)? (request|pickup))\b/i.test(t)) return false
+  return /\b(out for delivery|arriving today|arrives today|will be delivered today|delivery (is )?(scheduled )?today|reaching you today)\b/i.test(t)
+}
+
+/** A subscription that renews (and charges) by itself: worth a word before it does. */
+export const isRenewal = (subject: string, body: string) => /\b(auto-?renew\w*|renews? on|will (be )?(auto-?)?renew|renewal (date|on)|will be charged on|subscription .{0,30}(renew|charged)|auto-?debit (on|scheduled)|mandate)\b/i.test(`${subject} ${body}`)
+
+/** "Netflix renews (₹649): cancel before then if you don't want it". */
+export function renewalWhat(from: string, subject: string, body: string): string {
+  const amount = billAmount(`${subject} ${body}`)
+  return `${senderName(from)} renews${amount ? ` (${amount})` : ""}: cancel before then if you don't want it`
+}

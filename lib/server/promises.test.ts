@@ -237,8 +237,8 @@ describe("bills and deadlines from email", () => {
 
   it("a bill becomes a reminder the day before and on the day; each email once", async () => {
     const me = await owner()
-    expect(await scanBills(db, me, inbox([HDFC, mail("x", "Rahul <rahul@x.example>", "Lunch?", "Free tomorrow?")]), ist("09:00"))).toEqual({ bills: 1, paid: 0 })
-    expect(await scanBills(db, me, inbox([HDFC]), ist("15:00"))).toEqual({ bills: 0, paid: 0 })
+    expect(await scanBills(db, me, inbox([HDFC, mail("x", "Rahul <rahul@x.example>", "Lunch?", "Free tomorrow?")]), ist("09:00"))).toEqual({ bills: 1, paid: 0, deliveries: 0 })
+    expect(await scanBills(db, me, inbox([HDFC]), ist("15:00"))).toEqual({ bills: 0, paid: 0, deliveries: 0 })
     const [p] = await mine(me)
     expect(p).toMatchObject({ who: "me", kind: "bill", what: "Pay the HDFC Bank bill (₹4,200)", due: "2026-10-03", person: { name: "HDFC Bank", email: "alerts@hdfcbank.example" }, source: "email", sourceRef: "b1" })
     await runPromises(db, { now: ist("09:00") })
@@ -254,8 +254,18 @@ describe("bills and deadlines from email", () => {
     const me = await owner()
     await scanBills(db, me, inbox([HDFC, mail("b2", "billing@bescom.example", "Electricity bill", "Amount payable ₹1,240."), mail("b3", "fees@college.example", "Fee due", "Last date 20/09/2026")]), ist("09:00"))
     expect((await mine(me)).map((p) => p.what)).toEqual(["Pay the HDFC Bank bill (₹4,200)"])
-    expect(await scanBills(db, me, inbox([mail("b4", '"HDFC Bank" <alerts@hdfcbank.example>', "Payment received", "Thank you for your payment of Rs 4,200.", "2026-10-02T10:00")]), ist("11:00", "2026-10-02"))).toEqual({ bills: 0, paid: 1 })
+    expect(await scanBills(db, me, inbox([mail("b4", '"HDFC Bank" <alerts@hdfcbank.example>', "Payment received", "Thank you for your payment of Rs 4,200.", "2026-10-02T10:00")]), ist("11:00", "2026-10-02"))).toEqual({ bills: 0, paid: 1, deliveries: 0 })
     expect((await mine(me))[0].status).toBe("done")
+  })
+
+  it("a parcel arriving today is told once; a subscription renewal is reminded the day before", async () => {
+    const me = await owner()
+    const parcel = mail("d1", "Amazon <ship@amazon.example>", "Out for delivery: your order", "Arriving today by 9 pm.", "2026-10-01T07:00")
+    const netflix = mail("n1", '"Netflix" <info@netflix.example>', "Your membership", "Your plan renews on 05 Oct 2026 for ₹649.")
+    expect(await scanBills(db, me, inbox([parcel, netflix]), ist("09:00"))).toEqual({ bills: 1, paid: 0, deliveries: 1 })
+    expect(await scanBills(db, me, inbox([parcel, netflix]), ist("11:00"))).toEqual({ bills: 0, paid: 0, deliveries: 0 })
+    expect(pushes.sent.map((x) => x.title)).toEqual(["Your Amazon parcel arrives today"])
+    expect((await mine(me))[0]).toMatchObject({ kind: "bill", what: "Netflix renews (₹649): cancel before then if you don't want it", due: "2026-10-05" })
   })
 
   it("triage and the scan reading the same email note it once", async () => {

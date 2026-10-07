@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { billAmount, billDue, billWhat, isPaidNotice, looksLikeBill, senderName } from "./bills"
+import { billAmount, billDue, billWhat, deliveryToday, isPaidNotice, isRenewal, looksLikeBill, renewalWhat, senderName } from "./bills"
 
 // Emails arrive on Thursday 1 October 2026.
 const ON = "2026-10-01"
@@ -47,5 +47,21 @@ describe("what to do", () => {
     expect(billWhat("noreply@lic.example", "Premium reminder", "Premium due ₹8,000")).toBe("Pay the Lic premium (₹8,000)")
     expect(billWhat("prof@college.example", "Re: Assignment 3 submission deadline", "Submit by 9 Oct")).toBe("Assignment 3 submission deadline")
     expect(senderName("billing@bescom.example")).toBe("Bescom")
+  })
+})
+
+describe("deliveries and subscriptions", () => {
+  it.each([
+    ["Your package is out for delivery", "Amazon order #123 will arrive by 9 pm.", true],
+    ["Arriving today: Boat earbuds", "Track your parcel.", true],
+    ["Your package has been delivered", "Out for delivery earlier today.", false],
+    ["Shipped!", "Your order will arrive Friday.", false],
+  ])("%s", (subject, body, yes) => expect(deliveryToday(subject, body)).toBe(yes))
+
+  it("a renewal is told as one, with what it costs", () => {
+    expect(isRenewal("Your Netflix membership", "Your plan renews on 12 Oct 2026 for ₹649.")).toBe(true)
+    expect(isRenewal("Statement", "Payment due date 12/10/2026")).toBe(false)
+    expect(renewalWhat('"Netflix" <info@netflix.example>', "Your membership", "Your plan renews on 12 Oct 2026 for ₹649.")).toBe("Netflix renews (₹649): cancel before then if you don't want it")
+    expect(billDue("Your plan renews on 12 Oct 2026 for ₹649.", "2026-10-01")).toBe("2026-10-12")
   })
 })
