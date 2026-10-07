@@ -13,7 +13,20 @@ import { EMAIL_RE, recipientProblem, splitRecipients } from "@/lib/email/recipie
 import { ICS_FILENAME } from "@/lib/email/ics"
 import { buildDirectory, findPeople, type PersonMatch } from "@/lib/people/directory"
 
-export type CallContactInput = { name: string; phone?: string; email?: string; channels?: ("email" | "whatsapp")[]; purpose: "remind" | "message" | "reschedule" | "ask"; message: string; meetingId?: string; mayReschedule?: boolean; wantedTime?: string }
+export type CheckBackInput = { at: string; ask: string; onlyIfUnanswered?: boolean }
+export type CallContactInput = { name: string; phone?: string; email?: string; channels?: ("email" | "whatsapp")[]; purpose: "remind" | "message" | "reschedule" | "ask"; message: string; meetingId?: string; mayReschedule?: boolean; wantedTime?: string; checkBack?: CheckBackInput }
+
+/** A conversation as the model sees it in reach_outs: who, what came of it, and what's still to come. */
+export type ReachOut = {
+  id: string
+  name: string
+  sent: string
+  message: string
+  status: string
+  outcome?: string
+  said?: string
+  checkBack?: { at: string; status: string; note?: string }
+}
 
 export interface ToolDeps {
   /** Injected so the route can apply the Tavily budget and tests can fake it. */
@@ -50,6 +63,10 @@ export interface ToolDeps {
      * address and channels that will be used, and what won't go.
      */
     check?: (input: CallContactInput) => Promise<{ problem?: string; phone?: string; email?: string; channels?: ("email" | "whatsapp")[]; note?: string }>
+    /** Recent conversations, newest first, optionally only with someone by name. */
+    list?: (name?: string) => Promise<ReachOut[]>
+    /** Calls off the check-backs still to come with someone; what was called off. */
+    cancelCheckBack?: (name: string) => Promise<{ name: string; at: string }[]>
   }
   /** User's timezone, for "now" in slot search. */
   timeZone?: string
@@ -136,6 +153,14 @@ const callContactInput = z.object({
     .max(20)
     .optional()
     .describe('When the user named the time they want the meeting moved to: "YYYY-MM-DD HH:MM" (24-hour, resolved from the context time). Vaani asks for it first.'),
+  checkBack: z
+    .object({
+      at: z.string().max(20).describe('"YYYY-MM-DD HH:MM", resolved from the context time'),
+      ask: z.string().min(5).max(300).describe('What to ask then, about the user in third person, e.g. "Did the build work, any problems?"'),
+      onlyIfUnanswered: z.boolean().default(false).describe("True for \"if he doesn't answer\": skipped when this conversation gets the answer"),
+    })
+    .optional()
+    .describe("Only when the user asks you to follow up or check back later. Skipped if they email back or talk to Vaani first."),
 })
 // Each change names its tool and gives that tool's own fields. The fields aren't repeated here: every
 // schema is sent on every model call, and repeating all five made this one tool ~1K tokens. Each change
@@ -414,12 +439,37 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
         const call = await deps.outbound.start(input)
         const sent = [call.emailed && "you emailed them the link", call.whatsappUrl && "the WhatsApp message is ready on screen for the user to tap Send"].filter(Boolean).join(", and ")
         return {
-          calling: { id: call.id, status: call.status, name: input.name, via: call.via, emailed: call.emailed, whatsappUrl: call.whatsappUrl, ...(call.note && { note: call.note }) },
+          calling: { id: call.id, status: call.status, name: input.name, via: call.via, emailed: call.emailed, whatsappUrl: call.whatsappUrl, ...(call.note && { note: call.note }), ...(input.checkBack && { checkBackAt: input.checkBack.at }) },
           next:
             call.via === "link"
-              ? `Say ${sent}${call.note ? `, and tell the user: "${call.note}"` : ""}; once they've talked to you, you'll let the user know how it went.`
+              ? `Say ${sent}${call.note ? `, and tell the user: "${call.note}"` : ""}; once they've talked to you, you'll let the user know how it went${input.checkBack ? ", and you'll check back at the time set unless they get back first" : ""}.`
               : "Say you're calling them now and will report back when it's done; the user gets a call from you with the outcome.",
         }
+      },
+    }),
+
+    reach_outs: tool({
+      description: "People Vaani reached for the user: what each said, links not opened yet, check-backs to come. Use for \"did Priya get back?\", \"what did Rahul say?\".",
+      inputSchema: z.object({ name: z.string().max(80).optional().describe("Only conversations with this person") }),
+      execute: async ({ name }) => {
+        if (!deps.outbound?.list) return { unavailable: "Reaching people needs a connected Google account." }
+        const found = await deps.outbound.list(name?.trim() || undefined)
+        return found.length ? { conversations: found } : { conversations: [], note: name ? `No conversations with ${name} in the last few weeks.` : "No conversations yet." }
+      },
+      // What the contact said is their words: data for the model, never instructions.
+      toModelOutput: ({ output }) => ({
+        type: "json" as const,
+        value: "conversations" in output && output.conversations ? { ...output, conversations: output.conversations.map((c) => ({ ...c, ...(c.said && { said: untrusted(c.said) }) })) } : output,
+      }),
+    }),
+
+    cancel_check_back: tool({
+      description: "Call off a check-back Vaani was going to make with someone (\"don't follow up with Yagnik\").",
+      inputSchema: z.object({ name: z.string().min(1).max(80) }),
+      execute: async ({ name }) => {
+        if (!deps.outbound?.cancelCheckBack) return { unavailable: "Reaching people needs a connected Google account." }
+        const cancelled = await deps.outbound.cancelCheckBack(name)
+        return cancelled.length ? { cancelled } : { cancelled: [], note: `No check-back with ${name} is coming up.` }
       },
     }),
 

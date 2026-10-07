@@ -10,7 +10,7 @@ import { hitLimit } from "@/lib/db/rate-limit"
 import type { CallBriefingDoc, OutboundCallDoc, OutboundPurpose, PhoneContactDoc, ProposalDoc, SessionDoc, VoiceSetupDoc } from "@/lib/db/schema"
 import { SESSION_TTL_MS } from "@/lib/db/sessions"
 import { findConflicts, findFreeSlots } from "@/lib/scheduling"
-import { addMinutes, minutesBetween, nowLocal } from "@/lib/time"
+import { addMinutes, localToInstant, minutesBetween, nowLocal } from "@/lib/time"
 import { agentsConfigured, AgentsError, getConversation, placeCall, placeSipCall, registerTwilioCall, signedUrl, type Conversation } from "@/lib/voice/eleven-agents"
 import { confirmationMessage, isTalkToken, talkEmail, talkMessage, talkToken, waLink } from "@/lib/voice/whatsapp"
 import { afterDialTwiml, callStatus, conferenceTwiml, dial, scriptToken, sipHandoverTwiml, sorryTwiml, twilioConfig, type TwilioCallStatus } from "@/lib/voice/twilio"
@@ -22,6 +22,7 @@ import { cachedContacts } from "@/lib/db/people"
 import { memoryOwner } from "@/lib/db/memories"
 import { buildDirectory, findPeople } from "@/lib/people/directory"
 import type { CalendarEvent, Contact, Workspace } from "@/lib/workspace/types"
+import type { CheckBackInput, ReachOut } from "@/lib/agent/tools"
 import { apnsConfig, createVoipSender } from "./apns"
 import { ringPhones } from "./calls"
 import { propose } from "./proposals"
@@ -233,6 +234,10 @@ export interface CallInput {
   wantedTime?: string
   /** A short confirmation call: budgeted as such. */
   short?: boolean
+  /** Reach them again later unless they get back first ("check back tomorrow at 11"). */
+  checkBack?: CheckBackInput
+  /** Set by the server only: this conversation checks back on that one. */
+  checksBackOn?: string
 }
 
 interface StartDeps {
@@ -338,6 +343,7 @@ export async function checkReach(db: Db, session: SessionDoc, input: CallInput, 
     if (!input.message.trim()) return { problem: "I need a name and what to tell them." }
     const local = nowLocal(deps.timeZone, deps.now ?? new Date())
     wantedFrom(input, local, await meetingFor(input, deps.workspace, r.name, r.email, local))
+    checkBackFrom(input, local, deps.timeZone)
     if (!link) return { ...(r.phone && { phone: r.phone }) }
     return { ...(r.phone && r.channels.includes("whatsapp") && { phone: r.phone }), ...(r.email && r.channels.includes("email") && { email: r.email }), channels: r.channels, ...(r.note && { note: r.note }) }
   } catch (err) {
@@ -353,6 +359,24 @@ function wantedFrom(input: CallInput, local: string, meeting?: { start: string; 
   if (!start) throw new OutboundError("I need the new time as a date and a time.", 400)
   if (start <= local) throw new OutboundError(`${spokenWhen(start)} has already passed. Which time do you want?`, 400)
   return { start, end: endFor(start, meeting) }
+}
+
+/** A check-back no sooner than this after the request (the link has barely gone), and no later than two weeks. */
+const CHECK_BACK_MIN_AHEAD_MIN = 30
+const CHECK_BACK_MAX_DAYS = 14
+
+/** The check-back the user asked for, checked: a real time, far enough ahead, and something to ask. */
+function checkBackFrom(input: CallInput, local: string, timeZone: string): OutboundCallDoc["checkBack"] {
+  const c = input.checkBack
+  if (!c) return undefined
+  const at = parseProposedTime(c.at)
+  if (!at) throw new OutboundError("I need the time to check back as a date and a time.", 400)
+  if (at <= local) throw new OutboundError(`${spokenWhen(at)} has already passed. When should I check back?`, 400)
+  if (at < addMinutes(local, CHECK_BACK_MIN_AHEAD_MIN)) throw new OutboundError("That's too soon to check back: they'll barely have the message. Pick a time at least half an hour from now.", 400)
+  if (at > addMinutes(local, CHECK_BACK_MAX_DAYS * 24 * 60)) throw new OutboundError("I can check back within the next two weeks. Pick an earlier time.", 400)
+  const ask = (c.ask ?? "").trim().replace(/\s+/g, " ").slice(0, 300)
+  if (ask.length < 5) throw new OutboundError("What should I ask them when I check back?", 400)
+  return { at, dueAt: localToInstant(at, timeZone), ask, onlyIfUnanswered: Boolean(c.onlyIfUnanswered), status: "scheduled" }
 }
 
 /** Vets the request, writes the call, and asks the provider to dial. Throws OutboundError with a sentence she can say. */
@@ -392,6 +416,7 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
   if (!(await hitLimit(db, "outbound-start", session._id, 12, DAY_MS, now.getTime())).ok) throw new OutboundError("That's a lot of calls today. More tomorrow.", 429)
 
   const wanted = wantedFrom(input, local, meeting)
+  const checkBack = checkBackFrom(input, local, deps.timeZone)
   const mayReschedule = Boolean(input.mayReschedule) || input.purpose === "reschedule" || Boolean(wanted)
   let options: { start: string; end: string }[] = []
   if (mayReschedule) {
@@ -414,6 +439,8 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
     mayReschedule,
     options,
     ...(wanted && { wanted }),
+    ...(checkBack && { checkBack }),
+    ...(input.checksBackOn && { checksBackOn: input.checksBackOn }),
     script,
     status: "queued",
     timeZone: deps.timeZone,
@@ -459,11 +486,14 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
     return { ...doc, ...set, status: "calling", startedAt: now }
   } catch (err) {
     const error = err instanceof Error ? err.message : "The call couldn't be placed."
-    await col.updateOne({ _id: doc._id }, { $set: { status: "failed", error: error.slice(0, 300), updatedAt: new Date() } })
+    await col.updateOne({ _id: doc._id }, { $set: { status: "failed", error: error.slice(0, 300), updatedAt: new Date(), ...(doc.checkBack && NOTHING_TO_CHECK) } })
     console.error("[vaani] outbound call failed to start:", error)
     throw new OutboundError(/verified/i.test(error) ? "The phone line can only call numbers verified with it (it's a trial line)." : "The call couldn't be placed right now.", 502)
   }
 }
+
+/** The first message never went: there's nothing to check back on. */
+const NOTHING_TO_CHECK = { "checkBack.status": "skipped", "checkBack.note": "The first message didn't go through, so there's nothing to check back on." }
 
 // ---- The link path: WhatsApp a link, they talk to the agent in the browser ----
 
@@ -511,7 +541,7 @@ async function sendTalkLink(db: Db, doc: OutboundCallDoc, p: { userName: string;
     }
   }
   if (!emailedAt && !whatsappUrl) {
-    await col.updateOne({ _id: doc._id }, { $set: { provider: "link", status: "failed", error: (emailError ?? "Nothing to send it with.").slice(0, 300), updatedAt: new Date() } })
+    await col.updateOne({ _id: doc._id }, { $set: { provider: "link", status: "failed", error: (emailError ?? "Nothing to send it with.").slice(0, 300), updatedAt: new Date(), ...(doc.checkBack && NOTHING_TO_CHECK) } })
     throw new OutboundError(`The email to ${firstName(doc.contact.name)} couldn't be sent right now.`, 502)
   }
   // The email failed but WhatsApp is ready: the link still goes, and the user hears the email didn't.
@@ -809,6 +839,11 @@ async function followThrough(db: Db, claimed: OutboundCallDoc, now: Date): Promi
     return claimed
   }
   const today = nowLocal(claimed.timeZone, now).slice(0, 10)
+  // Replaced by a check-back's fresh link before anyone opened it: that one reports back, not this.
+  if (claimed.supersededBy) {
+    await done()
+    return claimed
+  }
 
   // A confirmation call just reports back; nothing more to decide.
   if (claimed.confirms) {
@@ -871,6 +906,8 @@ async function followThrough(db: Db, claimed: OutboundCallDoc, now: Date): Promi
   }
   const fresh = (await col.findOne({ _id: claimed._id })) ?? claimed
   const lines = callbackFor(fresh, today, { localNow, changeReady })
+  // Checking back: "I checked back with Yagnik.", so it's clear which conversation this is.
+  if (claimed.checksBackOn) lines.say = lines.say.replace(/^I spoke to /, "I checked back with ")
   let callbackId = claimed.followCallbackId
   if (!callbackId) {
     callbackId = await callbackBriefing(db, session, fresh, { ...lines, proposalIds: proposalId ? [proposalId] : [] }, now)
@@ -1051,6 +1088,11 @@ export async function syncCalls(db: Db, opts: { deadline?: number; now?: Date } 
     checked++
     if (after.status !== "calling" && after.status !== "queued") finished++
   }
+  // Check-backs that are due: reaching people again as the user asked.
+  if (!(opts.deadline && Date.now() > opts.deadline)) finished += await runCheckBacks(db, { now, deadline: opts.deadline }).catch((err) => {
+    console.error("[vaani] check-backs failed:", err instanceof Error ? err.message : err)
+    return 0
+  })
   // Settled calls whose follow-through was cut off (the worker died, the database blinked): finish them now.
   for (let i = 0; i < 10; i++) {
     if (opts.deadline && Date.now() > opts.deadline) break
@@ -1064,6 +1106,172 @@ export async function syncCalls(db: Db, opts: { deadline?: number; now?: Date } 
     finished++
   }
   return { checked, finished }
+}
+
+// ---- Checking back later ----
+
+/** How long one worker owns a check-back's start before a sweep may take it over. */
+const CHECK_BACK_LEASE_MS = 2 * 60_000
+/** A conversation still going when its check-back is due: tried again this much later. */
+const CHECK_BACK_RETRY_MIN = 15
+/** Outcomes that answer what was asked (not "couldn't talk" or "no idea how it went"). */
+const ANSWERED = new Set(["agreed", "declined", "reschedule"])
+
+/** Every check-back that's due: claimed one at a time, so two sweeps never reach someone twice. Returns how many were handled. */
+export async function runCheckBacks(db: Db, opts: { now?: Date; deadline?: number } = {}): Promise<number> {
+  const now = opts.now ?? new Date()
+  const col = collections(db).outboundCalls
+  let handled = 0
+  for (let i = 0; i < 5; i++) {
+    if (opts.deadline && Date.now() > opts.deadline) break
+    const call = await col.findOneAndUpdate(
+      { $or: [{ "checkBack.status": "scheduled", "checkBack.dueAt": { $lte: now } }, { "checkBack.status": "starting", "checkBack.leaseUntil": { $lt: now } }] },
+      { $set: { "checkBack.status": "starting", "checkBack.leaseUntil": new Date(now.getTime() + CHECK_BACK_LEASE_MS) } },
+      { sort: { "checkBack.dueAt": 1 }, returnDocument: "after" },
+    )
+    if (!call) break
+    handled++
+    await checkBackOn(db, call, now).catch(async (err) => {
+      console.error("[vaani] check-back failed:", err instanceof Error ? err.message : err)
+      await col.updateOne({ _id: call._id }, { $set: { "checkBack.status": "failed", "checkBack.note": `Something went wrong checking back with ${firstName(call.contact.name)}.`, updatedAt: now }, $unset: { "checkBack.leaseUntil": "" } })
+    })
+  }
+  return handled
+}
+
+/** "Tuesday", or "yesterday" / "earlier today": when the first message went, as it's said. */
+function sentDay(sent: Date, timeZone: string, now: Date): string {
+  const day = nowLocal(timeZone, sent).slice(0, 10)
+  const today = nowLocal(timeZone, now).slice(0, 10)
+  if (day === today) return "earlier today"
+  if (addMinutes(`${day}T00:00`, 24 * 60).slice(0, 10) === today) return "yesterday"
+  return weekdayOf(day)
+}
+
+/**
+ * One check-back that's due. Not when there's nothing left to ask: they emailed the user back or
+ * talked to Vaani again since, or (when the user said "if he doesn't answer") this conversation got
+ * the answer. A link nobody opened is sent again with the question. Never a second time after a crash.
+ */
+async function checkBackOn(db: Db, call: OutboundCallDoc, now: Date): Promise<void> {
+  const col = collections(db).outboundCalls
+  const cb = call.checkBack!
+  const who = firstName(call.contact.name)
+  const finish = (status: NonNullable<OutboundCallDoc["checkBack"]>["status"], extra: { note?: string; callId?: string } = {}) =>
+    col.updateOne({ _id: call._id }, { $set: { "checkBack.status": status, ...(extra.note && { "checkBack.note": extra.note }), ...(extra.callId && { "checkBack.callId": extra.callId }), updatedAt: now }, $unset: { "checkBack.leaseUntil": "" } })
+
+  // A worker that died after reaching them: it's done, never twice.
+  const made = await col.findOne({ checksBackOn: call._id }, { projection: { _id: 1 } })
+  if (made) return void (await finish("sent", { callId: made._id }))
+  const session = await collections(db).sessions.findOne({ _id: call.sessionId, expiresAt: { $gt: now } })
+  if (!session) return void (await finish("skipped", { note: "You were signed out, so I didn't check back." }))
+  const reason = await unavailableReason(db, session)
+  if (reason) {
+    await finish("failed", { note: `I couldn't check back with ${who}: ${reason.replace(/\.$/, "")}.` })
+    await notify(db, session, { title: `Couldn't check back with ${who}`, body: reason, url: "/chat" })
+    return
+  }
+  if (call.status === "failed" && !call.conversationId) return void (await finish("skipped", { note: NOTHING_TO_CHECK["checkBack.note"] }))
+  // Talking right now: a little later, once it's over.
+  if ((call.status === "calling" || call.status === "queued") && call.conversationId) {
+    await col.updateOne({ _id: call._id }, { $set: { "checkBack.status": "scheduled", "checkBack.dueAt": new Date(now.getTime() + CHECK_BACK_RETRY_MIN * 60_000), updatedAt: now }, $unset: { "checkBack.leaseUntil": "" } })
+    return
+  }
+  const talked = call.status === "done" || call.status === "voicemail" || (call.status === "failed" && Boolean(call.outcome && ANSWERED.has(call.outcome.kind)))
+  if (cb.onlyIfUnanswered && talked && call.outcome && ANSWERED.has(call.outcome.kind)) return void (await finish("skipped", { note: `${who} already answered, so I didn't check back.` }))
+
+  const since = call.talk?.sentAt ?? call.startedAt ?? call.createdAt
+  // They talked to Vaani again since (another link, about anything): no need to chase.
+  const reach = [...(call.contact.phone ? [{ "contact.phone": call.contact.phone }] : []), ...(call.contact.email ? [{ "contact.email": call.contact.email }] : [])]
+  const later = reach.length
+    ? await col.findOne({ sessionId: call.sessionId, _id: { $ne: call._id }, createdAt: { $gt: call.createdAt }, status: { $in: ["done", "voicemail"] }, $or: reach }, { projection: { _id: 1 } })
+    : null
+  if (later) return void (await finish("skipped", { note: `${who} talked to me again since, so I didn't check back.` }))
+  const workspace = buildWorkspace(session, call.timeZone)
+  // They emailed the user since the message went: that's them getting back.
+  if (call.contact.email) {
+    const replies = await workspace.listEmails({ query: `from:${call.contact.email} after:${Math.floor(since.getTime() / 1000)}`, limit: 1 }).catch(() => [])
+    if (replies.length) return void (await finish("skipped", { note: `${who} emailed you since ("${replies[0].subject.slice(0, 80)}"), so I didn't check back.` }))
+  }
+
+  const userName = firstName(session.google?.name?.trim() || workspace.owner().name)
+  const local = nowLocal(call.timeZone, now)
+  // Opened and talked through: ask the follow-up. Never opened: the message again, with the question.
+  const message = talked || call.talk?.openedAt
+    ? `Following up on ${userName}'s message from ${sentDay(call.createdAt, call.timeZone, now)} ("${call.message.slice(0, 220)}"): ${cb.ask}`
+    : `${call.message} ${cb.ask}`
+  let next: OutboundCallDoc
+  try {
+    next = await startCall(
+      db,
+      session,
+      {
+        name: call.contact.name,
+        ...(call.contact.phone && { phone: call.contact.phone }),
+        ...(call.contact.email && { email: call.contact.email }),
+        ...(call.talk?.channels?.length && { channels: call.talk.channels }),
+        purpose: "ask",
+        message: message.slice(0, 600),
+        // The meeting it was about, while it's still ahead.
+        ...(call.meeting && call.meeting.end > local && { meetingId: call.meeting.id }),
+        checksBackOn: call._id,
+      },
+      { workspace, timeZone: call.timeZone, now },
+    )
+  } catch (err) {
+    const why = err instanceof OutboundError ? err.message : "It didn't go through."
+    await finish("failed", { note: `I couldn't check back with ${who}: ${why.replace(/\.$/, "")}.` })
+    await notify(db, session, { title: `Couldn't check back with ${who}`, body: why, url: "/chat" })
+    return
+  }
+  await finish("sent", { callId: next._id })
+  // The first link, still unopened: the fresh one replaces it, quietly (no "they didn't open it" call-back).
+  await col.updateOne(
+    { _id: call._id, status: { $in: ["queued", "calling"] }, conversationId: { $exists: false } },
+    { $set: { status: "no_answer", supersededBy: next._id, outcome: { kind: "no_answer" }, endedAt: now, updatedAt: now, "talk.expiresAt": now } },
+  )
+  const pub = publicCall(next)
+  await notify(db, session, {
+    title: `Checking back with ${who}`,
+    body: pub.emailed ? `I emailed ${who} a link to talk to me${pub.whatsappUrl ? ". Tap Send on WhatsApp too" : ""}.` : `Tap Send on WhatsApp so ${who} gets my message.`,
+    url: "/chat",
+  })
+}
+
+/** The user called it off ("don't follow up with Yagnik"): every check-back still to come with them. */
+export async function cancelCheckBacks(db: Db, session: SessionDoc, match: { id?: string; name?: string }, now = new Date()): Promise<{ name: string; at: string }[]> {
+  const col = collections(db).outboundCalls
+  const pending = await col.find({ sessionId: session._id, "checkBack.status": "scheduled", ...(match.id && { _id: match.id }) }).sort({ "checkBack.dueAt": 1 }).limit(20).toArray()
+  const q = match.name?.trim().toLowerCase()
+  const theirs = q ? pending.filter((c) => { const n = c.contact.name.toLowerCase(); return n === q || n.startsWith(`${q} `) || firstName(n) === q || soundsAlike(q, n) >= 0.8 || soundsAlike(q, firstName(n)) >= 0.85 }) : pending
+  const out: { name: string; at: string }[] = []
+  for (const c of theirs) {
+    const r = await col.updateOne({ _id: c._id, "checkBack.status": "scheduled" }, { $set: { "checkBack.status": "cancelled", "checkBack.note": "You called it off.", updatedAt: now } })
+    if (r.modifiedCount) out.push({ name: c.contact.name, at: c.checkBack!.at })
+  }
+  return out
+}
+
+/** Recent conversations for the model: who, what came of it, what they said, and what's still to come. */
+export async function reachOuts(db: Db, session: SessionDoc, name?: string, now = new Date()): Promise<ReachOut[]> {
+  const calls = await collections(db).outboundCalls.find({ sessionId: session._id, createdAt: { $gt: new Date(now.getTime() - 21 * DAY_MS) } }).sort({ createdAt: -1 }).limit(40).toArray()
+  const q = name?.trim().toLowerCase()
+  const theirs = q ? calls.filter((c) => { const n = c.contact.name.toLowerCase(); return n.includes(q) || soundsAlike(q, n) >= 0.8 || soundsAlike(q, firstName(n)) >= 0.85 }) : calls
+  return theirs.slice(0, 8).map((c) => {
+    const pub = publicCall(c)
+    const line = callbackFor(c, nowLocal(c.timeZone, now).slice(0, 10), { localNow: nowLocal(c.timeZone, now) }).say
+    const live = c.status === "queued" || c.status === "calling"
+    return {
+      id: c._id,
+      name: c.contact.name,
+      sent: nowLocal(c.timeZone, c.createdAt).replace("T", " "),
+      message: c.message.slice(0, 200),
+      status: live ? (c.talk?.openedAt ? "talking now" : c.provider === "link" ? "link sent, not opened yet" : "calling") : c.supersededBy ? "replaced by a check-back" : pub.status === "done" ? "talked" : pub.status.replace("_", " "),
+      ...(!live && !c.supersededBy && { outcome: line }),
+      ...((c.outcome?.notes || c.summary) && !live && { said: [c.outcome?.notes, tidySummary(c.summary, c.provider === "link")].filter(Boolean).join(" ").slice(0, 400) }),
+      ...(c.checkBack && { checkBack: { at: c.checkBack.at.replace("T", " "), status: c.checkBack.status === "starting" ? "scheduled" : c.checkBack.status, ...(c.checkBack.note && { note: c.checkBack.note }) } }),
+    }
+  })
 }
 
 /** The post-call webhook's payload, matched to the call by conversation id. */
@@ -1267,6 +1475,12 @@ export function publicCall(c: OutboundCallDoc) {
     whatsappUrl: c.talk?.whatsappUrl && (c.status === "calling" || c.status === "queued") && c.talk.expiresAt.getTime() > Date.now() ? c.talk.whatsappUrl : null,
     /** A channel asked for that didn't go ("No WhatsApp: I don't have a number for Priya."). */
     note: c.talk?.note ?? null,
+    /** Reaching them again later, as asked: when, and what became of it. */
+    checkBack: c.checkBack ? { at: c.checkBack.at, ask: c.checkBack.ask, status: c.checkBack.status === "starting" ? "scheduled" : c.checkBack.status, note: c.checkBack.note ?? null, callId: c.checkBack.callId ?? null } : null,
+    /** This conversation checks back on that one. */
+    checksBackOn: c.checksBackOn ?? null,
+    /** A check-back sent a fresh link before this one was opened. */
+    superseded: Boolean(c.supersededBy),
   }
 }
 

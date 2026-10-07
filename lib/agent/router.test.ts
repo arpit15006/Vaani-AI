@@ -54,6 +54,15 @@ describe("selectTools", () => {
       expect(selectTools(user(text), all), text).toContain("call_contact")
     expect(selectTools(user("What's on my calendar tomorrow?"), all)).not.toContain("call_contact")
   })
+  it("offers what came of reaching someone only when that's the question", () => {
+    const all = [...ALL, "call_contact", "reach_outs", "cancel_check_back"]
+    for (const text of ["Did Yagnik get back to me?", "What did Rahul say?", "Has Priya replied yet?", "Don't follow up with Yagnik", "Did he open the link you sent?", "Yagnik ka jawab aaya?"])
+      expect(selectTools(user(text), all), text).toContain("reach_outs")
+    expect(selectTools(user("यगनिक का जवाब आया क्या?"), all)).toContain("reach_outs")
+    for (const text of ["Reply to Rahul's email", "What's on my calendar tomorrow?", "Tell Priya I'm running late"]) expect(selectTools(user(text), all), text).not.toContain("reach_outs")
+    // Asking for a follow-up later is still reaching out.
+    expect(selectTools(user("Tell Yagnik the build is pushed and check back tomorrow at 11"), all)).toContain("call_contact")
+  })
   it("keeps tools the conversation already used, and offers everything for Indic scripts", () => {
     const msgs: VaaniUIMessage[] = [...user("ok"), { id: "a", role: "assistant", parts: [{ type: "tool-meeting_prep", toolCallId: "c", state: "output-available", input: {}, output: {} } as never] }, ...user("thanks")]
     expect(selectTools(msgs, ALL)).toContain("meeting_prep")

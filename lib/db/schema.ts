@@ -153,6 +153,41 @@ export interface PushSubDoc {
   expiresAt: Date
 }
 
+export type NoticeKind = "reply" | "reach_out" | "promise" | "checkin" | "place"
+
+/** Something Vaani told the user on her own; _id is "<sessionId>:<kind>:<key>", so each is told once. */
+export interface NoticeDoc {
+  _id: string
+  sessionId: string
+  kind: NoticeKind
+  title: string
+  body: string
+  url?: string
+  createdAt: Date
+  expiresAt: Date
+}
+
+/** An email Vaani sent for the user, waiting for the person to write back; _id is "<sessionId>:<sentId>:<address>". */
+export interface AwaitReplyDoc {
+  _id: string
+  sessionId: string
+  account?: string
+  /** The recipient's address, lower case. */
+  to: string
+  name: string
+  subject: string
+  sentAt: Date
+  /** The talk link this email carried. */
+  callId?: string
+  status: "waiting" | "replied" | "expired"
+  /** `receivedAt`: local, as Gmail shows it; `at`: the same instant. */
+  reply?: { emailId: string; subject: string; summary: string; receivedAt: string; at: Date }
+  /** Auto-replies already passed on. */
+  seen?: string[]
+  checkedAt?: Date
+  expiresAt: Date
+}
+
 /** One row per notification ever sent; the unique _id makes every reminder exactly-once. */
 export interface PushLogDoc {
   _id: string
@@ -320,7 +355,7 @@ export interface CallFollowUps {
 
 /** Something that needs the user's attention today, for the cards on the call screen. */
 export interface AttentionItem {
-  kind: "urgent" | "meeting_email" | "clash" | "soon" | "back_to_back" | "approval" | "phishing"
+  kind: "urgent" | "meeting_email" | "clash" | "soon" | "back_to_back" | "approval" | "phishing" | "reply" | "promise"
   title: string
   detail: string
 }
@@ -496,6 +531,29 @@ export interface OutboundCallDoc {
   }
   /** The call this one confirms the outcome of (a short "it's moved" call). */
   confirms?: string
+  /**
+   * Reaching them again later, as the user asked ("check back tomorrow at 11 if he hasn't got back"):
+   * `at` local, `dueAt` the same instant in UTC. `onlyIfUnanswered`: not when this conversation already
+   * got an answer. Skipped when they've emailed or talked to Vaani since; `note` says why, for the user.
+   */
+  checkBack?: {
+    at: string
+    dueAt: Date
+    ask: string
+    onlyIfUnanswered: boolean
+    status: "scheduled" | "starting" | "sent" | "skipped" | "cancelled" | "failed"
+    /** A worker owns the start until then (a crashed one's claim runs out). */
+    leaseUntil?: Date
+    /** The conversation that checks back. */
+    callId?: string
+    note?: string
+  }
+  /** This conversation checks back on an earlier one (its id). */
+  checksBackOn?: string
+  /** A check-back sent a fresh link before this one was opened: settled quietly, no call-back. */
+  supersededBy?: string
+  /** They answered the link's email by writing back. */
+  emailReply?: { emailId: string; subject: string; summary: string; receivedAt: string; at: Date }
   /** check_time requests on this call (capped). */
   timeChecks?: number
   /** Settled, but the call-back, change and notification aren't made yet: a sweep finishes them if the first worker died. */

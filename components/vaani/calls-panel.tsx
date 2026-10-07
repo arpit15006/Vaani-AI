@@ -32,6 +32,12 @@ interface PublicCall {
   emailed?: boolean
   /** WhatsApp with the message filled in, for you to send. */
   whatsappUrl?: string | null
+  /** Reaching them again later, as you asked. */
+  checkBack?: { at: string; ask: string; status: "scheduled" | "sent" | "skipped" | "cancelled" | "failed"; note: string | null; callId: string | null } | null
+  /** This conversation checks back on an earlier one. */
+  checksBackOn?: string | null
+  /** A check-back sent a fresh link before this one was opened. */
+  superseded?: boolean
   confirms: string | null
   error: string | null
   createdAt: string
@@ -131,7 +137,41 @@ function Transcript({ turns, name }: { turns: PublicCall["transcript"]; name: st
   )
 }
 
-function CallRow({ call }: { call: PublicCall }) {
+/** The check-back still to come (with a way to call it off), or what became of it. */
+function CheckBackLine({ call, onChange }: { call: PublicCall; onChange: (c: PublicCall) => void }) {
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const cb = call.checkBack
+  if (!cb) return null
+  if (cb.status === "sent") return <p className="text-xs text-muted-foreground">Checked back {formatTime(cb.at)}.</p>
+  if (cb.status !== "scheduled") return cb.note ? <p className="text-xs text-muted-foreground">{cb.note}</p> : null
+  async function cancel() {
+    setBusy(true)
+    setFailed(false)
+    const res = await fetch(`/api/voice/calls/${encodeURIComponent(call.id)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "cancel_check_back" }) }).catch(() => null)
+    setBusy(false)
+    if (res?.ok) onChange((await res.json()) as PublicCall)
+    else setFailed(true)
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-muted/30 px-3 py-1.5 text-xs">
+      <span className="min-w-0 flex-1">
+        Checks back {formatTime(cb.at)} unless {call.contact.name.split(" ")[0]} gets back first: &ldquo;{cb.ask}&rdquo;
+      </span>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => void cancel()}
+        className="inline-flex min-h-9 items-center rounded-full px-3 font-medium text-muted-foreground hover:bg-muted hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-60"
+      >
+        {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : "Cancel"}
+      </button>
+      {failed && <span role="alert" className="w-full text-destructive">Couldn&apos;t cancel it. Try again.</span>}
+    </div>
+  )
+}
+
+function CallRow({ call, onChange }: { call: PublicCall; onChange: (c: PublicCall) => void }) {
   const running = isRunning(call)
   // A link waits to be opened, then they're talking: no "Calling…".
   const linkChip =
@@ -139,7 +179,9 @@ function CallRow({ call }: { call: PublicCall }) {
       ? null
       : running
         ? { ...STATUS_CHIP.calling, text: call.openedAt ? "Talking…" : "Link sent" }
-        : call.status === "no_answer"
+        : call.superseded
+          ? { ...STATUS_CHIP.no_answer, text: "Sent again" }
+          : call.status === "no_answer"
           ? { ...STATUS_CHIP.no_answer, text: "Not opened" }
           : call.status === "done"
             ? { ...STATUS_CHIP.done, text: "Talked" }
@@ -161,6 +203,7 @@ function CallRow({ call }: { call: PublicCall }) {
             <span className="truncate">{call.contact.name}</span>
           </p>
           <p className="text-xs text-muted-foreground">
+            {call.checksBackOn ? "Checking back · " : ""}
             {ago(call.startedAt ?? call.createdAt)}
             {call.durationSecs ? ` · ${Math.max(1, Math.round(call.durationSecs / 60))} min` : ""}
             {call.meeting ? ` · ${call.meeting.title}` : ""}
@@ -173,6 +216,8 @@ function CallRow({ call }: { call: PublicCall }) {
       </div>
       {running ? (
         <p className="line-clamp-2 text-xs text-muted-foreground">&ldquo;{call.message}&rdquo;</p>
+      ) : call.superseded ? (
+        <p className="text-xs text-muted-foreground">Not opened, so the check-back sent it again.</p>
       ) : (
         line && <p className={cn("text-xs", call.status === "failed" ? "text-destructive" : "text-foreground")}>{line}</p>
       )}
@@ -191,6 +236,7 @@ function CallRow({ call }: { call: PublicCall }) {
       {call.followUp?.status === "told" && !call.followUp.whatsappUrl && (
         <p className="text-xs text-muted-foreground">{call.contact.name} has been told{call.followUp.toldBy === "call" ? " by phone" : call.followUp.toldBy === "email" ? " by email" : call.followUp.toldBy === "whatsapp" ? " on WhatsApp" : ""}.</p>
       )}
+      <CheckBackLine call={call} onChange={onChange} />
       <Transcript turns={call.transcript} name={call.contact.name} />
     </li>
   )
@@ -468,7 +514,7 @@ export function CallsPanel({ version = 0 }: { version?: number }) {
         ) : (
           <ul className="space-y-2">
             {calls.map((c) => (
-              <CallRow key={c.id} call={c} />
+              <CallRow key={c.id} call={c} onChange={(fresh) => setOverview((prev) => (prev ? { ...prev, calls: prev.calls.map((x) => (x.id === fresh.id ? fresh : x)) } : prev))} />
             ))}
           </ul>
         )}

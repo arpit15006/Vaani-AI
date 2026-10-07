@@ -12,6 +12,8 @@ export const TOOL_LABELS: Record<string, string> = {
   find_contact: "Find contact",
   send_email: "Send email",
   call_contact: "Reach out",
+  reach_outs: "Checked conversations",
+  cancel_check_back: "Called off a check-back",
   get_weather: "Checked weather",
   web_search: "Searched the web",
   remember: "Saved to memory",

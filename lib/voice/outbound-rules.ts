@@ -201,8 +201,11 @@ export function callbackFor(
       return { say: `I couldn't get through to ${who}; the call didn't connect. Want me to try again?` }
     case "message_left":
       return { say: `${who} didn't pick up, so I left the message on their voicemail.${notes}` }
-    case "agreed":
-      return { say: `I spoke to ${who}. ${call.meeting ? "They're all set for it." : "They've got the message."}${notes}` }
+    case "agreed": {
+      // A question's answer is in the notes; with none, "agreed" is a yes.
+      const said = call.meeting ? " They're all set for it." : call.purpose === "ask" ? (notes ? "" : " They said yes.") : " They've got the message."
+      return { say: `I spoke to ${who}.${said}${notes}` }
+    }
     case "declined":
       return call.meeting ? { say: `I spoke to ${who}. They can't make the ${call.meeting.title}.${notes} Want me to find another time?` } : { say: `I spoke to ${who}. They said no.${notes}` }
     case "callback_later":

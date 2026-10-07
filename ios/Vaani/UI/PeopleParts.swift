@@ -113,6 +113,73 @@ struct ChangeApproval: View {
     }
 }
 
+/// The check-back you asked for: when she'll reach them again (and a way to call it off), or what became of it.
+struct CheckBackCard: View {
+    @Environment(AppState.self) private var app
+    let call: OutboundCall
+    let checkBack: OutboundCall.CheckBack
+    @State private var busy = false
+    @State private var problem: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            switch checkBack.status {
+            case "scheduled":
+                Label("Checks back \(OutboundCall.spoken(local: checkBack.at))", systemImage: "arrow.uturn.backward.circle")
+                    .font(Theme.sans(15, .semibold))
+                    .foregroundStyle(Theme.text)
+                Text("Unless \(call.contact.firstName) gets back first. She'll ask: \u{201C}\(checkBack.ask)\u{201D}")
+                    .font(Theme.sans(13))
+                    .foregroundStyle(Theme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(role: .destructive) { cancel() } label: {
+                    Group {
+                        if busy { ProgressView().controlSize(.small) } else { Text("Don't Check Back") }
+                    }
+                    .font(Theme.sans(14, .semibold))
+                    .frame(minHeight: 44)
+                    .padding(.horizontal, 14)
+                    .contentShape(Capsule())
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                }
+                .pressable()
+                .disabled(busy)
+                .accessibilityHint("Calls off reaching \(call.contact.firstName) again")
+            case "sent":
+                Label("Checked back \(OutboundCall.spoken(local: checkBack.at))", systemImage: "arrow.uturn.backward.circle")
+                    .font(Theme.sans(13))
+                    .foregroundStyle(Theme.secondary)
+            default:
+                if let note = OutboundCall.plainSentence(checkBack.note) {
+                    Label(note, systemImage: "arrow.uturn.backward.circle").font(Theme.sans(13)).foregroundStyle(Theme.secondary)
+                }
+            }
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill").font(Theme.sans(13)).foregroundStyle(Theme.attention)
+            }
+        }
+        .padding(checkBack.status == "scheduled" ? 14 : 0)
+        .background {
+            if checkBack.status == "scheduled" { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.raised) }
+        }
+    }
+
+    private func cancel() {
+        guard !busy else { return }
+        busy = true
+        problem = nil
+        Task {
+            defer { busy = false }
+            do {
+                _ = try await app.api.cancelCheckBack(call.id)
+                await app.loadVoice()
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
+    }
+}
+
 /// One conversation: who, how it's going, and what came of it.
 struct OutboundCallRow: View {
     let call: OutboundCall
@@ -133,6 +200,12 @@ struct OutboundCallRow: View {
                     Text(call.statusLabel).font(Theme.sans(13, .medium)).foregroundStyle(call.isLive ? Theme.live : Theme.secondary)
                 }
                 Text(call.outcomeLine).font(Theme.sans(13)).foregroundStyle(Theme.secondary).rowLineLimit()
+                if let cb = call.checkBack, cb.status == "scheduled" {
+                    Label("Checks back \(OutboundCall.spoken(local: cb.at))", systemImage: "arrow.uturn.backward")
+                        .font(Theme.sans(12, .medium))
+                        .foregroundStyle(Theme.live)
+                        .rowLineLimit()
+                }
             }
             Spacer()
             if let when = call.created {
@@ -146,7 +219,7 @@ struct OutboundCallRow: View {
         .padding(.vertical, 10)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(call.contact.name), \(call.isLink ? "by link" : "by phone"), \(call.statusLabel). \(call.outcomeLine)")
+        .accessibilityLabel("\(call.contact.name), \(call.isLink ? "by link" : "by phone"), \(call.statusLabel). \(call.outcomeLine)\(call.checkBack?.status == "scheduled" ? ". Checks back \(OutboundCall.spoken(local: call.checkBack!.at))" : "")")
     }
 }
 
@@ -279,6 +352,9 @@ struct OutboundCallDetail: View {
                             .font(Theme.sans(13))
                             .foregroundStyle(free ? Theme.answer : Theme.attention)
                     }
+                    if let cb = call.checkBack {
+                        CheckBackCard(call: call, checkBack: cb)
+                    }
                     if call.awaitsYes {
                         ChangeApproval(call: call)
                     } else if let note = call.followUp?.note {
@@ -334,6 +410,7 @@ struct OutboundCallDetail: View {
         if let when = call.started ?? call.created { parts.append(when.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())) }
         parts.append(call.isLink ? "By link" : call.contact.shown)
         if let secs = call.durationSecs, secs > 0 { parts.append(Duration.seconds(secs).formatted(.time(pattern: .minuteSecond))) }
+        if call.checksBackOn != nil { parts.append("Checking back") }
         return parts.joined(separator: " · ")
     }
 }

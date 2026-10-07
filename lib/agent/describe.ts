@@ -69,9 +69,14 @@ export function describeProposal(
       const about = eventTitle ? ` about "${eventTitle}"${when}` : ""
       // The day it resolved to, so a "tomorrow" said after midnight is the user's to catch here.
       const wantedAt = s(input.wantedTime).replace("T", " ").slice(0, 16)
-      const weekday = /^\d{4}-\d{2}-\d{2}/.test(wantedAt) ? `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(`${wantedAt.slice(0, 10)}T12:00:00Z`).getUTCDay()]} ` : ""
+      const weekdayOf = (at: string) => (/^\d{4}-\d{2}-\d{2}/.test(at) ? `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(`${at.slice(0, 10)}T12:00:00Z`).getUTCDay()]} ` : "")
+      const weekday = weekdayOf(wantedAt)
       const wanted = wantedAt ? `, asking for ${weekday}${wantedAt}` : ""
-      return `Reach out to ${s(input.name)}${reach ? ` (${reach})` : ""}${about}${wanted} ${by ? `by ${by} ` : ""}and say: "${s(input.message).slice(0, 160)}${s(input.message).length > 160 ? "…" : ""}"`
+      // The follow-up she'll make by herself later: on the card, so the user agrees to it here.
+      const cb = input.checkBack as { at?: unknown; ask?: unknown; onlyIfUnanswered?: unknown } | undefined
+      const cbAt = s(cb?.at).replace("T", " ").slice(0, 16)
+      const checkBack = cb && cbAt ? `; checks back on ${weekdayOf(cbAt)}${cbAt} ${cb.onlyIfUnanswered ? "if there's no answer" : `unless ${s(input.name).split(" ")[0]} gets back first`}, asking: "${s(cb.ask).slice(0, 120)}"` : ""
+      return `Reach out to ${s(input.name)}${reach ? ` (${reach})` : ""}${about}${wanted} ${by ? `by ${by} ` : ""}and say: "${s(input.message).slice(0, 160)}${s(input.message).length > 160 ? "…" : ""}"${checkBack}`
     }
   }
 }
@@ -95,6 +100,8 @@ const spokenClock = (hhmm: string) => {
  */
 export function spokenSummary(summary: string, opts: { voice: boolean }): string {
   let out = summary
+    // "Thu 2026-10-08" on the card: the spoken date names the day itself.
+    .replace(/\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?=\d{4}-\d{2}-\d{2})/g, "")
     .replace(/(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/g, (_m, d: string, t: string) => `${spokenDay(d)} at ${spokenClock(t)}`)
     .replace(/(\d{4}-\d{2}-\d{2}) at (\d{2}:\d{2})/g, (_m, d: string, t: string) => `${spokenDay(d)} at ${spokenClock(t)}`)
     .replace(/\b(\d{4}-\d{2}-\d{2})\b/g, (_m, d: string) => spokenDay(d))

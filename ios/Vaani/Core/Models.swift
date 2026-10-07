@@ -400,6 +400,22 @@ nonisolated struct OutboundCall: Codable, Equatable, Identifiable, Sendable {
     /// A way of reaching them that was asked for but didn't go ("No WhatsApp: I don't have a number for Priya.").
     var note: String? = nil
 
+    /// Reaching them again later, as you asked ("check back tomorrow at 11 if he hasn't got back").
+    struct CheckBack: Codable, Equatable, Sendable {
+        /// Local "2026-10-08T11:00".
+        let at: String
+        let ask: String
+        /// "scheduled", "sent", "skipped", "cancelled" or "failed".
+        let status: String
+        var note: String? = nil
+        var callId: String? = nil
+    }
+    var checkBack: CheckBack? = nil
+    /// This conversation checks back on an earlier one.
+    var checksBackOn: String? = nil
+    /// A check-back sent a fresh link before this one was opened.
+    var superseded: Bool? = nil
+
     /// Still on the line, or about to be: worth polling.
     var isLive: Bool { status == "queued" || status == "calling" }
     /// A WhatsApp or email link they open to talk to Vaani in the browser (not a phone call).
@@ -418,7 +434,8 @@ nonisolated struct OutboundCall: Codable, Equatable, Identifiable, Sendable {
     /// How it's going, in plain words.
     var statusLabel: String {
         if isLink {
-            if isLive { return openedAt == nil ? "Link sent" : "Talking…" }
+            if isLive { return openedAt == nil ? (checksBackOn == nil ? "Link sent" : "Checking back") : "Talking…" }
+            if superseded == true { return "Sent again" }
             if status == "no_answer" { return "Not opened" }
         }
         return switch status {
@@ -469,6 +486,7 @@ nonisolated struct OutboundCall: Codable, Equatable, Identifiable, Sendable {
     /// One line on what came of the call.
     var outcomeLine: String {
         if isLive { return script.says }
+        if superseded == true { return "Not opened, so the check-back sent it again" }
         switch outcome?.kind {
         case "agreed": return "They're fine with it"
         case "reschedule": return outcome?.proposedStart.map { "Asked for \(Self.spoken(local: $0))" } ?? "Asked to move it"

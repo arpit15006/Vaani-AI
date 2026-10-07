@@ -1,5 +1,5 @@
 import { MongoClient, type Db, type MongoClientOptions } from "mongodb"
-import type { ActionDoc, CallBriefingDoc, OutboundCallDoc, PhoneContactDoc, VoiceSetupDoc, CallSettingsDoc, ChatDoc, ContactsDoc, DeviceTokenDoc, EvalRunDoc, MemoryDoc, NameAliasDoc, BriefDoc, McpTokenDoc, PairCodeDoc, ProposalDoc, PushLogDoc, PushSubDoc, RoutineDoc, TriageDoc, RateLimitDoc, RunDoc, SessionDoc, ToolCacheDoc, TtsAudioDoc } from "./schema"
+import type { ActionDoc, AwaitReplyDoc, NoticeDoc, CallBriefingDoc, OutboundCallDoc, PhoneContactDoc, VoiceSetupDoc, CallSettingsDoc, ChatDoc, ContactsDoc, DeviceTokenDoc, EvalRunDoc, MemoryDoc, NameAliasDoc, BriefDoc, McpTokenDoc, PairCodeDoc, ProposalDoc, PushLogDoc, PushSubDoc, RoutineDoc, TriageDoc, RateLimitDoc, RunDoc, SessionDoc, ToolCacheDoc, TtsAudioDoc } from "./schema"
 
 // One client per server instance. In dev, HMR re-evaluates modules, so the
 // client lives on globalThis to avoid leaking connections on every edit.
@@ -41,6 +41,8 @@ export function collections(db: Db) {
     evalRuns: db.collection<EvalRunDoc>("eval_runs"),
     pushSubs: db.collection<PushSubDoc>("push_subs"),
     pushLog: db.collection<PushLogDoc>("push_log"),
+    notices: db.collection<NoticeDoc>("notices"),
+    awaitingReplies: db.collection<AwaitReplyDoc>("awaiting_replies"),
     proposals: db.collection<ProposalDoc>("proposals"),
     routines: db.collection<RoutineDoc>("routines"),
     triage: db.collection<TriageDoc>("triage"),
@@ -114,6 +116,12 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.outboundCalls.createIndex({ "talk.token": 1 }, { sparse: true }),
     c.outboundCalls.createIndex({ followLease: 1 }, { sparse: true }),
     c.outboundCalls.createIndex({ callSid: 1 }, { sparse: true }),
+    c.outboundCalls.createIndex({ "checkBack.status": 1, "checkBack.dueAt": 1 }, { sparse: true }),
+    c.notices.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    c.notices.createIndex({ sessionId: 1, createdAt: -1 }),
+    c.awaitingReplies.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    c.awaitingReplies.createIndex({ status: 1, checkedAt: 1 }),
+    c.awaitingReplies.createIndex({ sessionId: 1, status: 1, sentAt: 1 }),
   ])
 }
 

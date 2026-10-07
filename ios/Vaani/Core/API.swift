@@ -237,6 +237,12 @@ struct VaaniAPI: Sendable {
         try await request("GET", "api/voice/calls/\(id)", timeout: 15)
     }
 
+    /// Calls off reaching them again later.
+    func cancelCheckBack(_ id: String) async throws -> OutboundCall {
+        struct Body: Encodable { let action = "cancel_check_back" }
+        return try await request("POST", "api/voice/calls/\(id)", body: Body(), timeout: 15)
+    }
+
     /// The people she may call.
     func phoneContacts() async throws -> [PhoneContact] {
         let out: PhoneContacts = try await request("GET", "api/voice/contacts", timeout: 15)

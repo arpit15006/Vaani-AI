@@ -64,10 +64,16 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(prep|prepare|brief(ing)?|ready for|get ready|context for|before (my|the) (meeting|call|review|1:1))\b/i,
     devanagari: /तैयारी|तैयार कर|तयारी|प्रेप|ब्रीफ/,
   },
+  // What came of reaching someone: "did Priya get back?", "what did Rahul say?", "don't follow up with him".
+  {
+    tools: ["reach_outs", "cancel_check_back"],
+    when: /\b(get back|got back|gets back|heard back|hear back|replied|responded|answered|what did \w+ (say|tell|reply|answer)|did \w+ (say|reply|answer|respond|open|see|read|get)|check(ed|ing)? back|follow(ed|ing)?[ -]?up|conversations?|talk links?|links? (i|you|she|vaani) sent|reached out|kya (bola|kaha)|jawab (aaya|diya|bheja))\b/i,
+    devanagari: /जवाब|क्या (बोला|कहा)|बताया|फॉलो|चेक बैक|लिंक|उत्तर|काय (म्हणाला|म्हणाली)/,
+  },
   // Reaching someone for the user (a talk link by email or WhatsApp).
   {
     tools: ["call_contact"],
-    when: /\b(remind\w*|tell|ask|let (him|her|them|\w+) know|message|msg|text|whatsapp|reach( out)?|contact|call|talk to|speak to|ping|inform|follow ?up|check with|pass (it|this|that) on|batao|bata do|bol\w*|puch\w*|yaad dila\w*)\b/i,
+    when: /\b(remind\w*|tell|ask|let (him|her|them|\w+) know|message|msg|text|whatsapp|reach( out)?|contact|call|talk to|speak to|ping|inform|follow ?up|check with|check(ing)? back|pass (it|this|that) on|batao|bata do|bol\w*|puch\w*|yaad dila\w*)\b/i,
     devanagari: /बता|बोल|कह|पूछ|याद दिला|मैसेज|मेसेज|संदेश|व्हाट्स|वॉट्स|कॉल|फ़ोन|फोन|संपर्क|सांग|विचार|कळव|आठवण/,
   },
 ]
