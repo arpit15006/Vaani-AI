@@ -70,6 +70,8 @@ export interface CallFacts {
   unreadAtLeast: boolean
   /** Nothing unread: the latest emails, newest first, so the inbox section still says something useful. */
   recap: { from: string; subject: string; when: string }[]
+  /** People who wrote back to emails Vaani sent for the user since the last call. */
+  replies: { name: string; subject: string; summary: string }[]
 }
 
 export interface FactsInput {
@@ -92,6 +94,8 @@ export interface FactsInput {
   unreadCapped?: boolean
   /** Google said the connection has expired. */
   reconnect?: boolean
+  /** People who wrote back to emails Vaani sent (their own words, untrusted). */
+  replies?: { name: string; subject: string; summary: string }[]
 }
 
 /** All day, or long enough (or started earlier) that it isn't a meeting at a time today. */
@@ -241,6 +245,7 @@ export function buildCallFacts(i: FactsInput): CallFacts {
     ...(i.reconnect && { reconnect: true }),
     unreadAtLeast: Boolean(i.unreadCapped) && emails.length > 0,
     recap: emails.length === 0 ? (i.recent ?? []).slice(0, 3).map((m) => ({ from: displayName(m.from), subject: spoken(m.subject) || "no subject", when: spokenWhen(m.receivedAt, date) })) : [],
+    replies: (i.replies ?? []).slice(0, 3).map((r) => ({ name: spoken(r.name).split(" ")[0] || "Someone", subject: spoken(r.subject).replace(/^(re|fwd?):\s*/i, "") || "your email", summary: spoken(r.summary).replace(/[.\s]+$/, "") })),
   }
   facts.attention = attentionFor(facts, timed)
   return facts
@@ -266,6 +271,8 @@ export function attentionFor(f: CallFacts, timed: CalendarEvent[]): AttentionIte
   for (const m of f.emails) {
     if (m.category === "urgent" && !seen.has(m.id)) items.push({ rank: 2, kind: "urgent", title: `Urgent from ${m.from}`, detail: `${m.from}: ${m.summary.replace(/[.\s]+$/, "")}.` })
   }
+  // Someone answered what Vaani sent for the user: what they said, once.
+  for (const r of f.replies) items.push({ rank: 2.5, kind: "reply", title: `${r.name} replied`, detail: `${r.name} replied about ${r.subject}: ${r.summary}.` })
   const first = f.events.find((e) => e.start >= f.callAt)
   if (first && minutesBetween(f.callAt, first.start) <= 60) {
     const which = f.earlier > 0 || f.events[0] !== first ? "next" : "first"

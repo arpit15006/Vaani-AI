@@ -33,6 +33,8 @@ struct VaaniApp: App {
         .backgroundTask(.appRefresh(AppState.prefetchTask)) {
             await app.replanIfStale()
             await app.downloadBriefingIfDue()
+            // News since the last look ("Yagnik replied"), shown as notifications.
+            await app.loadNotices()
             await app.scheduleBriefingDownload()
         }
     }

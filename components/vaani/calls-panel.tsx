@@ -38,6 +38,8 @@ interface PublicCall {
   checksBackOn?: string | null
   /** A check-back sent a fresh link before this one was opened. */
   superseded?: boolean
+  /** They wrote back to the link's email instead (or as well). */
+  emailReply?: { subject: string; summary: string; receivedAt: string } | null
   confirms: string | null
   error: string | null
   createdAt: string
@@ -235,6 +237,11 @@ function CallRow({ call, onChange }: { call: PublicCall; onChange: (c: PublicCal
       {call.followUp?.note && <p className="text-xs text-amber-800 dark:text-amber-200">{call.followUp.note}</p>}
       {call.followUp?.status === "told" && !call.followUp.whatsappUrl && (
         <p className="text-xs text-muted-foreground">{call.contact.name} has been told{call.followUp.toldBy === "call" ? " by phone" : call.followUp.toldBy === "email" ? " by email" : call.followUp.toldBy === "whatsapp" ? " on WhatsApp" : ""}.</p>
+      )}
+      {call.emailReply && (
+        <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-3 py-1.5 text-xs text-emerald-800 dark:text-emerald-200">
+          Wrote back by email, {formatTime(call.emailReply.receivedAt)}: {call.emailReply.summary}
+        </p>
       )}
       <CheckBackLine call={call} onChange={onChange} />
       <Transcript turns={call.transcript} name={call.contact.name} />

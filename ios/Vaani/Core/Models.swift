@@ -57,6 +57,8 @@ nonisolated struct Briefing: Codable, Equatable, Sendable {
             case "back_to_back": "arrow.left.and.right"
             case "approval": "checkmark.seal"
             case "phishing": "exclamationmark.shield.fill"
+            case "reply": "arrowshape.turn.up.left.fill"
+            case "promise": "hand.raised.fill"
             default: "sparkle"
             }
         }
@@ -416,6 +418,15 @@ nonisolated struct OutboundCall: Codable, Equatable, Identifiable, Sendable {
     /// A check-back sent a fresh link before this one was opened.
     var superseded: Bool? = nil
 
+    /// They wrote back to the link's email: what they said.
+    struct EmailReply: Codable, Equatable, Sendable {
+        let subject: String
+        let summary: String
+        /// Local "2026-10-08T09:12".
+        let receivedAt: String
+    }
+    var emailReply: EmailReply? = nil
+
     /// Still on the line, or about to be: worth polling.
     var isLive: Bool { status == "queued" || status == "calling" }
     /// A WhatsApp or email link they open to talk to Vaani in the browser (not a phone call).
@@ -560,4 +571,34 @@ nonisolated struct ContactsAdded: Codable, Sendable {
 
 nonisolated struct PhoneContacts: Codable, Sendable {
     let contacts: [PhoneContact]
+}
+
+/// Something Vaani told you on her own ("Yagnik replied", "Checking back with Priya"): shown as a
+/// notification when the app fetches it, and on Today for a few days.
+nonisolated struct Notice: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    /// "reply", "reach_out", "promise", "checkin" or "place".
+    let kind: String
+    let title: String
+    let body: String
+    var url: String? = nil
+    /// When it was made (ISO 8601).
+    let at: String
+
+    var date: Date? { OutboundCall.parse(iso: at) }
+
+    var symbol: String {
+        switch kind {
+        case "reply": "arrowshape.turn.up.left.fill"
+        case "reach_out": "person.wave.2.fill"
+        case "promise": "hand.raised.fill"
+        case "checkin": "bubble.left.and.text.bubble.right.fill"
+        case "place": "mappin.circle.fill"
+        default: "bell.fill"
+        }
+    }
+}
+
+nonisolated struct Notices: Codable, Sendable {
+    let notices: [Notice]
 }

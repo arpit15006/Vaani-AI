@@ -237,6 +237,13 @@ struct VaaniAPI: Sendable {
         try await request("GET", "api/voice/calls/\(id)", timeout: 15)
     }
 
+    /// What Vaani told you lately on her own, newest first (`since`: only newer ones).
+    func notices(since: Date?) async throws -> [Notice] {
+        let query = since.map { [URLQueryItem(name: "since", value: ISO8601DateFormatter().string(from: $0))] } ?? []
+        let out: Notices = try await request("GET", "api/notices", query: query, timeout: 15)
+        return out.notices
+    }
+
     /// Calls off reaching them again later.
     func cancelCheckBack(_ id: String) async throws -> OutboundCall {
         struct Body: Encodable { let action = "cancel_check_back" }

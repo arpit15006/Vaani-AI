@@ -167,6 +167,12 @@ describe("asking for a check-back", () => {
     expect(publicCall(await callOf(c._id)).checkBack).toEqual({ at: "2026-10-02T11:00", ask: ASK.ask, status: "scheduled", note: null, callId: null })
   })
 
+  it("the link's email is followed for a reply (the person may answer by writing back)", async () => {
+    const me = await owner()
+    const c = await link(me)
+    expect(await collections(db).awaitingReplies.findOne({ callId: c._id })).toMatchObject({ to: YAGNIK.email, name: "Yagnik Shah", status: "waiting" })
+  })
+
   it("isn't kept when the first message never went", async () => {
     const me = await owner()
     const ws = await wsOf(me)

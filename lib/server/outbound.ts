@@ -26,7 +26,8 @@ import type { CheckBackInput, ReachOut } from "@/lib/agent/tools"
 import { apnsConfig, createVoipSender } from "./apns"
 import { ringPhones } from "./calls"
 import { propose } from "./proposals"
-import { pushConfigured, sendToSession } from "./push"
+import { notice } from "./notices"
+import { trackReply } from "./replies"
 import { modeOf } from "./session-payload"
 import { buildWorkspace } from "./workspace"
 
@@ -470,7 +471,7 @@ export async function startCall(db: Db, session: SessionDoc, input: CallInput, d
   })
   // What the agent reads at the start of the call, kept so the SIP path can hand it over when ElevenLabs asks.
   await col.updateOne({ _id: doc._id }, { $set: { initiation: { variables, override } } })
-  if (line.kind === "link") return sendTalkLink(db, { ...doc, initiation: { variables, override } }, { userName: owner.name, today, baseUrl: setup.baseUrl, now, channels, note, workspace: deps.workspace })
+  if (line.kind === "link") return sendTalkLink(db, { ...doc, initiation: { variables, override } }, { session, userName: owner.name, today, baseUrl: setup.baseUrl, now, channels, note, workspace: deps.workspace })
   try {
     let set: Partial<OutboundCallDoc>
     if (line.kind === "eleven") {
@@ -519,7 +520,7 @@ async function meetLinkFor(doc: OutboundCallDoc, workspace: Workspace): Promise<
   return event.joinUrl
 }
 
-async function sendTalkLink(db: Db, doc: OutboundCallDoc, p: { userName: string; today: string; baseUrl: string; now: Date; channels: TalkChannel[]; note?: string; workspace: Workspace }): Promise<OutboundCallDoc> {
+async function sendTalkLink(db: Db, doc: OutboundCallDoc, p: { session: SessionDoc; userName: string; today: string; baseUrl: string; now: Date; channels: TalkChannel[]; note?: string; workspace: Workspace }): Promise<OutboundCallDoc> {
   const col = collections(db).outboundCalls
   const token = talkToken()
   const url = `${p.baseUrl}/talk/${token}`
@@ -533,8 +534,10 @@ async function sendTalkLink(db: Db, doc: OutboundCallDoc, p: { userName: string;
   if (p.channels.includes("email") && doc.contact.email) {
     try {
       const mail = talkEmail(words)
-      await p.workspace.sendEmail({ to: doc.contact.email, subject: mail.subject, body: mail.body })
+      const sent = await p.workspace.sendEmail({ to: doc.contact.email, subject: mail.subject, body: mail.body })
       emailedAt = p.now
+      // They may answer by writing back instead of opening the link: the user hears about that too.
+      await trackReply(db, p.session, { id: sent.id, to: doc.contact.email, subject: mail.subject, callId: doc._id, names: { [doc.contact.email]: doc.contact.name } }, p.now).catch((err) => console.warn("[vaani] reply tracking failed:", err instanceof Error ? err.message : err))
     } catch (err) {
       emailError = err instanceof Error ? err.message : "The email couldn't be sent."
       console.error("[vaani] talk link email failed:", emailError)
@@ -850,7 +853,7 @@ async function followThrough(db: Db, claimed: OutboundCallDoc, now: Date): Promi
     const told = claimed.status === "done" || claimed.status === "voicemail"
     await col.updateOne({ _id: claimed.confirms }, { $set: { "followUp.status": told ? "told" : "approved", updatedAt: now } })
     await done()
-    if (!told) await notify(db, session, { title: `Couldn't reach ${firstName(claimed.contact.name)}`, body: "The confirmation call didn't connect. Tell them yourself, or ask me to try again.", url: "/chat" })
+    if (!told) await notify(db, session, { key: `${claimed._id}:unconfirmed`, title: `Couldn't reach ${firstName(claimed.contact.name)}`, body: "The confirmation call didn't connect. Tell them yourself, or ask me to try again.", url: "/chat" })
     return claimed
   }
 
@@ -922,6 +925,7 @@ async function followThrough(db: Db, claimed: OutboundCallDoc, now: Date): Promi
   if (apns && lines.question && ringable(localNow)) await ringPhones(db, session._id, { id: callbackId }, createVoipSender(apns)).catch(() => 0)
   const who = firstName(claimed.contact.name)
   await notify(db, session, {
+    key: `${claimed._id}:outcome`,
     title: lines.question ? `${who} suggested another time` : claimed.provider === "link" ? (claimed.status === "no_answer" ? `${who} didn't open the link` : `Talked to ${who}`) : `Called ${who}`,
     body: lines.say.slice(0, 180),
     url: proposalId ? "/chat?review=1" : "/chat",
@@ -935,9 +939,11 @@ export const ringable = (localNow: string) => {
   return hour >= CALL_HOURS.from && hour < CALL_HOURS.to
 }
 
-async function notify(db: Db, session: SessionDoc, p: { title: string; body: string; url: string }) {
-  if (!pushConfigured()) return
-  await sendToSession(db, session._id, { ...p, tag: "outbound-call" }).catch(() => 0)
+/** Tells the user on their phone and browsers (once per `key`: a retried follow-through never says it twice). */
+async function notify(db: Db, session: SessionDoc, p: { title: string; body: string; url: string; key?: string }) {
+  await notice(db, session._id, { kind: "reach_out", tag: "outbound-call", key: p.key ?? `${Date.now()}-${randomBytes(3).toString("hex")}`, title: p.title, body: p.body, url: p.url }).catch((err) =>
+    console.warn("[vaani] notice failed:", err instanceof Error ? err.message : err),
+  )
 }
 
 /** The short call that rings the user: what she says, and the yes/no she asks. Returns its id ("cb-…"). */
@@ -1168,7 +1174,7 @@ async function checkBackOn(db: Db, call: OutboundCallDoc, now: Date): Promise<vo
   const reason = await unavailableReason(db, session)
   if (reason) {
     await finish("failed", { note: `I couldn't check back with ${who}: ${reason.replace(/\.$/, "")}.` })
-    await notify(db, session, { title: `Couldn't check back with ${who}`, body: reason, url: "/chat" })
+    await notify(db, session, { key: `${call._id}:check-back`, title: `Couldn't check back with ${who}`, body: reason, url: "/chat" })
     return
   }
   if (call.status === "failed" && !call.conversationId) return void (await finish("skipped", { note: NOTHING_TO_CHECK["checkBack.note"] }))
@@ -1221,7 +1227,7 @@ async function checkBackOn(db: Db, call: OutboundCallDoc, now: Date): Promise<vo
   } catch (err) {
     const why = err instanceof OutboundError ? err.message : "It didn't go through."
     await finish("failed", { note: `I couldn't check back with ${who}: ${why.replace(/\.$/, "")}.` })
-    await notify(db, session, { title: `Couldn't check back with ${who}`, body: why, url: "/chat" })
+    await notify(db, session, { key: `${call._id}:check-back`, title: `Couldn't check back with ${who}`, body: why, url: "/chat" })
     return
   }
   await finish("sent", { callId: next._id })
@@ -1232,6 +1238,7 @@ async function checkBackOn(db: Db, call: OutboundCallDoc, now: Date): Promise<vo
   )
   const pub = publicCall(next)
   await notify(db, session, {
+    key: `${call._id}:check-back`,
     title: `Checking back with ${who}`,
     body: pub.emailed ? `I emailed ${who} a link to talk to me${pub.whatsappUrl ? ". Tap Send on WhatsApp too" : ""}.` : `Tap Send on WhatsApp so ${who} gets my message.`,
     url: "/chat",
@@ -1269,6 +1276,7 @@ export async function reachOuts(db: Db, session: SessionDoc, name?: string, now 
       status: live ? (c.talk?.openedAt ? "talking now" : c.provider === "link" ? "link sent, not opened yet" : "calling") : c.supersededBy ? "replaced by a check-back" : pub.status === "done" ? "talked" : pub.status.replace("_", " "),
       ...(!live && !c.supersededBy && { outcome: line }),
       ...((c.outcome?.notes || c.summary) && !live && { said: [c.outcome?.notes, tidySummary(c.summary, c.provider === "link")].filter(Boolean).join(" ").slice(0, 400) }),
+      ...(c.emailReply && { emailReply: `Wrote back by email (${c.emailReply.receivedAt.replace("T", " ")}): ${c.emailReply.summary}` }),
       ...(c.checkBack && { checkBack: { at: c.checkBack.at.replace("T", " "), status: c.checkBack.status === "starting" ? "scheduled" : c.checkBack.status, ...(c.checkBack.note && { note: c.checkBack.note }) } }),
     }
   })
@@ -1481,6 +1489,8 @@ export function publicCall(c: OutboundCallDoc) {
     checksBackOn: c.checksBackOn ?? null,
     /** A check-back sent a fresh link before this one was opened. */
     superseded: Boolean(c.supersededBy),
+    /** They wrote back to the link's email: what they said. */
+    emailReply: c.emailReply ? { subject: c.emailReply.subject, summary: c.emailReply.summary, receivedAt: c.emailReply.receivedAt } : null,
   }
 }
 

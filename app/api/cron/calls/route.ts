@@ -4,6 +4,7 @@ import { runCallPass } from "@/lib/server/calls"
 import { apnsConfig, createVoipSender } from "@/lib/server/apns"
 import { jsonError } from "@/lib/server/http"
 import { syncCalls } from "@/lib/server/outbound"
+import { checkReplies } from "@/lib/server/replies"
 import { pushConfigured, webPushSender } from "@/lib/server/push"
 
 export const maxDuration = 60
@@ -30,6 +31,7 @@ export async function GET(req: Request) {
     console.error("[vaani] call scheduler: database unavailable:", err instanceof Error ? err.message : err)
     return jsonError(503, "Database unavailable.")
   }
+  const started = Date.now()
   const apns = apnsConfig()
   const stats = await runCallPass(db, { send: pushConfigured() ? webPushSender : undefined, voip: apns ? createVoipSender(apns) : undefined, deadline: Date.now() + 40_000 }).catch((err) => {
     console.error("[vaani] call pass failed:", err instanceof Error ? err.message : err)
@@ -40,5 +42,10 @@ export async function GET(req: Request) {
     console.error("[vaani] outbound sync failed:", err instanceof Error ? err.message : err)
     return null
   })
-  return Response.json({ ...(stats ?? { error: "call pass failed" }), outbound }, { status: stats ? 200 : 500 })
+  // Replies to what Vaani sent: each session is looked at once every ten minutes at most, whichever cron runs.
+  const replies = Date.now() < started + 50_000 ? await checkReplies(db, { deadline: started + 55_000 }).catch((err) => {
+    console.error("[vaani] reply check failed:", err instanceof Error ? err.message : err)
+    return null
+  }) : null
+  return Response.json({ ...(stats ?? { error: "call pass failed" }), outbound, replies }, { status: stats ? 200 : 500 })
 }

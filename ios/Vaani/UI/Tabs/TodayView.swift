@@ -27,6 +27,7 @@ struct TodayView: View {
                         ChangeApproval(call: call)
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     }
+                    if !app.shownNotices.isEmpty { updates }
                     if app.usesSampleData { sampleData }
                     if let plan = app.suggestion(at: clock), settings.enabled {
                         SmartWakeCard(plan: plan)
@@ -43,6 +44,7 @@ struct TodayView: View {
                 .padding(.bottom, 32)
                 .animation(.spring(response: 0.5, dampingFraction: 0.85), value: app.suggestion(at: clock))
                 .animation(.spring(response: 0.5, dampingFraction: 0.85), value: app.voice?.calls.filter(\.awaitsYes).map(\.id))
+                .animation(.spring(response: 0.5, dampingFraction: 0.85), value: app.shownNotices.map(\.id))
             }
             .scrollIndicators(.hidden)
             .background(Backdrop())
@@ -91,6 +93,59 @@ struct TodayView: View {
         let h = Calendar.current.component(.hour, from: clock)
         let part = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"
         return app.firstName.isEmpty ? part : "\(part), \(app.firstName)"
+    }
+
+    // MARK: Updates
+
+    /// What Vaani told you lately on her own: replies, check-backs, conversations that finished.
+    private var updates: some View {
+        Card(padding: 20) {
+            VStack(alignment: .leading, spacing: 14) {
+                Eyebrow(text: "Updates")
+                ForEach(app.shownNotices) { notice in
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: notice.symbol)
+                            .scaledSystemFont(14)
+                            .foregroundStyle(Theme.live)
+                            .frame(minWidth: 30, minHeight: 30)
+                            .background(Circle().fill(Theme.raised))
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(notice.title).font(Theme.sans(15, .semibold)).foregroundStyle(Theme.text)
+                            Text(notice.body).font(Theme.sans(14)).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+                            if let when = notice.date {
+                                Text(when.formatted(.relative(presentation: .named))).font(Theme.sans(12)).foregroundStyle(Theme.tertiary)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                        Spacer(minLength: 0)
+                        Button {
+                            withAnimation { app.dismiss(notice) }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .scaledSystemFont(12)
+                                .foregroundStyle(Theme.tertiary)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.vertical, -8)
+                        .accessibilityLabel("Clear \(notice.title)")
+                    }
+                }
+                if app.notificationsAllowed == .notDetermined {
+                    Button {
+                        Task { await app.allowNotifications() }
+                    } label: {
+                        Label("Notify Me About These", systemImage: "bell.badge")
+                            .font(Theme.sans(14, .semibold))
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.glass)
+                    .accessibilityHint("Vaani shows replies and updates as notifications when the app isn't open")
+                }
+            }
+        }
     }
 
     // MARK: Real or sample data

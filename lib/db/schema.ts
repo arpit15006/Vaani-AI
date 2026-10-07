@@ -552,6 +552,8 @@ export interface OutboundCallDoc {
   checksBackOn?: string
   /** A check-back sent a fresh link before this one was opened: settled quietly, no call-back. */
   supersededBy?: string
+  /** Sent with the same message to several people at once ("tell the team…"): reported back together. */
+  groupId?: string
   /** They answered the link's email by writing back. */
   emailReply?: { emailId: string; subject: string; summary: string; receivedAt: string; at: Date }
   /** check_time requests on this call (capped). */
@@ -566,6 +568,22 @@ export interface OutboundCallDoc {
   error?: string
   createdAt: Date
   updatedAt: Date
+  expiresAt: Date
+}
+
+/** One message to several people ("tell the team the demo moved to 5"): one report for them all. _id is "rg_<hex>". */
+export interface ReachGroupDoc {
+  _id: string
+  sessionId: string
+  callIds: string[]
+  createdAt: Date
+  /** A report of whoever has answered by then, if not everyone has. */
+  partialAt: Date
+  partialSentAt?: Date
+  /** Everyone settled: the final report went. */
+  finalAt?: Date
+  /** The latest report, as said. */
+  summary?: string
   expiresAt: Date
 }
 

@@ -22,6 +22,7 @@ import { GoogleAuthExpiredError } from "@/lib/workspace/google"
 import type { VoipSender } from "./apns"
 import { sendToSession, type Sender } from "./push"
 import { BACKGROUND_DAILY_LIMIT } from "./routines"
+import { repliesSince } from "./replies"
 import { triageSession } from "./triage"
 import { buildWorkspace } from "./workspace"
 
@@ -147,6 +148,8 @@ export async function buildBriefing(
     // The latest mail, read or not: a recap when nothing is unread.
     ws.listEmails({ primaryOnly: true, limit: 3 }),
   ])
+  // People who wrote back to what Vaani sent in the last day.
+  const replies = await repliesSince(db, session._id, new Date(now.getTime() - 24 * 60 * 60_000)).catch(() => [])
   const mail = unread.status === "fulfilled" ? unread.value : []
   // An expired Google connection won't fix itself: the call tells them to reconnect (from the template, no model).
   const reconnect = [events, unread].some((r) => r.status === "rejected" && r.reason instanceof GoogleAuthExpiredError)
@@ -167,6 +170,7 @@ export async function buildBriefing(
     inboxOk: unread.status === "fulfilled",
     unreadCapped: mail.length >= UNREAD_LIMIT,
     reconnect,
+    replies,
   })
   // Real Gmail never goes to a provider that may train on it (see getModel).
   let model = reconnect ? null : opts.model

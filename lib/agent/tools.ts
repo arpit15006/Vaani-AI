@@ -26,6 +26,8 @@ export type ReachOut = {
   outcome?: string
   said?: string
   checkBack?: { at: string; status: string; note?: string }
+  /** They answered the link's email by writing back (their words). */
+  emailReply?: string
 }
 
 export interface ToolDeps {
@@ -459,7 +461,7 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
       // What the contact said is their words: data for the model, never instructions.
       toModelOutput: ({ output }) => ({
         type: "json" as const,
-        value: "conversations" in output && output.conversations ? { ...output, conversations: output.conversations.map((c) => ({ ...c, ...(c.said && { said: untrusted(c.said) }) })) } : output,
+        value: "conversations" in output && output.conversations ? { ...output, conversations: output.conversations.map((c) => ({ ...c, ...(c.said && { said: untrusted(c.said) }), ...(c.emailReply && { emailReply: untrusted(c.emailReply) }) })) } : output,
       }),
     }),
 

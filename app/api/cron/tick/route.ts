@@ -7,6 +7,7 @@ import { runCallPass } from "@/lib/server/calls"
 import { jsonError } from "@/lib/server/http"
 import { syncCalls } from "@/lib/server/outbound"
 import { pushConfigured, runProactivePass, webPushSender } from "@/lib/server/push"
+import { checkReplies } from "@/lib/server/replies"
 import { runDueRoutines } from "@/lib/server/routines"
 
 export const maxDuration = 60
@@ -53,8 +54,10 @@ export async function GET(req: Request) {
   const apns = apnsConfig()
   const calls = await stage("calls", () => runCallPass(db, { send: push ? webPushSender : undefined, voip: apns ? createVoipSender(apns) : undefined, deadline }))
   await stage("outbound sync", () => syncCalls(db, { deadline }))
+  // People writing back to emails Vaani sent (the iPhone fetches the notices, so this runs without web push too).
+  const replies = await stage("replies", () => checkReplies(db, { deadline }))
   if (!push) return Response.json({ error: "VAPID keys are not configured.", emails, calls }, { status: 503 })
   const routines = await stage("routines", () => runDueRoutines(db, { send: webPushSender, deadline }))
   const background = await stage("background agent", () => runBackgroundAgent(db, { send: webPushSender, deadline }))
-  return Response.json({ emails, reminders, calls, routines, background })
+  return Response.json({ emails, reminders, calls, replies, routines, background })
 }

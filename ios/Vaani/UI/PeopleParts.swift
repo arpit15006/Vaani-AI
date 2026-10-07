@@ -352,6 +352,16 @@ struct OutboundCallDetail: View {
                             .font(Theme.sans(13))
                             .foregroundStyle(free ? Theme.answer : Theme.attention)
                     }
+                    if let reply = call.emailReply {
+                        Label {
+                            Text("Wrote back by email, \(OutboundCall.spoken(local: reply.receivedAt)): \(reply.summary)")
+                        } icon: {
+                            Image(systemName: "arrowshape.turn.up.left.fill")
+                        }
+                        .font(Theme.sans(14))
+                        .foregroundStyle(Theme.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
                     if let cb = call.checkBack {
                         CheckBackCard(call: call, checkBack: cb)
                     }

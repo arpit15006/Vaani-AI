@@ -5,6 +5,7 @@ import type { ActionDoc, ActionStatus, SessionDoc } from "@/lib/db/schema"
 import { appendSentEmail, saveWorkspace } from "@/lib/db/sessions"
 import { modeOf } from "./session-payload"
 import { buildWorkspace } from "./workspace"
+import { trackReply } from "./replies"
 import { DemoWorkspace } from "@/lib/workspace/demo"
 import type { DemoState } from "@/lib/workspace/types"
 
@@ -90,6 +91,8 @@ async function send(db: Db, session: SessionDoc, action: ActionDoc): Promise<Act
   // It went out. Whatever fails from here is bookkeeping, and must never make it look unsent (the
   // model would offer to send it again).
   if (ws instanceof DemoWorkspace) await appendSentEmail(db, session._id, sent).catch((err) => console.error("[vaani] sent folder not updated:", err instanceof Error ? err.message : err))
+  // When they write back, the user hears about it (real Gmail only).
+  else await trackReply(db, session, { id: sent.id, to: action.email!.to, subject: action.email!.subject }).catch((err) => console.warn("[vaani] reply tracking failed:", err instanceof Error ? err.message : err))
   await transition(db, session._id, action._id, "sending", "sent")
   return "sent"
 }

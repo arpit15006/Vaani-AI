@@ -3,6 +3,7 @@ import AVFoundation
 import BackgroundTasks
 import Foundation
 import SwiftUI
+import UserNotifications
 import WidgetKit
 
 /// Opening the call screen: from the alarm's Answer, Siri, "Test call" or "Play now".
@@ -42,6 +43,12 @@ final class AppState {
     var contacts: [PhoneContact] = []
     /// Why the People page couldn't load (offline, the server); nil once it has.
     private(set) var voiceProblem: String?
+    /// What Vaani told you lately on her own ("Yagnik replied"), newest first: on Today.
+    private(set) var notices: [Notice] = []
+    /// Notices you cleared from Today (kept on this iPhone).
+    private(set) var dismissedNotices = Set(UserDefaults.standard.stringArray(forKey: "vaani.dismissedNotices") ?? [])
+    /// Whether this iPhone may show Vaani's notifications (asked from Today's card, never out of the blue).
+    private(set) var notificationsAllowed: UNAuthorizationStatus = .notDetermined
     /// Calls on the line right now, each polled until it ends.
     private var watching: [String: Task<Void, Never>] = [:]
     let scheduler = AlarmScheduler()
@@ -152,6 +159,9 @@ final class AppState {
         Self.cachedSettings = nil
         BriefingStore.shared.deleteAll()
         ChatSession.deleteSaved()
+        notices = []
+        UserDefaults.standard.removeObject(forKey: "vaani.noticesSeenAt")
+        UserDefaults.standard.removeObject(forKey: "vaani.dismissedNotices")
         Self.resetOpenedTabs()
         Self.publishWidget()
     }
@@ -229,6 +239,54 @@ final class AppState {
         guard isPaired, !demo else { return }
         await syncSettings()
         await loadVoice()
+        await loadNotices()
+    }
+
+    // MARK: Notices
+
+    /// Notices on Today: the last few days, minus the ones you cleared.
+    var shownNotices: [Notice] { notices.filter { !dismissedNotices.contains($0.id) }.prefix(5).map { $0 } }
+
+    /// Fetches what Vaani told you since the last look. New ones become notifications when the app isn't
+    /// on screen (iOS woke it in the background); on screen, Today shows them.
+    func loadNotices() async {
+        guard isPaired, !demo else { return }
+        notificationsAllowed = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        guard let fresh = try? await api.notices(since: nil), isPaired else { return }
+        let seenKey = "vaani.noticesSeenAt"
+        let seen = UserDefaults.standard.object(forKey: seenKey) as? Date
+        notices = fresh
+        let newest = fresh.compactMap(\.date).max()
+        // The first fetch after pairing (or an update) only remembers where it is: no burst of old news.
+        guard let seen else {
+            UserDefaults.standard.set(newest ?? .now, forKey: seenKey)
+            return
+        }
+        let new = fresh.filter { ($0.date ?? .distantPast) > seen && !dismissedNotices.contains($0.id) }
+        if let newest, newest > seen { UserDefaults.standard.set(newest, forKey: seenKey) }
+        guard !new.isEmpty, notificationsAllowed == .authorized || notificationsAllowed == .provisional,
+              UIApplication.shared.applicationState != .active else { return }
+        for n in new.prefix(4) {
+            let content = UNMutableNotificationContent()
+            content.title = n.title
+            content.body = n.body
+            content.sound = .default
+            content.threadIdentifier = n.kind
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: n.id, content: content, trigger: nil))
+        }
+    }
+
+    /// Today's card: asks once, from a button the user tapped.
+    func allowNotifications() async {
+        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+        notificationsAllowed = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
+    func dismiss(_ notice: Notice) {
+        dismissedNotices.insert(notice.id)
+        // Only ones still on the server matter: the list stays small.
+        let live = Set(notices.map(\.id))
+        UserDefaults.standard.set(Array(dismissedNotices.filter { live.contains($0) }), forKey: "vaani.dismissedNotices")
     }
 
     private func syncSettings() async {
@@ -560,12 +618,15 @@ final class AppState {
 
     static let prefetchTask = "com.arpit15006.vaani.prefetch"
 
-    /// Asks iOS to wake Vaani just before the next call to download the briefing (iOS decides exactly when).
+    /// Asks iOS to wake Vaani in the background: just before the next call to download the briefing, and
+    /// meanwhile every half hour or so for news ("Yagnik replied"). iOS decides exactly when.
     func scheduleBriefingDownload() {
-        guard isPaired, !demo, settings.enabled, let next = settings.nextRing() else { return }
+        guard isPaired, !demo else { return }
+        let call = settings.enabled ? settings.nextRing()?.addingTimeInterval(-9 * 60) : nil
+        let news = Date.now.addingTimeInterval(30 * 60)
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.prefetchTask)
         let request = BGAppRefreshTaskRequest(identifier: Self.prefetchTask)
-        request.earliestBeginDate = next.addingTimeInterval(-9 * 60)
+        request.earliestBeginDate = min(call ?? news, news)
         try? BGTaskScheduler.shared.submit(request)
     }
 
