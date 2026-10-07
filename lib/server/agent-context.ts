@@ -35,7 +35,7 @@ import { isHinglish } from "@/lib/voice/speech"
 import { getWeather } from "@/lib/weather"
 import { DemoWorkspace } from "@/lib/workspace/demo"
 import type { Contact, Workspace } from "@/lib/workspace/types"
-import { defaultCountryCode } from "@/lib/voice/phone"
+import { defaultCountryCode, normalizePhone } from "@/lib/voice/phone"
 import { cancelCheckBacks, checkReach, groupReachOuts, listContacts as listPhoneContacts, matchPhones, publicCall, reachOuts, startCall } from "./outbound"
 import { sharedQuota } from "./quotas"
 import { modeOf } from "./session-payload"
@@ -163,6 +163,17 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
       },
       list: async () => (await listFocusRules(db, sessionId)).map((r) => ({ id: r._id, rule: describeFocus(r) })),
       stop: (id) => stopFocusRule(db, session, id, workspace),
+    },
+    whatsapp: async (to, text, phone) => {
+      // A number they gave, with the country code added when it's missing ("98123 45678" in India).
+      const given = phone ? normalizePhone(phone, defaultCountryCode(timeZone)) : null
+      if (given) return { whatsappUrl: waLink(given, text), to }
+      if (phone) return { note: `"${phone}" doesn't look like a phone number; ask for it again.` }
+      const phones = await matchPhones(to, await listPhoneContacts(db, session), session.google ? await contacts() : [], defaultCountryCode(timeZone))
+      const best = phones.filter((m) => m.score >= 0.9)
+      if (!best.length) return { note: `No number for ${to}. Ask the user for it (then pass it as phone), or offer email.` }
+      if (new Set(best.map((m) => m.phone)).size > 1) return { note: `More than one ${to} has a number (${best.map((m) => m.name).slice(0, 3).join(", ")}); ask which.` }
+      return { whatsappUrl: waLink(best[0].phone, text), to: best[0].name }
     },
     lists: {
       add: (list, items, due) => addItems(db, sessionId, list, items, { due }),

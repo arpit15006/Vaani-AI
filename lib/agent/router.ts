@@ -130,6 +130,12 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(lists?|shopping|groceries|grocery|to-?dos?|todo|my tasks|tick (it )?off|cross (it )?off|got the|sabzi|saman|samaan|kirana)\b/i,
     devanagari: /सूची|लिस्ट|सामान|किराना|यादी/,
   },
+  // A WhatsApp message in the user's words.
+  {
+    tools: ["whatsapp_message"],
+    when: /\b(whatsapp|whats app|wa msg|text|message|msg|sms|tell|let \w+ know)\b/i,
+    devanagari: /व्हाट्सएप|मैसेज|संदेश|बता दो|बोल दो|सांग/,
+  },
   // Help answering an email: a few replies to pick from.
   {
     tools: ["reply_options"],

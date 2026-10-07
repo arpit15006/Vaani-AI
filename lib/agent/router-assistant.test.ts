@@ -13,3 +13,10 @@ describe("routing the newer tools", () => {
     expect(picks("What's on my calendar tomorrow?")).not.toContain("reply_options")
   })
 })
+
+describe("WhatsApp messages", () => {
+  it("routed when the user says to message, text or WhatsApp someone", () => {
+    for (const t of ["WhatsApp Rahul that I'm running late", "text Mom I reached", "message Priya the address", "माँ को मैसेज करो"]) expect(picks(t), t).toContain("whatsapp_message")
+    expect(picks("What's the weather tomorrow?")).not.toContain("whatsapp_message")
+  })
+})

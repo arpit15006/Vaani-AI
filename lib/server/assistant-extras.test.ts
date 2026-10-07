@@ -1,0 +1,48 @@
+// The newer assistant tools against the real agent context: WhatsApp messages in the user's words.
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import { MongoMemoryServer } from "mongodb-memory-server"
+import { MongoClient, type Db } from "mongodb"
+import { CLIENT_OPTIONS, collections, ensureIndexes } from "@/lib/db/mongo"
+import { createSession } from "@/lib/db/sessions"
+import type { SessionDoc } from "@/lib/db/schema"
+import { agentContext } from "./agent-context"
+
+let server: MongoMemoryServer
+let client: MongoClient
+let db: Db
+beforeAll(async () => {
+  server = await MongoMemoryServer.create()
+  client = await new MongoClient(server.getUri(), CLIENT_OPTIONS).connect()
+}, 120_000)
+afterAll(async () => {
+  await client?.close()
+  await server?.stop()
+}, 60_000)
+let me: SessionDoc
+beforeEach(async () => {
+  db = client.db(`t_${crypto.randomUUID().slice(0, 8)}`)
+  await ensureIndexes(db)
+  me = await createSession(db, "Asia/Kolkata")
+})
+const contact = (name: string, phone: string) =>
+  collections(db).phoneContacts.insertOne({ _id: `pc_${crypto.randomUUID().slice(0, 8)}`, sessionId: me._id, name, phone, source: "manual", createdAt: new Date(), expiresAt: new Date(Date.now() + 86_400_000) })
+
+describe("WhatsApp messages", () => {
+  it("a saved number: the message ready to send, in the user's words", async () => {
+    await contact("Rahul Verma", "+919812345678")
+    const r = await agentContext(db, me).deps.whatsapp!("Rahul", "Running 10 minutes late, sorry!")
+    expect(r.to).toBe("Rahul Verma")
+    expect(r.whatsappUrl).toBe("https://wa.me/919812345678?text=Running%2010%20minutes%20late%2C%20sorry!")
+  })
+
+  it("a number the user gave; none known (ask); two people with the name (ask which)", async () => {
+    const ctx = agentContext(db, me)
+    expect((await ctx.deps.whatsapp!("Mom", "Reached", "98123 45678")).whatsappUrl).toBe("https://wa.me/919812345678?text=Reached")
+    expect((await ctx.deps.whatsapp!("Mom", "Reached", "12")).note).toMatch(/doesn't look like a phone number/)
+    expect(await ctx.deps.whatsapp!("Kabir", "Hi")).toEqual({ note: expect.stringContaining("No number for Kabir") })
+    await contact("Priya Sharma", "+919800000001")
+    await contact("Priya Nair", "+919800000002")
+    expect((await ctx.deps.whatsapp!("Priya", "Hi")).note).toMatch(/More than one Priya/)
+  })
+})
