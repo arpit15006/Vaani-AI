@@ -22,7 +22,7 @@ describe("finding files", () => {
       return { id: "m2", internalDate: "0", payload: { headers: [], parts: [{ filename: "" }] } }
     })
     expect(await ws.findAttachments("contract from:rahul@x.example", 6)).toEqual([
-      { where: "email", names: ["contract-v2.pdf"], title: "Contract draft", from: "Rahul <rahul@x.example>", when: "2026-10-01T10:00", url: "https://mail.google.com/mail/u/0/#all/m1" },
+      { where: "email", names: ["contract-v2.pdf"], title: "Contract draft", from: "Rahul <rahul@x.example>", when: "2026-10-01T10:00", url: "https://mail.google.com/mail/u/0/#all/m1", emailId: "m1" },
     ])
     expect(asked[0]).toContain("q=has:attachment contract from:rahul@x.example")
   })
