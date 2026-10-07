@@ -91,6 +91,8 @@ export interface ToolDeps {
   spending?: (days: number) => Promise<{ text: string; total: number; byCategory: { category: string; amount: number }[] }>
   /** Files in email attachments, and in Drive when the user allowed it. */
   files?: (query: string, from?: string) => Promise<{ files: import("@/lib/workspace/types").FoundFile[]; drive: boolean }>
+  /** Topics for headlines on the morning call. */
+  newsTopics?: { get: () => Promise<string[]>; set: (topics: string[]) => Promise<string[]> }
   /** Bulk mail: who sends it, and unsubscribing (with the user's OK). */
   bulk?: {
     senders: (days: number) => Promise<{ name: string; address: string; count: number; unread: number; lastSubject: string; canUnsubscribe: boolean }[]>
@@ -687,6 +689,15 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
       },
       // File names, subjects and senders are other people's words.
       toModelOutput: ({ output }) => ({ type: "json" as const, value: "files" in output && output.files ? { ...output, files: output.files.map((f) => ({ ...f, title: untrusted(f.title), names: f.names.map(untrusted), ...(f.from && { from: untrusted(f.from) }) })) } : output }),
+    }),
+
+    news_topics: tool({
+      description: 'The topics for a headline each on the morning call ("add cricket to my news", "news about AI and Bengaluru"). Pass the full new list (at most three); omit to just read them.',
+      inputSchema: z.object({ topics: z.array(z.string().min(2).max(40)).max(3).optional() }),
+      execute: async ({ topics }) => {
+        if (!deps.newsTopics) throw new Error("News topics aren't available here")
+        return { topics: topics ? await deps.newsTopics.set(topics) : await deps.newsTopics.get() }
+      },
     }),
 
     newsletters: tool({

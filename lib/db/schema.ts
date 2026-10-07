@@ -350,11 +350,13 @@ export interface CallSettingsDoc {
   overrides?: Record<string, string>
   /** The ElevenLabs voice the phone speaks with, so the call's audio can be made ahead of time. */
   voice?: string
+  /** Topics for a headline each on the morning call ("AI", "cricket", "Bengaluru"), at most three. */
+  newsTopics?: string[]
   updatedAt: Date
   expiresAt: Date
 }
 
-export type CallSectionId = "hello" | "attention" | "today" | "inbox" | "weather" | "close"
+export type CallSectionId = "hello" | "attention" | "today" | "inbox" | "news" | "weather" | "close"
 
 export interface CallSection {
   id: CallSectionId

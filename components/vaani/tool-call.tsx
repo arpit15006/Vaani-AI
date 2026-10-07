@@ -63,6 +63,7 @@ const TOOL_ICONS: Record<string, typeof Mail> = {
   cancel_reminder: Bell,
   find_files: FileSearch,
   read_attachment: FileSearch,
+  news_topics: Globe,
   newsletters: Inbox,
   unsubscribe: Inbox,
   note_decision: ClipboardList,

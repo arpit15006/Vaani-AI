@@ -133,11 +133,62 @@ struct BriefingOptionsSections: View {
 /// Settings › Briefing Options: the same options as on the Briefings page, in place.
 struct BriefingOptionsView: View {
     var body: some View {
-        List { BriefingOptionsSections() }
+        List {
+            BriefingOptionsSections()
+            NewsTopicsSection().vaaniRows()
+        }
             .font(Theme.sans(17))
             .scrollContentBackground(.hidden)
             .background(Backdrop())
             .navigationTitle("Briefing Options")
             .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Up to three topics, a headline each on the morning call.
+struct NewsTopicsSection: View {
+    @Environment(AppState.self) private var app
+    @State private var topics: [String] = []
+    @State private var adding = ""
+    @State private var problem: String?
+
+    var body: some View {
+        Section {
+            ForEach(topics, id: \.self) { t in
+                Text(t)
+                    .swipeActions { Button(role: .destructive) { save(topics.filter { $0 != t }) } label: { Label("Remove", systemImage: "trash") } }
+            }
+            if topics.count < 3 {
+                TextField("Add a topic, like AI or cricket", text: $adding)
+                    .submitLabel(.done)
+                    .onSubmit {
+                        let t = adding.trimmingCharacters(in: .whitespaces)
+                        guard !t.isEmpty else { return }
+                        adding = ""
+                        save(topics + [t])
+                    }
+            }
+            if let problem { Text(problem).foregroundStyle(Theme.attention) }
+        } header: {
+            Text("In the news").foregroundStyle(Theme.listSecondary)
+        } footer: {
+            Text("A headline for each topic on the morning call. Swipe to remove.").foregroundStyle(Theme.listSecondary)
+        }
+        .task {
+            guard app.isPaired, !app.demo else { return }
+            topics = (try? await app.api.newsTopics()) ?? []
+        }
+    }
+
+    private func save(_ next: [String]) {
+        let before = topics
+        topics = next
+        problem = nil
+        Task {
+            do { topics = try await app.api.setNewsTopics(next) } catch {
+                topics = before
+                problem = error.localizedDescription
+            }
+        }
     }
 }

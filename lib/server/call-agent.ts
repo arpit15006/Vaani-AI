@@ -103,6 +103,7 @@ const WORKING: Record<string, string> = {
   cancel_reminder: "Cancelling it.",
   find_files: "Looking for it.",
   read_attachment: "Reading it.",
+  news_topics: "Updating that.",
   newsletters: "Checking your inbox.",
   unsubscribe: "Setting that up.",
   note_decision: "Noting that.",

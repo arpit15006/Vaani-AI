@@ -19,6 +19,7 @@ import { FilesPanel } from "./files-panel"
 import { MoneySetting } from "./money-setting"
 import { RemindersPanel } from "./reminders-panel"
 import { RecorderPanel } from "./recorder-panel"
+import { NewsTopics } from "./news-topics"
 import type { DemoState } from "@/lib/workspace/types"
 import { cn } from "@/lib/utils"
 import { VAANI_VERSION } from "@/lib/site/version"
@@ -127,6 +128,9 @@ export function AgentPanel({
       </CollapsibleSection>
       <CollapsibleSection id="morning-call" icon={PhoneCall} title="Morning call" hint="Vaani calls you with your briefing at the time you choose, on your iPhone or this browser.">
         <MorningCallPanel />
+        <div className="mt-4">
+          <NewsTopics />
+        </div>
       </CollapsibleSection>
       <CollapsibleSection id="wrapup" icon={Moon} title="Evening wrap-up" defaultOpen={false}>
         <WrapUpSetting />

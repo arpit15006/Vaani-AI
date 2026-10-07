@@ -23,6 +23,7 @@ import { DRIVE_SCOPE } from "@/lib/google/oauth"
 import { spending } from "./money"
 import { excerptFor, pdfText } from "./attachments"
 import { unsubscribeFrom } from "./unsubscribe"
+import { getTopics, setTopics } from "./news"
 import { addReminder, cancelReminder, describeReminder, listReminders } from "./reminders"
 import { collections } from "@/lib/db/mongo"
 import { waLink } from "@/lib/voice/whatsapp"
@@ -119,6 +120,7 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
         return { files: [...mail, ...files].slice(0, 10), drive }
       },
     }),
+    newsTopics: { get: () => getTopics(db, sessionId), set: (topics) => setTopics(db, sessionId, topics, timeZone) },
     reminders: {
       add: async (r) => {
         const doc = await addReminder(db, sessionId, r)

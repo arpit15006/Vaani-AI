@@ -80,6 +80,8 @@ export interface CallFacts {
   todos: string[]
   /** Trips and shows today ("Train 12951 to Mumbai leaves at 6:40 AM... PNR ..."). */
   trips: string[]
+  /** A headline for each topic the user picked (untrusted: from the web). */
+  news: { topic: string; headline: string; source: string }[]
 }
 
 export interface FactsInput {
@@ -112,6 +114,8 @@ export interface FactsInput {
   todos?: string[]
   /** Today's trips and shows, as lines. */
   trips?: string[]
+  /** Headlines for the user's topics. */
+  news?: { topic: string; headline: string; source: string }[]
 }
 
 /** All day, or long enough (or started earlier) that it isn't a meeting at a time today. */
@@ -261,6 +265,7 @@ export function buildCallFacts(i: FactsInput): CallFacts {
     ...(i.reconnect && { reconnect: true }),
     unreadAtLeast: Boolean(i.unreadCapped) && emails.length > 0,
     recap: emails.length === 0 ? (i.recent ?? []).slice(0, 3).map((m) => ({ from: displayName(m.from), subject: spoken(m.subject) || "no subject", when: spokenWhen(m.receivedAt, date) })) : [],
+    news: (i.news ?? []).slice(0, 3).map((n) => ({ topic: spoken(n.topic).slice(0, 40), headline: spoken(n.headline).replace(/[.\s]+$/, "").slice(0, 160), source: spoken(n.source).slice(0, 40) })).filter((n) => n.headline),
     trips: (i.trips ?? []).slice(0, 2).map((t) => spoken(t)).filter(Boolean),
     todos: (i.todos ?? []).slice(0, 3).map((t) => spoken(t)).filter(Boolean),
     birthdays: (i.birthdays ?? []).slice(0, 3).map((n) => spoken(n)).filter(Boolean),

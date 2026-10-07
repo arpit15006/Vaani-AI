@@ -70,6 +70,12 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(remind\w*|reminders?|tablets?|medicines?|meds|pills?|drink water)\b.{0,60}\b(every|daily|each|weekdays?|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|roz|har)\b|\b(every|daily|each)\b.{0,40}\bremind\w*|\breminders?\b/i,
     devanagari: /रोज़? .{0,30}याद|हर .{0,30}याद|दवा|गोली/,
   },
+  // Headlines on the morning call.
+  {
+    tools: ["news_topics"],
+    when: /\b(my news|news (about|on|topics?)|headlines? (about|on)|in (my|the) (morning )?(call|briefing)|add .{1,30} to my (news|briefing))\b/i,
+    devanagari: /खबर|ख़बर|न्यूज़/,
+  },
   // Bulk mail: who sends it, and unsubscribing.
   {
     tools: ["newsletters", "unsubscribe"],

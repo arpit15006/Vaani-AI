@@ -28,6 +28,8 @@ import { isWrapId, wrapUpFor } from "./wrapup"
 import { birthdaysForCall } from "./birthdays"
 import { todoDue } from "./lists"
 import { tripsForCall } from "./trips"
+import { webSearch } from "@/lib/search"
+import { sharedQuota } from "./quotas"
 import { triageSession } from "./triage"
 import { buildWorkspace } from "./workspace"
 
@@ -110,6 +112,23 @@ export async function saveCallSettings(
   return getCallSettings(db, session)
 }
 
+/** At most this many topics, each one headline (a cached news search, within the daily search budget). */
+export const MAX_NEWS_TOPICS = 3
+
+/** A headline for each topic the user picked, from the last day's news (cached an hour, shared by everyone asking). */
+async function headlines(db: Db, session: SessionDoc): Promise<{ topic: string; headline: string; source: string }[]> {
+  const topics = (await collections(db).callSettings.findOne({ _id: session._id }, { projection: { newsTopics: 1 } }))?.newsTopics?.slice(0, MAX_NEWS_TOPICS) ?? []
+  const out: { topic: string; headline: string; source: string }[] = []
+  for (const topic of topics) {
+    const r = await cached(db, cacheKey("search", { query: topic, news: true, recency: "day" }), 60 * 60_000, () =>
+      webSearch(topic, { news: true, recency: "day" }, { tavilyKey: process.env.TAVILY_API_KEY, allowTavily: async () => (await sharedQuota(db, "tavily", session)).ok }),
+    ).catch(() => null)
+    const top = r?.results.find((x) => x.title?.trim())
+    if (top) out.push({ topic, headline: top.title.trim(), source: (() => { try { return new URL(top.url).hostname.replace(/^www\./, "") } catch { return r!.provider } })() })
+  }
+  return out
+}
+
 // ---- Preparing ----
 
 /**
@@ -159,6 +178,7 @@ export async function buildBriefing(
   const birthdays = await birthdaysForCall(db, session, day).catch(() => [])
   const todos = await todoDue(db, session._id, day).catch(() => [])
   const trips = await tripsForCall(db, session._id, day).catch(() => [])
+  const news = await headlines(db, session).catch(() => [])
   const mail = unread.status === "fulfilled" ? unread.value : []
   // An expired Google connection won't fix itself: the call tells them to reconnect (from the template, no model).
   const reconnect = [events, unread].some((r) => r.status === "rejected" && r.reason instanceof GoogleAuthExpiredError)
@@ -184,6 +204,7 @@ export async function buildBriefing(
     birthdays,
     todos,
     trips,
+    news,
   })
   // Real Gmail never goes to a provider that may train on it (see getModel).
   let model = reconnect ? null : opts.model

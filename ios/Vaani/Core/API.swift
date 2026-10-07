@@ -304,6 +304,18 @@ struct VaaniAPI: Sendable {
         try await request("GET", "api/recordings/\(id)", timeout: 15)
     }
 
+    /// Topics for a headline each on the morning call.
+    func newsTopics() async throws -> [String] {
+        struct Out: Decodable { let topics: [String] }
+        return (try await request("GET", "api/news", timeout: 15) as Out).topics
+    }
+
+    func setNewsTopics(_ topics: [String]) async throws -> [String] {
+        struct Body: Encodable { let topics: [String] }
+        struct Out: Decodable { let topics: [String] }
+        return (try await request("POST", "api/news", body: Body(topics: topics), timeout: 15) as Out).topics
+    }
+
     /// Repeating reminders, to schedule here.
     func reminders() async throws -> [RepeatingReminder] {
         let out: ReminderList = try await request("GET", "api/reminders", timeout: 15)
