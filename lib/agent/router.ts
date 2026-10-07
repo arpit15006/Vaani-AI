@@ -64,6 +64,12 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(prep|prepare|brief(ing)?|ready for|get ready|context for|before (my|the) (meeting|call|review|1:1))\b/i,
     devanagari: /तैयारी|तैयार कर|तयारी|प्रेप|ब्रीफ/,
   },
+  // Lists: shopping, to-do, any named one.
+  {
+    tools: ["add_to_list", "show_lists", "check_off_list", "share_list"],
+    when: /\b(lists?|shopping|groceries|grocery|to-?dos?|todo|my tasks|tick (it )?off|cross (it )?off|got the|sabzi|saman|samaan|kirana)\b/i,
+    devanagari: /सूची|लिस्ट|सामान|किराना|यादी/,
+  },
   // Birthdays from contacts.
   {
     tools: ["upcoming_birthdays"],

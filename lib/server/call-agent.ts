@@ -46,6 +46,8 @@ export type CallAgentEvent =
   | { type: "working"; label: string }
   /** Changes waiting for a spoken yes. */
   | { type: "confirm"; ids: string[]; summary: string; warning: string | null }
+  /** A message ready to send (a list, a wish): WhatsApp opens for the user to tap Send. */
+  | { type: "link"; url: string; label: string }
   | { type: "done"; text: string; via: "model" | "offline" | "none" }
 
 // Only what's particular to each place she talks. The shared rules (facts from tools, never guessing,
@@ -92,6 +94,10 @@ const WORKING: Record<string, string> = {
   change_day: "Working out new times.",
   track_promise: "Noting that.",
   upcoming_birthdays: "Checking birthdays.",
+  add_to_list: "Adding that.",
+  show_lists: "Checking your list.",
+  check_off_list: "Ticking that off.",
+  share_list: "Getting it ready.",
   remind_at_place: "Setting that up.",
   list_place_reminders: "Checking.",
   cancel_place_reminder: "Cancelling it.",
@@ -270,6 +276,9 @@ export async function* callAgentTurn(
           announced = true
           yield { type: "working", label: WORKING[part.toolName] ?? "One moment." }
         }
+      } else if (part.type === "tool-result" && typeof (part.output as { whatsapp?: { url?: unknown } } | null)?.whatsapp?.url === "string" && String((part.output as { whatsapp: { url: string } }).whatsapp.url).startsWith("https://wa.me/")) {
+        const w = (part.output as { whatsapp: { url: string; label?: string } }).whatsapp
+        yield { type: "link", url: w.url, label: w.label ?? "Send on WhatsApp" }
       } else if (part.type === "tool-result" && remembersLookup(part.toolName)) {
         // Kept as the model saw it (other people's words still marked as data), not the raw result.
         const t = tools[part.toolName]

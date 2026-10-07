@@ -892,6 +892,9 @@ final class CallSession {
                         announced = true
                         enqueue(label)
                     }
+                case .link:
+                    // Said in her words; the message itself waits in the chat and the app's lists.
+                    break
                 case .confirm(let p):
                     pendingConfirm = p
                     for id in p.ids where !drafts.contains(where: { $0.id == id }) {

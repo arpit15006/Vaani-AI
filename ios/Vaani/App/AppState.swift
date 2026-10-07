@@ -54,6 +54,8 @@ final class AppState {
     private(set) var placeReminders: [PlaceReminder] = []
     /// Birthdays in the next week: on Today.
     private(set) var birthdays: [BirthdayItem] = []
+    /// Your lists (shopping, to-do...): on Today.
+    private(set) var lists: [UserList] = []
     /// After-meeting check-ins ("How did it go?") are on.
     private(set) var checkinsEnabled = UserDefaults.standard.object(forKey: "vaani.checkins") as? Bool ?? true
     /// A check-in that was tapped: Talk opens the chat with this question asked.
@@ -176,6 +178,7 @@ final class AppState {
         promises = []
         placeReminders = []
         birthdays = []
+        lists = []
         Task { await Self.removeArmedPlaceReminders() }
         UserDefaults.standard.removeObject(forKey: "vaani.noticesSeenAt")
         UserDefaults.standard.removeObject(forKey: "vaani.dismissedNotices")
@@ -261,6 +264,7 @@ final class AppState {
         await syncPlaceReminders()
         await scheduleCheckins()
         if let b = try? await api.birthdays(), isPaired { birthdays = b }
+        if let l = try? await api.lists(), isPaired { lists = l }
     }
 
     // MARK: After-meeting check-ins
@@ -388,6 +392,15 @@ final class AppState {
         let center = UNUserNotificationCenter.current()
         let ids = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("place-") }
         center.removePendingNotificationRequests(withIdentifiers: ids)
+    }
+
+    // MARK: Lists
+
+    /// Ticks it off: gone at once, back if the server says no.
+    func tickOff(_ item: UserList.Item) async {
+        let before = lists
+        lists = lists.map { UserList(list: $0.list, label: $0.label, items: $0.items.filter { $0.id != item.id }) }
+        do { lists = try await api.tickOff(item.id) } catch { lists = before }
     }
 
     // MARK: Promises

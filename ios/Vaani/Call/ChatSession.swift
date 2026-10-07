@@ -24,6 +24,13 @@ final class ChatSession {
         var proposals: [Proposal]?
         /// A note that failed: what to send again on Retry.
         var retry: String?
+        /// Messages she got ready on WhatsApp (a list, a wish), for you to send.
+        var links: [ReadyLink]?
+    }
+
+    struct ReadyLink: Codable, Equatable, Hashable {
+        let url: String
+        let label: String
     }
 
     struct Change: Codable, Equatable {
@@ -145,6 +152,8 @@ final class ChatSession {
                     case .confirm(let p):
                         working = nil
                         update(reply.id) { $0.change = Change(ids: p.ids, summary: p.summary, warning: p.warning) }
+                    case .link(let url, let label):
+                        update(reply.id) { $0.links = ($0.links ?? []) + [ReadyLink(url: url, label: label)] }
                     case .done:
                         break
                     }
@@ -156,7 +165,7 @@ final class ChatSession {
                 messages.append(Message(role: .note, text: Self.describe(error, action: "answer"), retry: partial ? nil : text))
             }
             // Nothing came back (or it failed before a word): no empty bubble.
-            if let m = messages.first(where: { $0.id == reply.id }), m.text.isEmpty, m.change == nil {
+            if let m = messages.first(where: { $0.id == reply.id }), m.text.isEmpty, m.change == nil, m.links == nil {
                 messages.removeAll { $0.id == reply.id }
             }
         }

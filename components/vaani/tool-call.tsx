@@ -56,6 +56,10 @@ const TOOL_ICONS: Record<string, typeof Mail> = {
   change_day: CalendarClock,
   track_promise: ListChecks,
   upcoming_birthdays: Gift,
+  add_to_list: ListChecks,
+  show_lists: ListChecks,
+  check_off_list: ListChecks,
+  share_list: ListChecks,
   remind_at_place: MapPin,
   list_place_reminders: MapPin,
   cancel_place_reminder: MapPin,
@@ -324,8 +328,11 @@ export function ToolCall({
   const running = status.text === "running"
 
   const output = (part.state === "output-available" ? part.output : null) as
-    | { actionId?: string; scheduled?: { actionId: string; sendAt: string }; calling?: { id: string; status: string; name: string; via?: "phone" | "link"; emailed?: boolean; whatsappUrl?: string | null }; unavailable?: string }
+    | { actionId?: string; scheduled?: { actionId: string; sendAt: string }; calling?: { id: string; status: string; name: string; via?: "phone" | "link"; emailed?: boolean; whatsappUrl?: string | null }; unavailable?: string; whatsapp?: { url: string; label: string } }
     | null
+
+  // A message ready on WhatsApp (a list, a wish): it opens for the user to tap Send.
+  if (output?.whatsapp?.url?.startsWith("https://wa.me/")) return <WhatsAppReady toolCallId={part.toolCallId} url={output.whatsapp.url} label={output.whatsapp.label} />
 
   // A talk link: emailed by itself; WhatsApp opens for the user to tap Send.
   if (output?.calling?.via === "link") {
@@ -425,6 +432,20 @@ export function ToolCall({
 const OCCURRENCE = /^(Changes|Deletes) [^\n]*?(?=\. |$)/
 const occurrenceNote = (reason?: string) => reason?.match(OCCURRENCE)?.[0] ?? null
 const warningOf = (reason?: string) => (reason ? reason.replace(OCCURRENCE, "").replace(/^\.\s*/, "").trim() || null : null)
+
+/** A WhatsApp message Vaani got ready: opened for you to tap Send (or a button, if the browser held the tab back). */
+function WhatsAppReady({ toolCallId, url, label }: { toolCallId: string; url: string; label: string }) {
+  useEffect(() => {
+    sendToWhatsAppTab(toolCallId, url)
+  }, [toolCallId, url])
+  return (
+    <div className="flex w-fit max-w-full flex-wrap items-center gap-2 rounded-2xl border border-border/70 bg-background/70 px-3 py-2 text-xs shadow-xs backdrop-blur">
+      <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[#25d366] px-3 font-semibold text-[#0b2e17] hover:brightness-95 focus-visible:ring-2 focus-visible:ring-[#25d366]/50 focus-visible:outline-none">
+        {label}
+      </a>
+    </div>
+  )
+}
 
 /** A talk link's result: emailed, and WhatsApp opened for you (or a button, if the browser held the tab back). */
 function TalkLinkResult({ toolCallId, name, emailed, whatsappUrl }: { toolCallId: string; name: string; emailed: boolean; whatsappUrl: string | null }) {

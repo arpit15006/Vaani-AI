@@ -81,6 +81,14 @@ export interface ToolDeps {
     list: (who?: "me" | "them") => Promise<{ id: string; who: string; line: string }[]>
     set: (id: string, status: "done" | "dropped" | "open") => Promise<boolean>
   }
+  /** The user's lists (shopping, to-do, any named one). */
+  lists?: {
+    add: (list: string | undefined, items: string[], due?: string) => Promise<{ list: string; added: string[]; already: string[] }>
+    show: (list?: string) => Promise<{ list: string; label: string; items: { id: string; text: string; due?: string }[] }[]>
+    check: (list: string | undefined, items: string[]) => Promise<{ done: string[]; notFound: string[] }>
+    /** The list as a message, and a WhatsApp link to someone by name (when there's a number). */
+    share: (list: string, to?: string) => Promise<{ text: string; whatsappUrl?: string; to?: string; note?: string }>
+  }
   /** Birthdays coming up, from Google Contacts. */
   birthdays?: (days: number) => Promise<{ name: string; when: string; turns?: number; whatsappUrl?: string; email?: string }[]>
   /** Reminders for when the user reaches or leaves a place (the iPhone app reminds). */
@@ -585,6 +593,43 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
           provider: r.provider,
           results: r.results.map((x) => ({ title: x.title, url: x.url, published: x.published, snippet: untrusted(x.snippet) })),
         }
+      },
+    }),
+
+    add_to_list: tool({
+      description: 'Add things to one of the user\'s lists: "add milk and eggs to my shopping list", "put call the bank on my to-do list". list: "shopping", "to-do", or the name they use.',
+      inputSchema: z.object({ list: z.string().max(30).optional().describe('Default "to-do"'), items: z.array(z.string().min(1).max(120)).min(1).max(20), due: date.optional().describe("A to-do's day, when they named one") }),
+      execute: async ({ list, items, due }) => {
+        if (!deps.lists) throw new Error("Lists aren't available here")
+        return await deps.lists.add(list, items, due)
+      },
+    }),
+
+    show_lists: tool({
+      description: "What's on the user's lists (one by name, or all of them).",
+      inputSchema: z.object({ list: z.string().max(30).optional() }),
+      execute: async ({ list }) => {
+        if (!deps.lists) throw new Error("Lists aren't available here")
+        return { lists: await deps.lists.show(list) }
+      },
+    }),
+
+    check_off_list: tool({
+      description: 'Tick things off a list ("got the milk", "done with call the bank"), by what they say.',
+      inputSchema: z.object({ list: z.string().max(30).optional(), items: z.array(z.string().min(1).max(120)).min(1).max(20) }),
+      execute: async ({ list, items }) => {
+        if (!deps.lists) throw new Error("Lists aren't available here")
+        return await deps.lists.check(list, items)
+      },
+    }),
+
+    share_list: tool({
+      description: 'Send a list to someone ("send the shopping list to Mom"): a WhatsApp message ready for the user to tap Send, when there\'s a number for them. For email, use send_email with the list\'s text.',
+      inputSchema: z.object({ list: z.string().max(30), to: z.string().max(80).optional().describe("Who to send it to, by name") }),
+      execute: async ({ list, to }) => {
+        if (!deps.lists) throw new Error("Lists aren't available here")
+        const r = await deps.lists.share(list, to)
+        return { text: r.text, ...(r.whatsappUrl && { whatsapp: { url: r.whatsappUrl, label: `Send to ${r.to ?? "WhatsApp"}` } }), ...(r.note && { note: r.note }) }
       },
     }),
 

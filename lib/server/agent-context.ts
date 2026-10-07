@@ -15,6 +15,8 @@ import { nowLocal } from "@/lib/time"
 import { addPromise, listPromises, promiseLine, setPromise } from "./promises"
 import { activePlaceReminders, addPlaceReminder, setPlaceReminder } from "./places"
 import { birthdaysFor, whenSaid } from "./birthdays"
+import { addItems, checkOff, listMessage, showLists } from "./lists"
+import { waLink } from "@/lib/voice/whatsapp"
 import { webSearch } from "@/lib/search"
 import { detectLang, LANGS, type LangCode } from "@/lib/voice/languages"
 import { isHinglish } from "@/lib/voice/speech"
@@ -65,6 +67,21 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
         }),
       ),
     weather: (city, days) => cached(db, cacheKey("weather", { city, days }), 30 * MINUTE, () => getWeather(city, days)),
+    lists: {
+      add: (list, items, due) => addItems(db, sessionId, list, items, { due }),
+      show: (list) => showLists(db, sessionId, list),
+      check: (list, items) => checkOff(db, sessionId, list, items),
+      share: async (list, to) => {
+        const [shown] = await showLists(db, sessionId, list)
+        const text = listMessage(shown.list, shown.items.map((i) => i.text))
+        if (!shown.items.length) return { text, note: "That list is empty." }
+        if (!to) return { text, note: "Who should get it? Ask, or offer email." }
+        const phones = await matchPhones(to, await listPhoneContacts(db, session), session.google ? await contacts() : [], defaultCountryCode(timeZone))
+        const best = phones.filter((m) => m.score >= 0.9)
+        if (!best.length || new Set(best.map((m) => m.phone)).size > 1) return { text, note: best.length ? `More than one ${to} has a number; ask which.` : `No number for ${to}: offer to email it (find_contact, then send_email).` }
+        return { text, whatsappUrl: waLink(best[0].phone, text), to: best[0].name }
+      },
+    },
     birthdays: async (days) => (await birthdaysFor(db, session, days)).map((b) => ({ name: b.name, when: whenSaid(b), date: b.date, ...(b.turns && { turns: b.turns }), ...(b.whatsappUrl && { whatsappUrl: b.whatsappUrl }), ...(b.email && { email: b.email }) })),
     places: {
       add: async (p) => {

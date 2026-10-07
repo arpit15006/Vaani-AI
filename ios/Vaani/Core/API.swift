@@ -159,7 +159,7 @@ struct VaaniAPI: Sendable {
     func agent(_ text: String, history: [AgentTurn], callID: String?, pending: PendingConfirm?, mode: String = "call") -> AsyncThrowingStream<AgentEvent, any Error> {
         struct Pending: Encodable { let ids: [String]; let summary: String }
         struct Body: Encodable { let text: String; let history: [AgentTurn]; let id: String?; let timeZone: String; let pending: Pending?; let mode: String }
-        struct Line: Decodable { let type: String; let text: String?; let label: String?; let ids: [String]?; let summary: String?; let warning: String? }
+        struct Line: Decodable { let type: String; let text: String?; let label: String?; let ids: [String]?; let summary: String?; let warning: String?; let url: String? }
         let body = Body(text: text, history: history, id: callID, timeZone: TimeZone.current.identifier, pending: pending.map { Pending(ids: $0.ids, summary: $0.summary) }, mode: mode)
         var req = URLRequest(url: server.appending(path: "api/call/agent"))
         req.httpMethod = "POST"
@@ -189,6 +189,7 @@ struct VaaniAPI: Sendable {
                         case "say": if let t = line.text { continuation.yield(.say(t)) }
                         case "working": if let l = line.label { continuation.yield(.working(l)) }
                         case "confirm": continuation.yield(.confirm(PendingConfirm(ids: line.ids ?? [], summary: line.summary ?? "", warning: line.warning)))
+                        case "link": if let u = line.url, u.hasPrefix("https://wa.me/") { continuation.yield(.link(url: u, label: line.label ?? "Send on WhatsApp")) }
                         case "done": continuation.yield(.done)
                         default: break
                         }
@@ -263,6 +264,19 @@ struct VaaniAPI: Sendable {
         struct Body: Encodable { let id: String; let status: String }
         struct Out: Decodable {}
         _ = try await request("POST", "api/places", body: Body(id: id, status: status), timeout: 15) as Out
+    }
+
+    /// Your lists and what's still on them.
+    func lists() async throws -> [UserList] {
+        let out: UserLists = try await request("GET", "api/lists", timeout: 15)
+        return out.lists
+    }
+
+    /// Ticks an item off a list.
+    func tickOff(_ id: String) async throws -> [UserList] {
+        struct Body: Encodable { let id: String; let done = true }
+        let out: UserLists = try await request("POST", "api/lists", body: Body(id: id), timeout: 15)
+        return out.lists
     }
 
     /// Birthdays in the next week, each with a wish ready.

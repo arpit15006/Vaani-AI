@@ -256,6 +256,9 @@ struct ChatView: View {
                     if let change = message.change {
                         ChangeCard(change: change, busy: chat.busy) { approve in chat.decide(message, approve: approve) }
                     }
+                    ForEach(message.links ?? [], id: \.self) { link in
+                        WhatsAppCard(url: link.url, summary: link.label)
+                    }
                     ForEach(message.proposals ?? []) { proposal in
                         if let url = proposal.whatsapp { WhatsAppCard(url: url, summary: proposal.summary) }
                     }

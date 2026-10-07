@@ -300,6 +300,8 @@ nonisolated enum AgentEvent: Sendable {
     /// A look-up started ("Checking your calendar.").
     case working(String)
     case confirm(PendingConfirm)
+    /// A message ready on WhatsApp (a list, a wish), for you to tap Send.
+    case link(url: String, label: String)
     case done
 }
 
@@ -744,4 +746,21 @@ nonisolated struct BirthdayItem: Codable, Equatable, Identifiable, Sendable {
 
 nonisolated struct BirthdayList: Codable, Sendable {
     let birthdays: [BirthdayItem]
+}
+
+/// One of your lists (shopping, to-do, any other) and what's still on it.
+nonisolated struct UserList: Codable, Equatable, Identifiable, Sendable {
+    struct Item: Codable, Equatable, Identifiable, Sendable {
+        let id: String
+        let text: String
+        var due: String? = nil
+    }
+    var id: String { list }
+    let list: String
+    let label: String
+    let items: [Item]
+}
+
+nonisolated struct UserLists: Codable, Sendable {
+    let lists: [UserList]
 }

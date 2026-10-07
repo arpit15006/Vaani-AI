@@ -369,7 +369,7 @@ export interface CallFollowUps {
 
 /** Something that needs the user's attention today, for the cards on the call screen. */
 export interface AttentionItem {
-  kind: "urgent" | "meeting_email" | "clash" | "soon" | "back_to_back" | "approval" | "phishing" | "reply" | "promise" | "birthday" | "travel"
+  kind: "urgent" | "meeting_email" | "clash" | "soon" | "back_to_back" | "approval" | "phishing" | "reply" | "promise" | "birthday" | "travel" | "todo"
   title: string
   detail: string
 }
@@ -607,6 +607,21 @@ export interface PromiseDoc {
   status: "open" | "done" | "dropped"
   /** Someone else's, overdue: the nudge waiting for the user's yes. */
   nudgeProposalId?: string
+  createdAt: Date
+  updatedAt: Date
+  expiresAt: Date
+}
+
+/** One thing on one of the user's lists ("Milk" on "shopping"). */
+export interface ListItemDoc {
+  _id: string
+  sessionId: string
+  /** The list's key: "shopping", "to-do", or a name the user gave ("packing"). */
+  list: string
+  text: string
+  done: boolean
+  /** Local "YYYY-MM-DD", for a to-do with a day. */
+  due?: string
   createdAt: Date
   updatedAt: Date
   expiresAt: Date

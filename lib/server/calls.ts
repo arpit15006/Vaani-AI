@@ -25,6 +25,7 @@ import { BACKGROUND_DAILY_LIMIT } from "./routines"
 import { repliesSince } from "./replies"
 import { promisesForCall } from "./promises"
 import { birthdaysForCall } from "./birthdays"
+import { todoDue } from "./lists"
 import { triageSession } from "./triage"
 import { buildWorkspace } from "./workspace"
 
@@ -154,6 +155,7 @@ export async function buildBriefing(
   const replies = await repliesSince(db, session._id, new Date(now.getTime() - 24 * 60 * 60_000)).catch(() => [])
   const promises = await promisesForCall(db, session._id, day).catch(() => [])
   const birthdays = await birthdaysForCall(db, session, day).catch(() => [])
+  const todos = await todoDue(db, session._id, day).catch(() => [])
   const mail = unread.status === "fulfilled" ? unread.value : []
   // An expired Google connection won't fix itself: the call tells them to reconnect (from the template, no model).
   const reconnect = [events, unread].some((r) => r.status === "rejected" && r.reason instanceof GoogleAuthExpiredError)
@@ -177,6 +179,7 @@ export async function buildBriefing(
     replies,
     promises,
     birthdays,
+    todos,
   })
   // Real Gmail never goes to a provider that may train on it (see getModel).
   let model = reconnect ? null : opts.model

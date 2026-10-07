@@ -30,6 +30,7 @@ struct TodayView: View {
                     if !app.shownNotices.isEmpty { updates }
                     if !app.promises.isEmpty { promisesCard }
                     if !app.birthdays.isEmpty { birthdaysCard }
+                    if app.lists.contains(where: { !$0.items.isEmpty }) { listsCard }
                     if app.usesSampleData { sampleData }
                     if let plan = app.suggestion(at: clock), settings.enabled {
                         SmartWakeCard(plan: plan)
@@ -152,6 +153,40 @@ struct TodayView: View {
                     }
                     .buttonStyle(.glass)
                     .accessibilityHint("Vaani shows replies and updates as notifications when the app isn't open")
+                }
+            }
+        }
+    }
+
+    // MARK: Lists
+
+    /// Your lists: tap to tick something off. Add by asking Vaani ("add milk to my shopping list").
+    private var listsCard: some View {
+        Card(padding: 20) {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(app.lists.filter { !$0.items.isEmpty }.prefix(3)) { list in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Eyebrow(text: list.label)
+                        ForEach(list.items.prefix(6)) { item in
+                            Button {
+                                Task { await app.tickOff(item) }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "circle").foregroundStyle(Theme.secondary).accessibilityHidden(true)
+                                    Text(item.text).font(Theme.sans(15)).foregroundStyle(Theme.text).multilineTextAlignment(.leading)
+                                    Spacer(minLength: 0)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(item.text)
+                            .accessibilityHint("Ticks it off")
+                        }
+                        if list.items.count > 6 {
+                            Text("and \(list.items.count - 6) more").font(Theme.sans(13)).foregroundStyle(Theme.secondary)
+                        }
+                    }
                 }
             }
         }

@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, type ReactNode } from "react"
-import { Brain, ChevronDown, Gift, Handshake, MapPin, MessageCircleQuestion, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
+import { Brain, ChevronDown, Gift, ListTodo, Handshake, MapPin, MessageCircleQuestion, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
 import { ConnectPanel } from "./connect-panel"
 import { MemoryPanel } from "./memory-panel"
 import { RoutinesPanel } from "./routines-panel"
@@ -13,6 +13,7 @@ import { PromisesPanel } from "./promises-panel"
 import { PlacesPanel } from "./places-panel"
 import { CheckinsToggle } from "./checkins-toggle"
 import { BirthdaysPanel } from "./birthdays-panel"
+import { ListsPanel } from "./lists-panel"
 import type { DemoState } from "@/lib/workspace/types"
 import { cn } from "@/lib/utils"
 import { VAANI_VERSION } from "@/lib/site/version"
@@ -130,6 +131,9 @@ export function AgentPanel({
         badge={proposals.pending}
       >
         <ProposalsPanel state={proposals} onWorkspace={onWorkspace} />
+      </CollapsibleSection>
+      <CollapsibleSection id="lists" icon={ListTodo} title="Lists" hint="Shopping, to-do, anything. Or just say: 'add milk to my shopping list'.">
+        <ListsPanel version={memoryVersion} />
       </CollapsibleSection>
       <CollapsibleSection id="promises" icon={Handshake} title="Promises" hint="Who said they'd do what, by when. She reminds you on the day, and offers to nudge people who are late.">
         <PromisesPanel version={memoryVersion} />
