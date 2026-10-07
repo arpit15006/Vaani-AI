@@ -1,6 +1,7 @@
 import ActivityKit
 import AVFoundation
 import BackgroundTasks
+import CoreLocation
 import Foundation
 import SwiftUI
 import UserNotifications
@@ -47,6 +48,10 @@ final class AppState {
     private(set) var notices: [Notice] = []
     /// Who promised what (open ones, soonest due first): on Today.
     private(set) var promises: [PromiseItem] = []
+    /// Places saved on this iPhone (where they are never leaves it).
+    private(set) var places: [SavedPlace] = AppState.storedPlaces
+    /// Reminders waiting for a place, from the server.
+    private(set) var placeReminders: [PlaceReminder] = []
     /// Notices you cleared from Today (kept on this iPhone).
     private(set) var dismissedNotices = Set(UserDefaults.standard.stringArray(forKey: "vaani.dismissedNotices") ?? [])
     /// Whether this iPhone may show Vaani's notifications (asked from Today's card, never out of the blue).
@@ -163,6 +168,8 @@ final class AppState {
         ChatSession.deleteSaved()
         notices = []
         promises = []
+        placeReminders = []
+        Task { await Self.removeArmedPlaceReminders() }
         UserDefaults.standard.removeObject(forKey: "vaani.noticesSeenAt")
         UserDefaults.standard.removeObject(forKey: "vaani.dismissedNotices")
         Self.resetOpenedTabs()
@@ -244,6 +251,85 @@ final class AppState {
         await loadVoice()
         await loadNotices()
         await loadPromises()
+        await syncPlaceReminders()
+    }
+
+    // MARK: Places
+
+    private static var storedPlaces: [SavedPlace] {
+        get { UserDefaults.standard.data(forKey: "vaani.places").flatMap { try? JSONDecoder().decode([SavedPlace].self, from: $0) } ?? [] }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "vaani.places") }
+    }
+
+    /// Saves where you are now under a name ("Office"): asks for location (and notifications) the first time.
+    func saveCurrentPlace(named name: String) async throws {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        let here = try await LocationFetcher().current()
+        var all = places.filter { $0.key != SavedPlace.key(clean) }
+        all.append(SavedPlace(name: String(clean.prefix(40)), latitude: here.latitude, longitude: here.longitude))
+        places = all
+        Self.storedPlaces = all
+        if notificationsAllowed == .notDetermined { await allowNotifications() }
+        try? await api.setPlaceNames(all.map(\.name))
+        await syncPlaceReminders()
+    }
+
+    func removePlace(_ place: SavedPlace) async {
+        places.removeAll { $0.key == place.key }
+        Self.storedPlaces = places
+        try? await api.setPlaceNames(places.map(\.name))
+        await syncPlaceReminders()
+    }
+
+    /// The server's place reminders, armed here as location notifications for the places saved here
+    /// (radius 150 m, once). Ones cancelled elsewhere are taken off; ones iOS has shown are marked done.
+    func syncPlaceReminders() async {
+        guard isPaired, !demo, let status = try? await api.places(), isPaired else { return }
+        let center = UNUserNotificationCenter.current()
+        let armedKey = "vaani.armedPlaceReminders"
+        var armedHere = Set(UserDefaults.standard.stringArray(forKey: armedKey) ?? [])
+        let pending = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("place-") }
+        // Shown since the last look (still in Notification Centre, or armed here and no longer waiting: iOS showed it): done.
+        let delivered = await center.deliveredNotifications().map(\.request.identifier).filter { $0.hasPrefix("place-") }
+        let fired = Set(delivered).union(armedHere.filter { !pending.contains($0) })
+        for id in fired { try? await api.setPlaceReminder(String(id.dropFirst(6)), status: "done") }
+        center.removeDeliveredNotifications(withIdentifiers: delivered)
+        armedHere.subtract(fired)
+        let active = Set(status.reminders.map { "place-\($0.id)" }).subtracting(fired)
+        placeReminders = status.reminders.filter { !fired.contains("place-\($0.id)") }
+        defer { UserDefaults.standard.set(Array(armedHere.intersection(active)), forKey: armedKey) }
+        center.removePendingNotificationRequests(withIdentifiers: pending.filter { !active.contains($0) })
+        // Location notifications need both permissions; without them the reminders wait.
+        let location = CLLocationManager().authorizationStatus
+        guard location == .authorizedWhenInUse || location == .authorizedAlways else { return }
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
+        for r in placeReminders where !pending.contains("place-\(r.id)") || r.status == "waiting" {
+            guard let place = places.first(where: { $0.key == r.key }) else { continue }
+            let region = CLCircularRegion(center: CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude), radius: 150, identifier: "place-\(r.id)")
+            region.notifyOnEntry = r.on != "leave"
+            region.notifyOnExit = r.on == "leave"
+            let content = UNMutableNotificationContent()
+            content.title = r.on == "leave" ? "Leaving \(place.name)" : "At \(place.name)"
+            content.body = r.text
+            content.sound = .default
+            content.threadIdentifier = "place"
+            do {
+                try await center.add(UNNotificationRequest(identifier: "place-\(r.id)", content: content, trigger: UNLocationNotificationTrigger(region: region, repeats: false)))
+                armedHere.insert("place-\(r.id)")
+                if r.status == "waiting" { try? await api.setPlaceReminder(r.id, status: "armed") }
+            } catch {
+                continue
+            }
+        }
+    }
+
+    /// Unpaired: no reminders from that account stay armed here.
+    private static func removeArmedPlaceReminders() async {
+        let center = UNUserNotificationCenter.current()
+        let ids = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("place-") }
+        center.removePendingNotificationRequests(withIdentifiers: ids)
     }
 
     // MARK: Promises
@@ -684,5 +770,61 @@ final class AppState {
     private static var cachedSettings: CallSettings? {
         get { UserDefaults.standard.data(forKey: "vaani.settings").flatMap { try? JSONDecoder().decode(CallSettings.self, from: $0) } }
         set { UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: "vaani.settings") }
+    }
+}
+
+/// One fix of where the phone is, asking for "While Using" permission the first time.
+@MainActor
+final class LocationFetcher: NSObject, CLLocationManagerDelegate {
+    enum Failure: LocalizedError {
+        case denied, unavailable
+        var errorDescription: String? {
+            switch self {
+            case .denied: "Vaani needs your location to save a place. Allow it in Settings › Vaani › Location."
+            case .unavailable: "Couldn't find where you are. Try again in a moment."
+            }
+        }
+    }
+
+    private let manager = CLLocationManager()
+    private var waiting: CheckedContinuation<CLLocationCoordinate2D, any Error>?
+    private var asked = false
+
+    func current() async throws -> CLLocationCoordinate2D {
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+        return try await withCheckedThrowingContinuation { continuation in
+            waiting = continuation
+            switch manager.authorizationStatus {
+            case .notDetermined:
+                asked = true
+                manager.requestWhenInUseAuthorization()
+            case .denied, .restricted: finish(.failure(Failure.denied))
+            default: manager.requestLocation()
+            }
+        }
+    }
+
+    private func finish(_ result: Result<CLLocationCoordinate2D, any Error>) {
+        guard let w = waiting else { return }
+        waiting = nil
+        w.resume(with: result)
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        MainActor.assumeIsolated {
+            guard self.asked, status != .notDetermined else { return }
+            if status == .denied || status == .restricted { self.finish(.failure(Failure.denied)) } else { self.manager.requestLocation() }
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        let coordinate = locations.last?.coordinate
+        MainActor.assumeIsolated { coordinate.map { self.finish(.success($0)) } ?? self.finish(.failure(Failure.unavailable)) }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: any Error) {
+        MainActor.assumeIsolated { self.finish(.failure(Failure.unavailable)) }
     }
 }

@@ -13,6 +13,7 @@ import { cached, cacheKey } from "@/lib/db/tool-cache"
 import { computeDayPlan } from "@/lib/agent/day-plan"
 import { nowLocal } from "@/lib/time"
 import { addPromise, listPromises, promiseLine, setPromise } from "./promises"
+import { activePlaceReminders, addPlaceReminder, setPlaceReminder } from "./places"
 import { webSearch } from "@/lib/search"
 import { detectLang, LANGS, type LangCode } from "@/lib/voice/languages"
 import { isHinglish } from "@/lib/voice/speech"
@@ -63,6 +64,14 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
         }),
       ),
     weather: (city, days) => cached(db, cacheKey("weather", { city, days }), 30 * MINUTE, () => getWeather(city, days)),
+    places: {
+      add: async (p) => {
+        const r = await addPlaceReminder(db, session, p)
+        return { id: r.reminder._id, phone: r.phone, known: r.known, places: r.places }
+      },
+      list: async () => (await activePlaceReminders(db, sessionId)).map((r) => ({ id: r._id, place: r.place, text: r.text, on: r.on, armed: r.status === "armed" })),
+      cancel: async (id) => Boolean(await setPlaceReminder(db, sessionId, id, "cancelled")),
+    },
     promises: {
       add: async (p) => {
         // Their address from the people the user knows, when one person clearly fits: a nudge can reach them later.

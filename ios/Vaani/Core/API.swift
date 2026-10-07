@@ -244,6 +244,25 @@ struct VaaniAPI: Sendable {
         return out.notices
     }
 
+    /// The place names this iPhone saved, and the reminders waiting for a place.
+    func places() async throws -> PlacesStatus {
+        try await request("GET", "api/places", timeout: 15)
+    }
+
+    /// Tells the server the names of the places saved here (never where they are).
+    func setPlaceNames(_ names: [String]) async throws {
+        struct Body: Encodable { let names: [String] }
+        struct Out: Decodable {}
+        _ = try await request("POST", "api/places", body: Body(names: names), timeout: 15) as Out
+    }
+
+    /// A place reminder armed here, shown, or cancelled.
+    func setPlaceReminder(_ id: String, status: String) async throws {
+        struct Body: Encodable { let id: String; let status: String }
+        struct Out: Decodable {}
+        _ = try await request("POST", "api/places", body: Body(id: id, status: status), timeout: 15) as Out
+    }
+
     /// Who promised what: open ones first (soonest due), then the latest done.
     func promises() async throws -> [PromiseItem] {
         let out: PromiseList = try await request("GET", "api/promises", timeout: 15)

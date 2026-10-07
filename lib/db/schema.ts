@@ -13,6 +13,8 @@ export interface SessionDoc {
   workspaceVersion?: number
   /** Set when the visitor connected their real Google account. */
   google?: GoogleLink
+  /** The names of places saved in the paired iPhone app ("Home", "Office"); where they are stays on the phone. */
+  places?: string[]
   createdAt: Date
   lastSeenAt: Date
   expiresAt: Date
@@ -591,6 +593,24 @@ export interface PromiseDoc {
   status: "open" | "done" | "dropped"
   /** Someone else's, overdue: the nudge waiting for the user's yes. */
   nudgeProposalId?: string
+  createdAt: Date
+  updatedAt: Date
+  expiresAt: Date
+}
+
+/** "Remind me to buy milk when I reach home": armed by the iPhone app as a location notification. */
+export interface PlaceReminderDoc {
+  _id: string
+  sessionId: string
+  /** The place as the user said it ("Office"). */
+  place: string
+  /** Matched against the phone's places ("office"). */
+  key: string
+  text: string
+  /** When arriving there, or leaving. */
+  on: "arrive" | "leave"
+  /** "waiting": not on the phone yet; "armed": the phone will remind; "done": it reminded. */
+  status: "waiting" | "armed" | "done" | "cancelled"
   createdAt: Date
   updatedAt: Date
   expiresAt: Date

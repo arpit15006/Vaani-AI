@@ -666,3 +666,41 @@ nonisolated struct PromiseItem: Codable, Equatable, Identifiable, Sendable {
 nonisolated struct PromiseList: Codable, Sendable {
     let promises: [PromiseItem]
 }
+
+/// A reminder for a place ("buy milk when I get home"), armed on this iPhone as a location notification.
+nonisolated struct PlaceReminder: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let place: String
+    /// The place as matched ("office" for "my office" or "work").
+    let key: String
+    let text: String
+    /// "arrive" or "leave".
+    let on: String
+    /// "waiting" (not armed yet) or "armed".
+    let status: String
+}
+
+nonisolated struct PlacesStatus: Codable, Sendable {
+    let places: [String]
+    let reminders: [PlaceReminder]
+}
+
+/// A place saved on this iPhone: its name and where it is (never sent anywhere).
+nonisolated struct SavedPlace: Codable, Equatable, Identifiable, Sendable {
+    var id: String { key }
+    let name: String
+    let latitude: Double
+    let longitude: Double
+
+    var key: String { Self.key(name) }
+
+    /// The same place however it's said: "my office", "Work", "daftar" → "office"; "ghar", "house" → "home" (as on the server).
+    static func key(_ name: String) -> String {
+        var k = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        k = String(k.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == " " })
+        for prefix in ["my ", "the ", "mera ", "meri "] where k.hasPrefix(prefix) { k = String(k.dropFirst(prefix.count)) }
+        k = k.split(separator: " ").joined(separator: " ")
+        let same = ["ghar": "home", "house": "home", "work": "office", "workplace": "office", "daftar": "office", "dafter": "office", "घर": "home", "ऑफिस": "office", "दफ्तर": "office"]
+        return same[k] ?? k
+    }
+}

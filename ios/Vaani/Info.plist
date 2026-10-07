@@ -46,6 +46,8 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Vaani uses the camera to scan the pairing code shown in Vaani on the web.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Vaani saves the places you name (like Home or Office) so she can remind you when you get there. Where they are stays on this iPhone.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Vaani uses the microphone so you can talk with her on the morning call and in Talk. She listens only during a conversation, and nothing is recorded.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

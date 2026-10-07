@@ -81,6 +81,12 @@ export interface ToolDeps {
     list: (who?: "me" | "them") => Promise<{ id: string; who: string; line: string }[]>
     set: (id: string, status: "done" | "dropped" | "open") => Promise<boolean>
   }
+  /** Reminders for when the user reaches or leaves a place (the iPhone app reminds). */
+  places?: {
+    add: (p: { place: string; text: string; on: "arrive" | "leave" }) => Promise<{ id: string; phone: boolean; known: boolean; places: string[] }>
+    list: () => Promise<{ id: string; place: string; text: string; on: string; armed: boolean }[]>
+    cancel: (id: string) => Promise<boolean>
+  }
   /** The plan for a day that changed, cached so the one approved is the one that runs. */
   dayPlan?: (input: DayChangeInput) => Promise<DayPlan>
   /** User's timezone, for "now" in slot search. */
@@ -577,6 +583,45 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
           provider: r.provider,
           results: r.results.map((x) => ({ title: x.title, url: x.url, published: x.published, snippet: untrusted(x.snippet) })),
         }
+      },
+    }),
+
+    remind_at_place: tool({
+      description: 'A reminder for when the user reaches or leaves a place ("remind me to buy milk when I get home", "jab office pahunchu tab yaad dilana"). The iPhone app reminds them there. Not for a time: that\'s an event.',
+      inputSchema: z.object({
+        place: z.string().min(1).max(40).describe('As the user names it: "Home", "Office", "Gym"'),
+        text: z.string().min(2).max(160).describe('What to remind them of, e.g. "Buy milk"'),
+        on: z.enum(["arrive", "leave"]).default("arrive"),
+      }),
+      execute: async (input) => {
+        if (!deps.places) throw new Error("Place reminders aren't available here")
+        const r = await deps.places.add(input)
+        return {
+          set: { id: r.id, place: input.place, on: input.on },
+          ...(!r.phone
+            ? { note: "Place reminders come from the Vaani iPhone app, and none is paired. Tell the user to pair it (Settings on the web) and save the place there; the reminder waits until then." }
+            : !r.known
+              ? { note: `"${input.place}" isn't saved in the iPhone app yet${r.places.length ? ` (saved: ${r.places.join(", ")})` : ""}. Tell the user to stand there and save it in the app's Settings › Places; the reminder starts then.` }
+              : {}),
+        }
+      },
+    }),
+
+    list_place_reminders: tool({
+      description: "The user's reminders waiting for a place.",
+      inputSchema: z.object({}),
+      execute: async () => {
+        if (!deps.places) throw new Error("Place reminders aren't available here")
+        return { reminders: await deps.places.list() }
+      },
+    }),
+
+    cancel_place_reminder: tool({
+      description: "Cancel a place reminder by its id from list_place_reminders.",
+      inputSchema: z.object({ reminderId: z.string().max(40) }),
+      execute: async ({ reminderId }) => {
+        if (!deps.places) throw new Error("Place reminders aren't available here")
+        return { cancelled: await deps.places.cancel(reminderId) }
       },
     }),
 

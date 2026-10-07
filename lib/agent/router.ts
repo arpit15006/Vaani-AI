@@ -64,6 +64,12 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(prep|prepare|brief(ing)?|ready for|get ready|context for|before (my|the) (meeting|call|review|1:1))\b/i,
     devanagari: /तैयारी|तैयार कर|तयारी|प्रेप|ब्रीफ/,
   },
+  // A reminder for a place, not a time: "when I get home", "jab office pahunchu".
+  {
+    tools: ["remind_at_place", "list_place_reminders", "cancel_place_reminder"],
+    when: /\b(when (i|we) (reach|get to|get home|get back|arrive|leave|am at|'m at|get there)|(once|as soon as) (i|we) (reach|get|arrive|leave)|on (my )?way (home|to)|place reminders?|reminders? (at|for) (home|office|work|the gym)|pahunch\w*|jab (main )?(ghar|office)|nikal\w*)\b/i,
+    devanagari: /पहुंच|पहुँच|जब (मैं )?(घर|ऑफिस|दफ्तर)|निकलूं|निकलते/,
+  },
   // Promises: noting one, asking what's owed or overdue, marking one done.
   {
     tools: ["track_promise", "list_promises", "update_promise"],

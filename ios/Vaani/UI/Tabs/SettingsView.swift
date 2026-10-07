@@ -31,6 +31,19 @@ struct SettingsView: View {
                 VoiceSection(choosing: $choosingVoice)
 
                 Section {
+                    NavigationLink {
+                        PlacesView()
+                    } label: {
+                        LabeledContent { Text(app.places.isEmpty ? "None" : "\(app.places.count)").foregroundStyle(Theme.listSecondary) } label: { Label("Places", systemImage: "mappin.and.ellipse") }
+                    }
+                    .accessibilityIdentifier("places-row")
+                } header: {
+                    Text("Reminders").foregroundStyle(Theme.listSecondary)
+                } footer: {
+                    Text("Ask Vaani \u{201C}remind me to buy milk when I get home\u{201D}: she reminds you when you reach a place saved here.").foregroundStyle(Theme.listSecondary)
+                }
+
+                Section {
                     account
                     Link(destination: app.server) {
                         LabeledContent {
@@ -216,5 +229,100 @@ struct VoiceSection: View {
             }
         }
         .onChange(of: phase) { _, now in if now == .active { voicesSeen += 1 } }
+    }
+}
+
+/// Places saved on this iPhone ("Home", "Office"), for reminders when you get there. Where they are
+/// stays on the phone; Vaani only knows their names.
+struct PlacesView: View {
+    @Environment(AppState.self) private var app
+    @State private var name = ""
+    @State private var saving = false
+    @State private var problem: String?
+    @FocusState private var naming: Bool
+
+    var body: some View {
+        List {
+            Group {
+                Section {
+                    TextField("Name this spot, like Home or Office", text: $name)
+                        .focused($naming)
+                        .submitLabel(.done)
+                        .onSubmit(save)
+                        .textInputAutocapitalization(.words)
+                    Button(action: save) {
+                        HStack {
+                            Label("Save Where I Am Now", systemImage: "location.fill")
+                            Spacer()
+                            if saving { ProgressView() }
+                        }
+                    }
+                    .disabled(saving || name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    if let problem {
+                        Label(problem, systemImage: "exclamationmark.triangle.fill").font(Theme.sans(14)).foregroundStyle(Theme.attention)
+                    }
+                } header: {
+                    Text("Add a place").foregroundStyle(Theme.listSecondary)
+                } footer: {
+                    Text("Stand at the place and save it. Saving the same name again moves it here.").foregroundStyle(Theme.listSecondary)
+                }
+
+                if !app.places.isEmpty {
+                    Section {
+                        ForEach(app.places) { place in
+                            Label(place.name, systemImage: "mappin.circle")
+                                .swipeActions {
+                                    Button(role: .destructive) { Task { await app.removePlace(place) } } label: { Label("Remove", systemImage: "trash") }
+                                }
+                                .contextMenu {
+                                    Button(role: .destructive) { Task { await app.removePlace(place) } } label: { Label("Remove \(place.name)", systemImage: "trash") }
+                                }
+                        }
+                    } header: {
+                        Text("Saved").foregroundStyle(Theme.listSecondary)
+                    }
+                }
+
+                if !app.placeReminders.isEmpty {
+                    Section {
+                        ForEach(app.placeReminders) { r in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(r.text).foregroundStyle(Theme.text)
+                                Text("\(r.on == "leave" ? "When you leave" : "When you reach") \(r.place)\(app.places.contains { $0.key == r.key } ? "" : " · save this place to start")")
+                                    .font(Theme.sans(13))
+                                    .foregroundStyle(Theme.listSecondary)
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    } header: {
+                        Text("Waiting for a place").foregroundStyle(Theme.listSecondary)
+                    }
+                }
+            }
+            .vaaniRows()
+        }
+        .font(Theme.sans(17))
+        .scrollContentBackground(.hidden)
+        .background(Backdrop())
+        .navigationTitle("Places")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await app.syncPlaceReminders() }
+    }
+
+    private func save() {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty, !saving else { return }
+        saving = true
+        problem = nil
+        naming = false
+        Task {
+            defer { saving = false }
+            do {
+                try await app.saveCurrentPlace(named: n)
+                name = ""
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
     }
 }

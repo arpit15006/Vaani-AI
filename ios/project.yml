@@ -41,6 +41,7 @@ targets:
         NSSupportsLiveActivities: true
         NSAlarmKitUsageDescription: Vaani rings you at the time you choose with your morning briefing, even on Silent.
         NSCameraUsageDescription: Vaani uses the camera to scan the pairing code shown in Vaani on the web.
+        NSLocationWhenInUseUsageDescription: Vaani saves the places you name (like Home or Office) so she can remind you when you get there. Where they are stays on this iPhone.
         NSMicrophoneUsageDescription: Vaani uses the microphone so you can talk with her on the morning call and in Talk. She listens only during a conversation, and nothing is recorded.
         NSSpeechRecognitionUsageDescription: Vaani uses speech recognition on your iPhone to understand your answers on the call. Nothing you say is recorded or stored.
         NSUserActivityTypes: [INStartCallIntent]
