@@ -25,6 +25,7 @@ import { excerptFor, pdfText } from "./attachments"
 import { unsubscribeFrom } from "./unsubscribe"
 import { getTopics, setTopics } from "./news"
 import { weekFor } from "./week"
+import { addTouch, listTouch, stopTouch } from "./touch"
 import { addReminder, cancelReminder, describeReminder, listReminders } from "./reminders"
 import { collections } from "@/lib/db/mongo"
 import { waLink } from "@/lib/voice/whatsapp"
@@ -122,6 +123,18 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
       },
     }),
     week: () => weekFor(db, session),
+    touch: {
+      add: async (name, everyDays) => {
+        const match = findPeople(await people(), name).filter((m) => m.score >= 0.9)
+        const email = match.length && new Set(match.map((m) => m.email)).size === 1 ? match[0].email : undefined
+        const phones = matchPhones(name, await listPhoneContacts(db, session), session.google ? await contacts() : [], defaultCountryCode(timeZone)).filter((m) => m.score >= 0.9)
+        const phone = phones.length && new Set(phones.map((p) => p.phone)).size === 1 ? phones[0].phone : undefined
+        const doc = await addTouch(db, session, { name: match[0]?.name ?? phones[0]?.name ?? name, everyDays, email, phone })
+        return { id: doc._id, name: doc.name, everyDays: doc.everyDays, reach: [doc.phone && "WhatsApp", doc.email && "email"].filter(Boolean).join(" and ") || "no number or email known: the nudge has no hello ready" }
+      },
+      list: async () => (await listTouch(db, sessionId)).map((t) => ({ id: t._id, name: t.name, everyDays: t.everyDays })),
+      stop: (id) => stopTouch(db, sessionId, id),
+    },
     newsTopics: { get: () => getTopics(db, sessionId), set: (topics) => setTopics(db, sessionId, topics, timeZone) },
     reminders: {
       add: async (r) => {

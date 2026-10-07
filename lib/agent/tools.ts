@@ -91,6 +91,12 @@ export interface ToolDeps {
   spending?: (days: number) => Promise<{ text: string; total: number; byCategory: { category: string; amount: number }[] }>
   /** Files in email attachments, and in Drive when the user allowed it. */
   files?: (query: string, from?: string) => Promise<{ files: import("@/lib/workspace/types").FoundFile[]; drive: boolean }>
+  /** People the user wants to stay in touch with. */
+  touch?: {
+    add: (name: string, everyDays: number) => Promise<{ id: string; name: string; everyDays: number; reach: string }>
+    list: () => Promise<{ id: string; name: string; everyDays: number }[]>
+    stop: (id: string) => Promise<boolean>
+  }
   /** The week ahead, read by code. */
   week?: () => Promise<import("@/lib/server/week").WeekPlan>
   /** Topics for headlines on the morning call. */
@@ -691,6 +697,17 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
       },
       // File names, subjects and senders are other people's words.
       toModelOutput: ({ output }) => ({ type: "json" as const, value: "files" in output && output.files ? { ...output, files: output.files.map((f) => ({ ...f, title: untrusted(f.title), names: f.names.map(untrusted), ...(f.from && { from: untrusted(f.from) }) })) } : output }),
+    }),
+
+    keep_in_touch: tool({
+      description: '"Keep in touch with Mom every two weeks": Vaani nudges the user, with a hello ready to send, when there\'s been no email or conversation with them in that time. Pass the list as is, or a person to add or change.',
+      inputSchema: z.object({ name: z.string().min(1).max(80).optional(), everyDays: z.number().int().min(2).max(90).default(14), stopId: z.string().max(40).optional().describe("To stop one, its id from the list") }),
+      execute: async ({ name, everyDays, stopId }) => {
+        if (!deps.touch) throw new Error("Not available here")
+        if (stopId) return { stopped: await deps.touch.stop(stopId) }
+        if (name) return { keeping: await deps.touch.add(name, everyDays) }
+        return { people: await deps.touch.list() }
+      },
     }),
 
     plan_week: tool({

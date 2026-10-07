@@ -70,6 +70,12 @@ const OPTIONAL: { tools: string[]; when: RegExp; devanagari: RegExp }[] = [
     when: /\b(remind\w*|reminders?|tablets?|medicines?|meds|pills?|drink water)\b.{0,60}\b(every|daily|each|weekdays?|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|roz|har)\b|\b(every|daily|each)\b.{0,40}\bremind\w*|\breminders?\b/i,
     devanagari: /रोज़? .{0,30}याद|हर .{0,30}याद|दवा|गोली/,
   },
+  // Staying in touch with people the user names.
+  {
+    tools: ["keep_in_touch"],
+    when: /\b(keep in touch|stay in touch|haven'?t (talked|spoken) to|remind me to (call|message|text) \w+ every|catch up with \w+ (every|regularly)|check on \w+ every)\b/i,
+    devanagari: /संपर्क में|बात नहीं हुई|हालचाल/,
+  },
   // The week ahead: a plan for one card.
   {
     tools: ["plan_week", "make_plan", "propose_changes"],

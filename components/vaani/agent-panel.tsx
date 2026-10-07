@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, type ReactNode } from "react"
-import { Bell, Brain, ChevronDown, FileSearch, Mic, Gift, ListTodo, Moon, Wallet, Handshake, MapPin, MessageCircleQuestion, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
+import { Bell, Brain, HeartHandshake, ChevronDown, FileSearch, Mic, Gift, ListTodo, Moon, Wallet, Handshake, MapPin, MessageCircleQuestion, Inbox, MessagesSquare, PhoneCall, Plug, Repeat, ShieldCheck, type LucideIcon } from "lucide-react"
 import { ConnectPanel } from "./connect-panel"
 import { MemoryPanel } from "./memory-panel"
 import { RoutinesPanel } from "./routines-panel"
@@ -20,6 +20,7 @@ import { MoneySetting } from "./money-setting"
 import { RemindersPanel } from "./reminders-panel"
 import { RecorderPanel } from "./recorder-panel"
 import { NewsTopics } from "./news-topics"
+import { TouchPanel } from "./touch-panel"
 import type { DemoState } from "@/lib/workspace/types"
 import { cn } from "@/lib/utils"
 import { VAANI_VERSION } from "@/lib/site/version"
@@ -155,6 +156,9 @@ export function AgentPanel({
       </CollapsibleSection>
       <CollapsibleSection id="promises" icon={Handshake} title="Promises" hint="Who said they'd do what, by when. She reminds you on the day, and offers to nudge people who are late.">
         <PromisesPanel version={memoryVersion} />
+      </CollapsibleSection>
+      <CollapsibleSection id="touch" icon={HeartHandshake} title="Stay in touch" hint="A nudge when it's been a while.">
+        <TouchPanel version={memoryVersion} />
       </CollapsibleSection>
       <CollapsibleSection id="birthdays" icon={Gift} title="Birthdays this week" hint="From your Google Contacts. A wish is ready to send.">
         <BirthdaysPanel version={memoryVersion} />

@@ -620,6 +620,20 @@ export interface PromiseDoc {
   expiresAt: Date
 }
 
+/** "Keep in touch with Mom every two weeks": nudged when there's been nothing in that time. */
+export interface TouchDoc {
+  _id: string
+  sessionId: string
+  name: string
+  email?: string
+  phone?: string
+  everyDays: number
+  /** The last time it was looked at with a nudge due (not looked at again for a day). */
+  nudgedAt?: Date
+  createdAt: Date
+  expiresAt: Date
+}
+
 /** A meeting the user recorded: pieces transcribed as they arrive, then notes. */
 export interface RecordingDoc {
   _id: string
