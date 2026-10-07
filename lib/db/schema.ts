@@ -92,7 +92,7 @@ export interface ToolCacheDoc {
   expiresAt: Date
 }
 
-export type ActionTool = "create_event" | "update_event" | "delete_event" | "send_email" | "call_contact" | "change_day" | "protect_time"
+export type ActionTool = "create_event" | "update_event" | "delete_event" | "send_email" | "call_contact" | "change_day" | "protect_time" | "unsubscribe"
 export type ActionStatus = "done" | "undone" | "scheduled" | "sending" | "sent" | "cancelled" | "failed"
 
 /** One change Vaani made, with enough state to reverse it (or, for email, to send it later). */

@@ -91,6 +91,11 @@ export interface ToolDeps {
   spending?: (days: number) => Promise<{ text: string; total: number; byCategory: { category: string; amount: number }[] }>
   /** Files in email attachments, and in Drive when the user allowed it. */
   files?: (query: string, from?: string) => Promise<{ files: import("@/lib/workspace/types").FoundFile[]; drive: boolean }>
+  /** Bulk mail: who sends it, and unsubscribing (with the user's OK). */
+  bulk?: {
+    senders: (days: number) => Promise<{ name: string; address: string; count: number; unread: number; lastSubject: string; canUnsubscribe: boolean }[]>
+    unsubscribe: (addresses: string[]) => Promise<{ sender: string; how: string; ok: boolean; link?: string }[]>
+  }
   /** A file attached to an email, read for a question. */
   attachment?: (emailId: string, question: string, filename?: string) => Promise<{ file: string; pages?: number; excerpt: string; note?: string }>
   /** Notes on meetings and decisions, searchable with conversations. */
@@ -682,6 +687,27 @@ function baseTools(workspace: Workspace, deps: ToolDeps) {
       },
       // File names, subjects and senders are other people's words.
       toModelOutput: ({ output }) => ({ type: "json" as const, value: "files" in output && output.files ? { ...output, files: output.files.map((f) => ({ ...f, title: untrusted(f.title), names: f.names.map(untrusted), ...(f.from && { from: untrusted(f.from) }) })) } : output }),
+    }),
+
+    newsletters: tool({
+      description: 'Who sends the user newsletters and promotions (last 30 days): how many, how many never opened, and whether Vaani can unsubscribe. For "clean up my inbox", "unsubscribe me from what I never read".',
+      inputSchema: z.object({ days: z.number().int().min(7).max(90).default(30) }),
+      execute: async ({ days }) => {
+        if (!deps.bulk) return { unavailable: "Needs a connected Google account." }
+        const senders = await deps.bulk.senders(days)
+        return { senders: senders.slice(0, 15), next: "Suggest the ones with most unread; unsubscribe only after the user picks, with unsubscribe (they approve)." }
+      },
+      toModelOutput: ({ output }) => ({ type: "json" as const, value: "senders" in output && output.senders ? { ...output, senders: output.senders.map((s) => ({ ...s, name: untrusted(s.name), lastSubject: untrusted(s.lastSubject) })) } : output }),
+    }),
+
+    unsubscribe: tool({
+      description: "Unsubscribe from senders the user chose (their addresses from newsletters). The user approves first.",
+      inputSchema: z.object({ senders: z.array(z.string().max(200).regex(EMAIL_RE, "Sender addresses from newsletters")).min(1).max(15) }),
+      execute: async ({ senders }) => {
+        if (!deps.bulk) return { unavailable: "Needs a connected Google account." }
+        const results = await deps.bulk.unsubscribe(senders)
+        return { results, next: "Say who was unsubscribed; for any with only a link, say the link is on screen to open." }
+      },
     }),
 
     read_attachment: tool({

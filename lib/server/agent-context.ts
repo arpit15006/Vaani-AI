@@ -22,6 +22,7 @@ import { addNote, recall } from "./notes"
 import { DRIVE_SCOPE } from "@/lib/google/oauth"
 import { spending } from "./money"
 import { excerptFor, pdfText } from "./attachments"
+import { unsubscribeFrom } from "./unsubscribe"
 import { addReminder, cancelReminder, describeReminder, listReminders } from "./reminders"
 import { collections } from "@/lib/db/mongo"
 import { waLink } from "@/lib/voice/whatsapp"
@@ -76,6 +77,25 @@ export function agentContext(db: Db, session: SessionDoc, timeZone = session.tim
       ),
     weather: (city, days) => cached(db, cacheKey("weather", { city, days }), 30 * MINUTE, () => getWeather(city, days)),
     ...(session.google && { trips: async () => (await upcomingTrips(db, session)).map((t) => { const p = publicTrip(t); return { title: p.title, start: p.start, place: p.place, reference: p.reference, seat: p.seat, line: p.line } }) }),
+    ...(session.google && {
+      bulk: {
+        senders: async (days: number) => {
+          const ws = workspace as Workspace
+          if (!ws.listSenders) return []
+          return (await ws.listSenders(days, 60)).map((s) => ({ name: s.name, address: s.address, count: s.count, unread: s.unread, lastSubject: s.lastSubject, canUnsubscribe: Boolean(s.unsubscribe.mailto || s.unsubscribe.url) }))
+        },
+        unsubscribe: async (addresses: string[]) => {
+          const ws = workspace as Workspace
+          const all = ws.listSenders ? await ws.listSenders(60, 100) : []
+          const out = []
+          for (const a of addresses) {
+            const s = all.find((x) => x.address === a.toLowerCase())
+            out.push(s ? await unsubscribeFrom(ws, s).catch(() => ({ sender: s.name, how: "none", ok: false })) : { sender: a, how: "none", ok: false })
+          }
+          return out
+        },
+      },
+    }),
     ...(session.google && {
       attachment: async (emailId: string, question: string, filename?: string) => {
         const ws = workspace as Workspace

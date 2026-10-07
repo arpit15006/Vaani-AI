@@ -15,6 +15,7 @@ import {
   type SentEmail,
   type Contact,
   type FoundFile,
+  type BulkSender,
   type Workspace,
 } from "./types"
 
@@ -455,6 +456,36 @@ export class GoogleWorkspace implements Workspace {
       out.push({ where: "email", emailId: m.id, names: [...new Set(names)].slice(0, 6), title: header("subject") || "(no subject)", from: header("from"), when: nowLocal(this.timeZone, new Date(Number(m.internalDate))), url: `https://mail.google.com/mail/u/0/#all/${m.id}` })
     }
     return out
+  }
+
+  /** Bulk senders (promotions, newsletters) in the last `days`, with their unsubscribe headers. */
+  async listSenders(days: number, limit: number): Promise<BulkSender[]> {
+    const q = `newer_than:${Math.max(1, Math.min(90, days))}d (category:promotions OR category:updates OR unsubscribe)`
+    const list = await this.call<{ messages?: { id: string }[] }>(`${GMAIL}?${new URLSearchParams({ maxResults: String(limit), q })}`)
+    const headers = ["From", "Subject", "List-Unsubscribe", "List-Unsubscribe-Post"].map((h) => `metadataHeaders=${h}`).join("&")
+    const got = await Promise.allSettled((list.messages ?? []).map((m) => this.call<{ id: string; labelIds?: string[]; payload: GmailPart }>(`${GMAIL}/${m.id}?format=metadata&${headers}`)))
+    const by = new Map<string, BulkSender>()
+    for (const r of got) {
+      if (r.status !== "fulfilled") continue
+      const h = (n: string) => r.value.payload.headers?.find((x) => x.name.toLowerCase() === n.toLowerCase())?.value ?? ""
+      const from = h("From")
+      const address = (/<([^>]+)>/.exec(from)?.[1] ?? from).trim().toLowerCase()
+      if (!address.includes("@")) continue
+      const raw = h("List-Unsubscribe")
+      const links = [...raw.matchAll(/<([^>]+)>/g)].map((m) => m[1].trim())
+      const mailto = links.find((l) => /^mailto:/i.test(l))
+      const url = links.find((l) => /^https:\/\//i.test(l))
+      const s = by.get(address) ?? { name: from.replace(/<[^>]*>/, "").replace(/"/g, "").trim() || address, address, count: 0, unread: 0, lastSubject: h("Subject").slice(0, 120), unsubscribe: { oneClick: false } }
+      s.count++
+      if (r.value.labelIds?.includes("UNREAD")) s.unread++
+      if (mailto && !s.unsubscribe.mailto) s.unsubscribe.mailto = mailto.slice(0, 500)
+      if (url && !s.unsubscribe.url) {
+        s.unsubscribe.url = url.slice(0, 1000)
+        s.unsubscribe.oneClick = /one-click/i.test(h("List-Unsubscribe-Post"))
+      }
+      by.set(address, s)
+    }
+    return [...by.values()].sort((a, b) => b.count - a.count)
   }
 
   /** An attachment's bytes: the PDF (or the one named), at most 10 MB. */

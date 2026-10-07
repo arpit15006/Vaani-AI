@@ -101,6 +101,8 @@ export interface Workspace {
   readEmail(id: string): Promise<Email>
   /** Emails with attachments matching a search, with the files' names. */
   findAttachments?(query: string, limit: number): Promise<FoundFile[]>
+  /** Bulk senders in the last weeks, with how to unsubscribe from each (from their own headers). */
+  listSenders?(days: number, limit: number): Promise<BulkSender[]>
   /** One email's attachment (a PDF by default; by name when there are several), as bytes. */
   readAttachment?(emailId: string, filename?: string): Promise<{ filename: string; type: string; bytes: Uint8Array }>
   /** Google Drive files matching a search (names and links only); only with the Drive permission. */
@@ -110,6 +112,18 @@ export interface Workspace {
   sendEmail(email: OutgoingEmail): Promise<SentEmail>
   /** People the user can email. Never throws: an empty list when unavailable. */
   listContacts(): Promise<Contact[]>
+}
+
+/** Someone who sends the user bulk mail (newsletters, promotions), and how to stop it. */
+export interface BulkSender {
+  name: string
+  address: string
+  /** Emails from them in the period, and how many are still unread. */
+  count: number
+  unread: number
+  lastSubject: string
+  /** From List-Unsubscribe: an address to email, a link, and whether the link takes a one-click POST (RFC 8058). */
+  unsubscribe: { mailto?: string; url?: string; oneClick: boolean }
 }
 
 /** A file found for the user: in an email (with the email's subject and sender) or in Drive. */

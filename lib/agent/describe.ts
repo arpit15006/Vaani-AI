@@ -3,7 +3,7 @@
 import type { ActionTool } from "@/lib/db/schema"
 
 /** Tools that change the user's world. The agent can propose them; only the user can approve them. */
-export const APPROVAL_REQUIRED = ["create_event", "update_event", "delete_event", "send_email", "call_contact", "change_day", "protect_time"] as const
+export const APPROVAL_REQUIRED = ["create_event", "update_event", "delete_event", "send_email", "call_contact", "change_day", "protect_time", "unsubscribe"] as const
 
 const s = (v: unknown) => (typeof v === "string" ? v : "")
 
@@ -60,6 +60,10 @@ export function describeProposal(
       const meeting = eventTitle ? ` for "${eventTitle}"${when}` : " for the meeting"
       const invite = input.eventId ? ` with a calendar invite (.ics)${meeting}${event?.joinUrl ? " and its Meet link" : ""}` : ""
       return `Email ${s(input.to)}: "${s(input.subject)}"${invite}`
+    }
+    case "unsubscribe": {
+      const who = Array.isArray(input.senders) ? (input.senders as unknown[]).map(s).filter(Boolean) : []
+      return `Unsubscribe from ${who.length === 1 ? who[0] : `${who.length} senders: ${who.slice(0, 5).join(", ")}${who.length > 5 ? "…" : ""}`} (by their own unsubscribe link or email)`
     }
     case "protect_time": {
       const m = Number(input.minutes ?? 60)
