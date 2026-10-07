@@ -133,7 +133,7 @@ describe("the tool", () => {
   })
 
   it("the calendar changed after the card: a meeting moved or deleted meanwhile is left alone, a new clash isn't overwritten", async () => {
-    const { ws, tools } = setup()
+    const { ws } = setup()
     const approved = await computeDayPlan(ws, { date: "2026-10-01", action: "move" }, TZ, NINE)
     await ws.updateEvent("evt_standup", { start: "2026-10-01T10:30", end: "2026-10-01T10:45" })
     await ws.createEvent({ title: "New thing", start: "2026-10-02T16:00", end: "2026-10-02T16:30" })

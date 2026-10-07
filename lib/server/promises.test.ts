@@ -111,12 +111,7 @@ async function owner(): Promise<SessionDoc> {
 const wsOf = async (s: SessionDoc) => buildWorkspace((await collections(db).sessions.findOne({ _id: s._id }))!, TZ) as DemoWorkspace
 
 const YAGNIK = { name: "Yagnik Shah", email: "yagnik@example.com", phone: "+919812345678" }
-const ASK = { at: "2026-10-02 11:00", ask: "Did the build work, any problems?" }
-async function link(s: SessionDoc, input: Partial<CallInput> = {}, now = ist("10:00")) {
-  return startCall(db, s, { ...YAGNIK, channels: ["email"], purpose: "message", message: "Arpit has pushed the new build; he'd like you to test it.", checkBack: ASK, ...input } as CallInput, { workspace: await wsOf(s), timeZone: TZ, now })
-}
 const callOf = async (id: string) => (await collections(db).outboundCalls.findOne({ _id: id }))!
-const checkBacksOf = async (id: string) => collections(db).outboundCalls.find({ checksBackOn: id }).toArray()
 const talked = (id: string, over: Partial<Conversation> = {}): Conversation => ({
   conversation_id: id,
   status: "done",
