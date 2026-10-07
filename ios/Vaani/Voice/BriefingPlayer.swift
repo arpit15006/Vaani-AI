@@ -279,7 +279,7 @@ final class BriefingPlayer: NSObject, AVSpeechSynthesizerDelegate {
 
     private func utterance(_ text: String) -> AVSpeechUtterance {
         let u = AVSpeechUtterance(string: text)
-        u.voice = VoiceCatalog.voice(VoiceCatalog.current)
+        u.voice = VoiceCatalog.voice(for: text)
         u.rate = AVSpeechUtteranceDefaultSpeechRate * Float(0.97 * rate)
         u.pitchMultiplier = 1.0
         u.postUtteranceDelay = 0.1

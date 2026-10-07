@@ -354,6 +354,11 @@ struct VoiceSection: View {
             .pickerStyle(.segmented)
             .sensoryFeedback(.selection, trigger: rate)
 
+            // Hindi lines (Hinglish too) are read by a Hindi voice: which one, and how to get a better one.
+            LabeledContent("Hindi") {
+                Text(VoiceCatalog.hindi.map { "\($0.name) \u{00B7} \($0.qualityLabel)" } ?? "Not on this iPhone").foregroundStyle(Theme.listSecondary)
+            }
+            .accessibilityIdentifier("hindi-voice")
             if !VoiceCatalog.hasPremium && realistic == nil {
                 // iOS has no public link to Spoken Content: this opens Settings, the closest it allows.
                 Button("Get a Premium Voice in Settings") {
@@ -364,7 +369,7 @@ struct VoiceSection: View {
             Text("Voice").foregroundStyle(Theme.listSecondary)
         } footer: {
             if !VoiceCatalog.hasPremium && realistic == nil {
-                Text("For the most natural voice, download a Premium one: Settings › Accessibility › Spoken Content › Voices › English.").foregroundStyle(Theme.listSecondary)
+                Text("For the most natural voice, download a Premium one: Settings › Accessibility › Spoken Content › Voices › English (and Hindi, for Hindi replies).").foregroundStyle(Theme.listSecondary)
             }
         }
         .onChange(of: phase) { _, now in if now == .active { voicesSeen += 1 } }

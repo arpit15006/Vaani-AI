@@ -83,6 +83,32 @@ nonisolated enum VoiceCatalog {
 
     static var hasPremium: Bool { english.contains { $0.quality == 3 } }
 
+    // MARK: Hindi
+
+    /// Hindi in either script: Devanagari, or Roman Hinglish with two or more distinctly Hindi words
+    /// (the same test as the server's isHinglish).
+    static func isHindi(_ text: String) -> Bool {
+        if text.unicodeScalars.contains(where: { (0x0900...0x097F).contains($0.value) }) { return true }
+        let words = text.lowercased().split { !$0.isLetter }
+        return words.filter { hinglishWords.contains(String($0)) }.count >= 2
+    }
+
+    private static let hinglishWords: Set<String> = ["hai", "hain", "kal", "aaj", "baje", "kar", "karo", "karna", "dijiye", "ke", "ka", "ki", "ko", "saath", "mein", "nahi", "haan", "kya", "aap", "aapka", "aapke", "mera", "meri", "rakh", "bhej", "batao", "shaam", "subah", "raat", "hoon", "gaya", "diya"]
+
+    /// The best Hindi voice on this iPhone (Premium, then Enhanced, then the built-in one).
+    static var hindi: VoiceOption? {
+        AVSpeechSynthesisVoice.speechVoices()
+            .filter { $0.language == "hi-IN" && !$0.voiceTraits.contains(.isNoveltyVoice) && !$0.voiceTraits.contains(.isPersonalVoice) }
+            .map { v in VoiceOption(id: v.identifier, name: v.name, language: v.language, quality: v.quality == .premium ? 3 : v.quality == .enhanced ? 2 : 1) }
+            .max { $0.quality < $1.quality }
+    }
+
+    /// The voice for this line: Hindi for a Hindi line (an English voice mangles it), else the chosen one.
+    static func voice(for text: String) -> AVSpeechSynthesisVoice? {
+        if isHindi(text), let h = hindi, let v = AVSpeechSynthesisVoice(identifier: h.id) { return v }
+        return voice(current)
+    }
+
     static func voice(_ option: VoiceOption?) -> AVSpeechSynthesisVoice? {
         option.flatMap { AVSpeechSynthesisVoice(identifier: $0.id) } ?? AVSpeechSynthesisVoice(language: "en-IN")
     }
