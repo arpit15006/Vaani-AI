@@ -1,6 +1,5 @@
-// The person behind Vaani. To use a real portrait, put it in public/site/ and set CREATOR_PHOTO to its path
-// (for example '/site/arpit.jpg'); until then the card shows his initials on Vaani's graphite orb.
-export const CREATOR_PHOTO: string | null = null
+// The person behind Vaani: his portrait (public/site/), or null for his initials on Vaani's graphite orb.
+export const CREATOR_PHOTO: string | null = '/site/arpitpatel.jpg'
 
 export const creatorData = {
   name: 'Arpit Kumar Patel',

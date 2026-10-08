@@ -116,7 +116,7 @@ struct AboutView: View {
     }
 }
 
-/// "Made by": a portrait (a photo once one is added to the asset catalogue as "CreatorPhoto"; initials until then) and links.
+/// "Made by": his portrait ("CreatorPhoto" in the asset catalogue; initials if it is ever missing) and links.
 struct CreatorCard: View {
     @Environment(\.colorScheme) private var scheme
 

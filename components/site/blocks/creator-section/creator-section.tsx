@@ -25,7 +25,8 @@ const Portrait = () => (
         alt={`Portrait of ${creatorData.name}`}
         fill
         sizes='(min-width: 768px) 40vw, 100vw'
-        className='object-cover'
+        // His face sits in the top third of the photo: keep it in view when the card crops.
+        className='object-cover object-[50%_18%]'
       />
     ) : (
       <>
