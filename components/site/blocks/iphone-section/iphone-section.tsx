@@ -59,8 +59,8 @@ const call: { from: 'vaani' | 'you'; text: string }[] = [
 ]
 
 const stats = [
-  { value: 579, label: 'Automated tests' },
-  { value: 19, label: 'Agent tools' },
+  { value: 1026, label: 'Automated tests' },
+  { value: 56, label: 'Agent tools' },
   { value: 6, label: 'Languages' },
   { value: 50, label: 'Reach-out scenarios tested' }
 ]

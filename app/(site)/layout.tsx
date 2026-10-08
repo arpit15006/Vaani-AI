@@ -11,7 +11,7 @@ import Footer from '@/components/site/layout/footer'
 import type { Navigation } from '@/components/site/layout/header-navigation'
 
 const navigationData: Navigation[] = [
-  { title: 'Features', href: '/#features' },
+  { title: 'Features', href: '/#everyday' },
   { title: 'iPhone', href: '/#iphone' },
   { title: 'Use Cases', href: '/#use-cases' },
   { title: 'Notes', href: '/blog' },

@@ -5,6 +5,7 @@ import CreatorSection from '@/components/site/blocks/creator-section/creator-sec
 import CTA from '@/components/site/blocks/cta-section/cta-section'
 import HeroSection from '@/components/site/blocks/hero-section/hero-section'
 import IphoneSection from '@/components/site/blocks/iphone-section/iphone-section'
+import EverydaySection from '@/components/site/blocks/everyday-section/everyday-section'
 import TestimonialsComponent from '@/components/site/blocks/testimonials-component/testimonials-component'
 import UseCases from '@/components/site/blocks/use-cases/use-cases'
 
@@ -37,6 +38,9 @@ const Home = async () => {
     <>
       {/* Hero Section */}
       <HeroSection />
+
+      {/* What she does for you, day to day */}
+      <EverydaySection />
 
       {/* New since launch: the iPhone app and the morning call */}
       <IphoneSection />

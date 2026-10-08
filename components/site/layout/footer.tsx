@@ -16,7 +16,7 @@ const product = [
 ]
 
 const pages = [
-  { label: 'Features', href: '/#features' },
+  { label: 'Features', href: '/#everyday' },
   { label: 'On your iPhone', href: '/#iphone' },
   { label: 'Use cases', href: '/#use-cases' },
   { label: 'Conversations', href: '/#testimonials' },
