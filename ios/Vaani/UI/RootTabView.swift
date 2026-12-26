@@ -14,6 +14,8 @@ struct RootTabView: View {
     @SceneStorage("vaani.tab") private var tab: AppTab = .today
     /// Once after pairing: what notifications bring, before iOS asks.
     @State private var primer = false
+    /// Where the cards are, for the snow to settle on.
+    @State private var snowSurfaces = SnowSurfaces()
 
     var body: some View {
         TabView(selection: $tab) {
@@ -35,6 +37,10 @@ struct RootTabView: View {
             }
         }
         .environment(\.showTab, ShowTab { tab = $0 })
+        // December 1 to January 6: snow over every page, settling on the cards and the tab bar, and each page's
+        // own visitor (not the call, which is presented above).
+        .environment(\.snowSurfaces, SnowSeason.contains() ? snowSurfaces : nil)
+        .overlay { Snowfall(surfaces: snowSurfaces, tab: tab) }
         .onAppear(perform: openFirstPage)
         .task { await offerNotifications() }
         .sheet(isPresented: $primer) {

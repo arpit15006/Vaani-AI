@@ -33,6 +33,23 @@ final class MainScreensTests: XCTestCase {
         try walk(config: config, arguments: Self.arguments(for: config))
     }
 
+    /// December 1 to January 6: Settings › Holidays › Snowfall turns the snow off and on.
+    /// (The walk launches with -noSnow so the app can go idle; the switch is there all the same.)
+    func testSnowfallSwitch() throws {
+        let day = Calendar.current.dateComponents([.month, .day], from: .now)
+        try XCTSkipUnless(day.month == 12 || (day.month == 1 && (day.day ?? 32) <= 6), "Snowfall shows only from December 1 to January 6")
+        config = "snow"
+        let app = launch([])
+        tab(app, "Settings")
+        let toggle = app.switches["snow-toggle"]
+        expectReachable(app, toggle, "Settings › Snowfall")
+        let before = toggle.value as? String
+        toggle.switches.firstMatch.tap()
+        expect(toggle.value as? String != before, "Snowfall switch changes when tapped")
+        toggle.switches.firstMatch.tap()
+        expect(toggle.value as? String == before, "Snowfall switch changes back")
+    }
+
     /// The appearance changing while the app is open (Control Center, or Auto at sunset): every main
     /// screen redraws with its controls in place, and a sheet that's open stays open with its content.
     func testAppearanceChangesWhileOpen() throws {
@@ -98,7 +115,7 @@ final class MainScreensTests: XCTestCase {
 
     private func launch(_ extra: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-vaani.introSeen", "YES"] + extra
+        app.launchArguments = ["-demo", "-noSnow", "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-vaani.introSeen", "YES"] + extra
         app.launch()
         // The tabs, unless the intro was asked for: an intro left over from an earlier launch is skipped.
         if !extra.contains("intro"), app.buttons["Skip"].waitForExistence(timeout: 2) {

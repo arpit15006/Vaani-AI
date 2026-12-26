@@ -15,6 +15,9 @@
 		16386BD2756FD4DA82B3C096 /* RingSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 330D79C1C31D87B972646FE3 /* RingSettings.swift */; };
 		16856BB097FA5364A825B251 /* CallIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47DB91907076FFA9B9FD9C82 /* CallIntents.swift */; };
 		17907FD8C68E8331E88D68F7 /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09C221FCF4E3250C391FF665 /* RootTabView.swift */; };
+		4735731D927B3E73B43C860D /* Snowfall.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C41BB36B776C149FF6B843A /* Snowfall.swift */; };
+		8CD3C8E161871116B6FB9B05 /* SnowCast.swift in Sources */ = {isa = PBXBuildFile; fileRef = 601EC3B0696EE43A6B38B56A /* SnowCast.swift */; };
+		032029A0952DD36404411100 /* SnowSimulation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3756E4F20BD8218EFFBB128E /* SnowSimulation.swift */; };
 		179906A660997022678FD948 /* Orbitron.ttf in Resources */ = {isa = PBXBuildFile; fileRef = C907C65B51D4137F14A835DD /* Orbitron.ttf */; };
 		18B9EA41F9385DBA54D58F23 /* Orbitron.ttf in Resources */ = {isa = PBXBuildFile; fileRef = C907C65B51D4137F14A835DD /* Orbitron.ttf */; };
 		1AA91048AB80BA2E5E799726 /* AlarmScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33AF3B4E986E16C2C8DB9FF5 /* AlarmScheduler.swift */; };
@@ -112,6 +115,9 @@
 
 /* Begin PBXFileReference section */
 		09C221FCF4E3250C391FF665 /* RootTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootTabView.swift; sourceTree = "<group>"; };
+		4C41BB36B776C149FF6B843A /* Snowfall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Snowfall.swift; sourceTree = "<group>"; };
+		601EC3B0696EE43A6B38B56A /* SnowCast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnowCast.swift; sourceTree = "<group>"; };
+		3756E4F20BD8218EFFBB128E /* SnowSimulation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnowSimulation.swift; sourceTree = "<group>"; };
 		0B5018DDB229898A30EB92A4 /* VoicePickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoicePickerView.swift; sourceTree = "<group>"; };
 		0B5B81B2BC86B057FBAB02D4 /* VaaniWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaaniWidgets.swift; sourceTree = "<group>"; };
 		0DDE1078F308555CBD916927 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
@@ -219,6 +225,9 @@
 				1DAB8C0D7B5FDEBA74F2C0B3 /* PeopleParts.swift */,
 				330D79C1C31D87B972646FE3 /* RingSettings.swift */,
 				09C221FCF4E3250C391FF665 /* RootTabView.swift */,
+				4C41BB36B776C149FF6B843A /* Snowfall.swift */,
+				601EC3B0696EE43A6B38B56A /* SnowCast.swift */,
+				3756E4F20BD8218EFFBB128E /* SnowSimulation.swift */,
 				E44EBF266D1428EBAD46B66C /* ScannerView.swift */,
 				65F6175718954C5DDED82293 /* SmartWakeCard.swift */,
 				BACB4D70F194C7FEC86018F0 /* SplineRobot.swift */,
@@ -578,6 +587,9 @@
 				6E18F99C6A31AE5D13D23146 /* RingPreferences.swift in Sources */,
 				16386BD2756FD4DA82B3C096 /* RingSettings.swift in Sources */,
 				17907FD8C68E8331E88D68F7 /* RootTabView.swift in Sources */,
+				4735731D927B3E73B43C860D /* Snowfall.swift in Sources */,
+				8CD3C8E161871116B6FB9B05 /* SnowCast.swift in Sources */,
+				032029A0952DD36404411100 /* SnowSimulation.swift in Sources */,
 				DC1D731AE94BEB62ACF6E151 /* Sample.swift in Sources */,
 				6A5003FA2127F09D273F7F04 /* ScannerView.swift in Sources */,
 				45C7E15F335ED08ECF47E4E3 /* SettingsView.swift in Sources */,

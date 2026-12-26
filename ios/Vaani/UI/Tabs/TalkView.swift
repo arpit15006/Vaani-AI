@@ -172,6 +172,7 @@ struct TalkView: View {
     private func orbButton(size: CGFloat) -> some View {
         Button(action: begin) {
             Orb(mode: orbMode, lastWord: player?.lastWord, level: session?.micLevel ?? 0, size: size)
+                .santaHat(size: size)
         }
         .buttonStyle(PressStyle())
         .disabled(isLive)

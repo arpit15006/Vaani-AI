@@ -291,6 +291,7 @@ extension View {
             shape.fill(Theme.surface)
                 .overlay { if let tint { shape.fill(tint) } }
         }
+        .modifier(SnowSurfaceReporter(cornerRadius: cornerRadius))
     }
 
     /// See `ScaledSystemFont`.
@@ -303,6 +304,57 @@ extension View {
 
     /// A springy press: scales a touch down while held.
     func pressable() -> some View { buttonStyle(PressStyle()) }
+}
+
+/// Where the cards are on screen, so the holiday snow can settle on their tops. The app's snowfall
+/// sets it in season; elsewhere (widgets, the rest of the year) it's nil and cards report nothing.
+final class SnowSurfaces {
+    struct Surface {
+        var frame: CGRect // global coordinates
+        var cornerRadius: CGFloat
+    }
+
+    var surfaces: [UUID: Surface] = [:]
+    /// Cards on a page that's out of sight (another tab, a pushed screen), kept for when it comes back:
+    /// a card that reappears where it was doesn't report a geometry change.
+    private var parked: [UUID: Surface] = [:]
+
+    /// Where a card is now (kept aside if its page is out of sight).
+    func update(_ id: UUID, _ surface: Surface) {
+        if parked[id] != nil { parked[id] = surface } else { surfaces[id] = surface }
+    }
+
+    func park(_ id: UUID) {
+        if let surface = surfaces.removeValue(forKey: id) { parked[id] = surface }
+    }
+
+    func unpark(_ id: UUID) {
+        if surfaces[id] == nil, let surface = parked.removeValue(forKey: id) { surfaces[id] = surface }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var snowSurfaces: SnowSurfaces? = nil
+}
+
+/// A card telling the snowfall where it is, as it scrolls; set aside while its page is out of sight.
+private struct SnowSurfaceReporter: ViewModifier {
+    @Environment(\.snowSurfaces) private var snow
+    let cornerRadius: CGFloat
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        if let snow {
+            content
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                    snow.update(id, .init(frame: frame, cornerRadius: cornerRadius))
+                }
+                .onAppear { snow.unpark(id) }
+                .onDisappear { snow.park(id) }
+        } else {
+            content
+        }
+    }
 }
 
 struct PressStyle: ButtonStyle {

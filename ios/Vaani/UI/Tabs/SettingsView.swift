@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var confirmUnpair = false
     @State private var showAbout = false
     @State private var choosingVoice = false
+    @AppStorage(Snowfall.key) private var snow = true
 
     var body: some View {
         NavigationStack {
@@ -41,6 +42,19 @@ struct SettingsView: View {
                     Text("Assistant").foregroundStyle(Theme.listSecondary)
                 } footer: {
                     Text("Reminders, the evening wrap-up, spending, and which updates notify you.").foregroundStyle(Theme.listSecondary)
+                }
+
+                if SnowSeason.contains() {
+                    Section {
+                        Toggle(isOn: $snow) {
+                            Label("Snowfall", systemImage: "snowflake")
+                        }
+                        .accessibilityIdentifier("snow-toggle")
+                    } header: {
+                        Text("Holidays").foregroundStyle(Theme.listSecondary)
+                    } footer: {
+                        Text("Snow over the app until January 6. Drag the snow into a snowball, put two together for a snowman, and shake your iPhone to clear it. Each page has a visitor to tap, and Santa drops presents as he passes. It stops with Reduce Motion or Low Power Mode.").foregroundStyle(Theme.listSecondary)
+                    }
                 }
 
                 Section {

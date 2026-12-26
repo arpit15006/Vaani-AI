@@ -88,6 +88,7 @@ struct ChatView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     Orb(mode: .idle, size: compact ? 76 : 112)
+                        .santaHat(size: compact ? 76 : 112)
                         .frame(height: compact ? 120 : 176)
                         .padding(.bottom, compact ? 8 : 16)
                     Text(greeting)
