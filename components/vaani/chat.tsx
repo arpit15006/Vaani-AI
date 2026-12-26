@@ -8,6 +8,7 @@ import { ArrowDown, ArrowUp, AudioLines, Undo2, CalendarDays, CloudSun, Globe, M
 import { Button } from "@/components/ui/button"
 import { ThemeToggle } from "@/components/ui/theme-toggle"
 import { UpdatesBell } from "./updates-bell"
+import { Snowfall, SnowToggle } from "./snowfall"
 import { AskGallery } from "./ask-gallery"
 import { COMPOSE_EVENT } from "./result-cards"
 import { GoogleConnectPill } from "./google-connect"
@@ -235,6 +236,8 @@ export function VaaniChat() {
   return (
     <div className="app-backdrop relative flex h-dvh flex-col pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
       <div aria-hidden className="app-grid pointer-events-none absolute inset-x-0 top-0 h-80" />
+      {/* December 1 to January 6: gentle snow, above the chat and below the live overlay. */}
+      <Snowfall />
       <a href="#composer" className="sr-only z-50 rounded-full bg-background px-3 py-2 text-sm font-medium shadow focus:not-sr-only focus:absolute focus:top-2 focus:left-2">
         Skip to message box
       </a>
@@ -296,6 +299,7 @@ export function VaaniChat() {
                 <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-amber-500 ring-2 ring-background" aria-label={`${proposals.pending} waiting for your OK`} />
               )}
             </Button>
+            <SnowToggle />
             <ThemeToggle />
           </div>
         </div>
