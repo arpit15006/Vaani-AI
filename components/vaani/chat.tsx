@@ -8,7 +8,7 @@ import { ArrowDown, ArrowUp, AudioLines, Undo2, CalendarDays, CloudSun, Globe, M
 import { Button } from "@/components/ui/button"
 import { ThemeToggle } from "@/components/ui/theme-toggle"
 import { UpdatesBell } from "./updates-bell"
-import { Snowfall, SnowToggle } from "./snowfall"
+import { SantaHat, Snowfall, SnowToggle } from "./snowfall"
 import { AskGallery } from "./ask-gallery"
 import { COMPOSE_EVENT } from "./result-cards"
 import { GoogleConnectPill } from "./google-connect"
@@ -234,9 +234,9 @@ export function VaaniChat() {
   }
 
   return (
-    <div className="app-backdrop relative flex h-dvh flex-col pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
+    <div data-snow-stage className="app-backdrop relative flex h-dvh flex-col pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
       <div aria-hidden className="app-grid pointer-events-none absolute inset-x-0 top-0 h-80" />
-      {/* December 1 to January 6: gentle snow, above the chat and below the live overlay. */}
+      {/* December 1 to January 6: snow that settles on the ledges marked data-snow-ledge, and its visitors; above the chat, below the live overlay. */}
       <Snowfall />
       <a href="#composer" className="sr-only z-50 rounded-full bg-background px-3 py-2 text-sm font-medium shadow focus:not-sr-only focus:absolute focus:top-2 focus:left-2">
         Skip to message box
@@ -964,13 +964,16 @@ function ChatPane({
       <div className="sr-only" aria-live="polite">
         {replyAnnounced}
       </div>
-      <div ref={scrollRef} onScroll={onScroll} aria-busy={busy} className="relative flex-1 overflow-y-auto">
+      <div ref={scrollRef} onScroll={onScroll} aria-busy={busy} data-snow-clip className="relative flex-1 overflow-y-auto">
         <div ref={contentRef} className={cn("mx-auto flex max-w-3xl flex-col gap-7 px-4 py-8 sm:px-6", messages.length === 0 && "min-h-full")}>
           <BriefingCard timeZone={timeZone} lang={language === "hi" ? "hi" : "en"} onListen={listenTo} />
           {messages.length === 0 && (
             // An empty chat: the orb in the middle of the screen, the greeting and suggestions under it.
             <div className="animate-rise flex flex-1 flex-col items-center justify-center gap-7 text-center">
-              <VaaniHeroOrb className="-mb-4" />
+              <div className="relative -mb-4">
+                <VaaniHeroOrb />
+                <SantaHat />
+              </div>
               <div className="space-y-3">
                 <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
                   Namaste{google ? `, ${google.name.split(" ")[0]}` : ""},{" "}
@@ -989,6 +992,7 @@ function ChatPane({
                     <button
                       key={s}
                       onClick={() => send(s)}
+                      data-snow-ledge="sill"
                       className="group flex min-h-14 cursor-pointer items-center gap-3 rounded-2xl text-left border border-border/70 bg-background/60 px-3.5 py-3 text-sm backdrop-blur transition-all duration-200 hover:-translate-y-0.5 hover:border-brand/40 hover:bg-background hover:shadow-md focus-visible:outline-2 focus-visible:outline-brand motion-reduce:hover:translate-y-0"
                     >
                       <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground transition-colors group-hover:bg-brand/15 group-hover:text-brand">
@@ -1241,7 +1245,7 @@ function ChatPane({
             <RealisticVoicePicker status={speaker.realistic.status} voice={speaker.realistic.voice} note={speaker.realistic.note} onChange={speaker.realistic.set} onGesture={speaker.unlockAudio} />
           </div>
         )}
-        <div className="flex items-end gap-2 rounded-[28px] border border-border/70 bg-background/80 p-2 shadow-xl shadow-black/5 backdrop-blur-xl transition-[border-color,box-shadow] duration-200 focus-within:border-foreground/25 focus-within:ring-4 focus-within:ring-foreground/[0.05] dark:shadow-black/30">
+        <div data-snow-ledge="ground" className="flex items-end gap-2 rounded-[28px] border border-border/70 bg-background/80 p-2 shadow-xl shadow-black/5 backdrop-blur-xl transition-[border-color,box-shadow] duration-200 focus-within:border-foreground/25 focus-within:ring-4 focus-within:ring-foreground/[0.05] dark:shadow-black/30">
           <Button
             type="button"
             size="icon"

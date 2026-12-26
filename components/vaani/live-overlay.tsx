@@ -106,6 +106,7 @@ export function LiveOverlay({
   }, [])
   return (
     <div
+      data-snow-cover
       className="absolute inset-0 z-30 flex flex-col items-center justify-between bg-background px-5 pt-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
       role="dialog"
       aria-modal="true"

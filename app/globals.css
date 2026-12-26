@@ -159,6 +159,12 @@
 ::-webkit-scrollbar-thumb:hover { background: oklch(0.7 0 0); }
 :is(.dark) ::-webkit-scrollbar-thumb { background: oklch(0.35 0 0); }
 :is(.dark) ::-webkit-scrollbar-thumb:hover { background: oklch(0.45 0 0); }
+/* The holiday Santa hat on Vaani's orb: a gentle sway */
+@keyframes snow-hat {
+  0%, 100% { transform: rotate(-2.4deg); }
+  50% { transform: rotate(2.4deg); }
+}
+
 /* Live voice orb */
 @keyframes vaani-breathe {
   0%, 100% { transform: scale(1); }
